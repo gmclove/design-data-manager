@@ -22,8 +22,8 @@ folder works.
   `...\OneDrive - IPS\Documents\_BIM\_PARAMETERS\ddm-data`. `data/test_data/` is fixtures only.
 - The old OneDrive repo folder was deleted on 2026-11-05. The `.exe` build venv
   (`%LOCALAPPDATA%\ddm-build\venv`) was recreated from this repo's `.conda\python.exe` the same day
-  (pandas 3.0.6, numpy 2.5.3, PyInstaller 6.22.3); no `.exe` has been built with it yet. The beta
-  `.exe` was kept in this repo's ignored `dist/`.
+  (pandas 3.0.6, numpy 2.5.3, PyInstaller 6.22.3). The latest demo-data build is in the ignored
+  `dist/`; it has not been published as a GitHub release.
 
 ## Design criteria
 Read "Design criteria" at the top of [decisions.md](decisions.md) before designing anything. The main
@@ -38,6 +38,17 @@ one: stay away from project parameters, and add parameters to families instead.
   which is why the plan moved into this folder; the Claude Docs connector does work. Fix would be
   `NODE_EXTRA_CA_CERTS` pointing at the IPS root certificate.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
+
+## Latest state (2026-12-01)
+- The Schedule Notes and launch improvements were committed as `32e716a`, merged into `dev`, then merged
+  into `main` as `3244836`; both branches are pushed. `main` retains `APP_VERSION = "0.2.0 Beta"` and
+  Linker off; `dev` retains its development version and Linker on.
+- The full Python suite passes on both `dev` and merged `main` (499 tests). `build_addin.py 2025` succeeds.
+  `dist/DesignDataManager.exe` was rebuilt with the default demo CSV (37 MB) and smoke-tested with isolated
+  `APPDATA`; it opened successfully. No GitHub release was published.
+- The user confirmed popup windows now open from Revit after the transient-owner/z-order fix. Still pending
+  before distribution: measure launch time and Revit stability, verify schedule/section behavior in Revit,
+  and complete schedule-width/header and Schedule Notes round-trip checks. See [plan.md](plan.md).
 
 ## State (2026-11-05)
 - **Current session, branch `schedule-notes`:** implemented Schedule Notes in the model, Schedule
