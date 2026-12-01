@@ -54,8 +54,10 @@ from ddm_tables import (
 )
 from ddm_clipboard import context_menu, copy_text, install_mouse_wheel, paste_text, rows_as_text
 from ddm_combined import CombinedParamWindows
+from ddm_dropdown import SearchableCombobox
 from ddm_formula import FormulaBuilderWindows
 from ddm_revit_sync import RevitSyncWindows
+from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_widths import WidthReviewWindows
 from formula import scan_references
 from ddm_sections import SectionWindows
@@ -577,7 +579,7 @@ class OverrideTable(tk.Canvas):
         self.finish_cell_edit(commit=True)
         left, top, width, height = bbox or self.cell_bbox(row_index, column_index)
         if choices is not None:
-            editor = ttk.Combobox(self, values=["", *choices], state="readonly")
+            editor = SearchableCombobox(self, values=["", *choices], state="readonly")
             editor.set(value)
             editor.bind("<<ComboboxSelected>>", lambda _event: finish(True), add="+")
         else:
@@ -1101,7 +1103,10 @@ class PlaceholderEntry(ttk.Entry):
         return None
 
 
-class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, RevitSyncWindows):
+class DDMGUI(
+    SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows,
+    RevitSyncWindows, ScheduleNotesWindows,
+):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
 
     The catalog is the source of truth. The tables are views rebuilt from it after
@@ -1174,7 +1179,6 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
         self.checkpoint_path = DEFAULT_CHECKPOINT_PATH
 
         self.build_ui()
-        self.render_tables()
         startup_path = (
             DEFAULT_CHECKPOINT_PATH
             if DEFAULT_CHECKPOINT_PATH.exists()
@@ -1589,7 +1593,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
                  "and builds it, so it appears in Revit's Macro Manager.",
         ).pack(anchor="w", padx=10)
         labels = [module.label for module in modules]
-        combo = ttk.Combobox(dialog, values=labels, state="readonly")
+        combo = SearchableCombobox(dialog, values=labels, state="readonly")
         combo.set(current.label if current else labels[0])
         combo.pack(fill="x", padx=10, pady=10)
         result = {"module": None}
@@ -2068,7 +2072,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
         ttk.Label(popup, text=f"{self._humanize_column_name(field_name)}:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
 
         if dropdown_values:
-            widget = ttk.Combobox(popup, values=dropdown_values, state="readonly", width=40)
+            widget = SearchableCombobox(popup, values=dropdown_values, state="readonly", width=40)
             widget.set("" if current_value is None else str(current_value))
             widget.pack(fill="x", padx=8, pady=8)
             widget.focus_set()
@@ -2615,7 +2619,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
 
         def value_field(parent, term):
             if term in self._param_term_dropdowns:
-                return ttk.Combobox(parent, textvariable=term_vars[term], values=self.catalog.param_term_values(term))
+                return SearchableCombobox(parent, textvariable=term_vars[term], values=self.catalog.param_term_values(term))
             return ttk.Entry(parent, textvariable=term_vars[term])
 
         terms_frame = ttk.Frame(window)
@@ -2666,7 +2670,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             for row, (field, label, default, values) in enumerate(choices):
                 new_fields[field] = tk.StringVar(value=default)
                 ttk.Label(details, text=f"{label} =").grid(row=row, column=0, sticky="w", pady=2)
-                ttk.Combobox(details, textvariable=new_fields[field], values=values, state="readonly").grid(
+                SearchableCombobox(details, textvariable=new_fields[field], values=values, state="readonly").grid(
                     row=row, column=1, sticky="ew", padx=(6, 0), pady=2)
 
         def save():
@@ -3371,10 +3375,19 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             on_tab=edit_next,
         )
 
-    def _edit_parameter_cell(self, table, rows_builder, schedule_name, row_index, column_index, on_columns_changed):
-        """Edit a Parameter section cell in place: it sets the parameter for every family and schedule."""
+    def _edit_parameter_cell(self, table, rows_builder, schedule_name, row_index, column_index, on_columns_changed,
+                             rename=False):
+        """Edit a Parameter section cell in place: it sets the parameter for every family and schedule.
+        In the Schedule Builder a Name cell first offers to swap the column for another parameter;
+        ``rename`` (its Rename Parameter Instead... button) renames the parameter itself."""
         row = table.rows[row_index]
         field = row["param_field"]
+        if field == "name" and schedule_name is not None and not rename:
+            return self._open_swap_column(
+                table, schedule_name, column_index, on_columns_changed,
+                rename=lambda: self._edit_parameter_cell(
+                    table, rows_builder, schedule_name, row_index, column_index, on_columns_changed, rename=True),
+            )
         param = self.catalog.get_param(table.parameter_names[column_index])
         if field == "header_text":
             current = param._header_text or ""
@@ -3582,6 +3595,28 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             template_entry.insert(0, schedule.view_template)
         template_entry.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
 
+        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=3, column=0, sticky="w")
+        notes_row = ttk.Frame(box)
+        notes_row.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        notes_count = ttk.Label(notes_row)
+        notes_count.pack(side="left", padx=(8, 0))
+
+        def update_notes_count():
+            count = len(schedule.active_comments())
+            notes_count.configure(text=f"{count} note{'s' if count != 1 else ''}")
+
+        def notes_changed():
+            self.validate_all()
+            update_notes_count()
+
+        ttk.Button(
+            notes_row, text="Manage Notes...",
+            command=lambda: self._open_schedule_notes_window(
+                box.winfo_toplevel(), schedule, on_changed=notes_changed,
+            ),
+        ).pack(side="left")
+        update_notes_count()
+
         def save(_event=None):
             current = (schedule.filter_value or "", schedule.view_template or "")
             wanted = (filter_entry.get().strip(), template_entry.get().strip())
@@ -3643,7 +3678,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             top = 0 if index == 0 else 14
             level["label"] = ttk.Label(body, text="Sort by:" if index == 0 else "Then by:")
             level["label"].grid(row=row, column=0, sticky="w", pady=(top, 2))
-            level["combo"] = ttk.Combobox(body, textvariable=level["parameter"], values=[none] + columns,
+            level["combo"] = SearchableCombobox(body, textvariable=level["parameter"], values=[none] + columns,
                                           state="readonly", width=34)
             level["combo"].grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 12), pady=(top, 2))
             level["ascending"] = ttk.Radiobutton(body, text="Ascending", variable=level["order"], value="ascending")
@@ -3654,7 +3689,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             level["header_check"].grid(row=row + 1, column=0, sticky="w", padx=(16, 0))
             level["footer_check"] = ttk.Checkbutton(body, text="Footer:", variable=level["footer"])
             level["footer_check"].grid(row=row + 1, column=1, sticky="w", padx=(8, 0))
-            level["footer_combo"] = ttk.Combobox(body, textvariable=level["footer_option"], values=totals_choices,
+            level["footer_combo"] = SearchableCombobox(body, textvariable=level["footer_option"], values=totals_choices,
                                                  state="readonly", width=22)
             level["footer_combo"].grid(row=row + 1, column=2, sticky="ew", padx=(0, 12))
             level["blank_check"] = ttk.Checkbutton(body, text="Blank line", variable=level["blank_line"])
@@ -3667,7 +3702,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
         grand_title = tk.StringVar(value=schedule.grand_total_title)
         ttk.Checkbutton(body, text="Grand totals:", variable=grand_var).grid(
             row=totals_row, column=0, sticky="w", pady=(18, 2))
-        grand_combo = ttk.Combobox(body, textvariable=grand_option, values=totals_choices, state="readonly", width=34)
+        grand_combo = SearchableCombobox(body, textvariable=grand_option, values=totals_choices, state="readonly", width=34)
         grand_combo.grid(row=totals_row, column=1, columnspan=2, sticky="ew", padx=(8, 12), pady=(18, 2))
         title_label = ttk.Label(body, text="Custom grand total title:")
         title_label.grid(row=totals_row + 1, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(6, 2))
@@ -4185,10 +4220,13 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
         bar.move = move
         return bar
 
-    def _pick_names(self, parent, title: str, choices, on_pick, hint: str = ""):
+    def _pick_names(self, parent, title: str, choices, on_pick, hint: str = "", single=False, action="Add",
+                    other_buttons=()):
         """A searchable, multi-select list of ``choices`` (``(name, search text)`` pairs).
 
-        Add calls ``on_pick(names)`` with the selected names; double-click adds one.
+        Add (``action``) calls ``on_pick(names)`` with the selected names; double-click adds one.
+        ``single`` allows only one. ``other_buttons``: ``(text, command)`` pairs on the left, which
+        close the list first.
         """
         picker = tk.Toplevel(parent)
         picker.title(title)
@@ -4206,12 +4244,14 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
 
         list_frame = ttk.Frame(picker)
         list_frame.pack(fill="both", expand=True, padx=10, pady=4)
-        listbox = tk.Listbox(list_frame, selectmode="extended", exportselection=False)
+        listbox = tk.Listbox(list_frame, selectmode="browse" if single else "extended", exportselection=False)
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=listbox.yview)
         listbox.configure(yscrollcommand=scroll.set)
         listbox.pack(side="left", fill="both", expand=True)
         scroll.pack(side="left", fill="y")
-        help_text = " ".join(filter(None, [hint, "Ctrl-click or Shift-click to select several; double-click adds one."]))
+        how = (f"Double-click one to {action.lower()} it." if single
+               else "Ctrl-click or Shift-click to select several; double-click adds one.")
+        help_text = " ".join(filter(None, [hint, how]))
         ttk.Label(picker, text=help_text, wraplength=530).pack(anchor="w", padx=10)
 
         shown = []
@@ -4237,12 +4277,50 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
 
         buttons = ttk.Frame(picker)
         buttons.pack(fill="x", padx=10, pady=(4, 10))
-        ttk.Button(buttons, text="Add", command=add, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text=action, command=add, style="Action.TButton").pack(side="right")
         ttk.Button(buttons, text="Cancel", command=picker.destroy).pack(side="right", padx=(0, 6))
+        for text, command in other_buttons:
+            ttk.Button(
+                buttons, text=text, command=lambda command=command: (picker.destroy(), command()),
+            ).pack(side="left", padx=(0, 6))
         picker.search_var = search_var  # for tests
         picker.listbox = listbox
         picker.add = add
         return picker
+
+    def _open_swap_column(self, table, schedule_name, column_index, on_columns_changed, rename):
+        """Clicking a column's Name in the Schedule Builder: pick a parameter to put in its place."""
+        schedule = self._get_schedule(schedule_name)
+        old_name = table.parameter_names[column_index]
+        columns = {param.name for param in schedule.params}
+        choices = [
+            (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
+            for combined in self.catalog.combined_params if combined.name not in columns
+        ] + [
+            (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
+            for param in self.catalog.params if param.name not in columns
+        ]
+        parent = table.winfo_toplevel()
+
+        def swap(names):
+            try:
+                self._swap_schedule_column(schedule_name, old_name, names[0])
+            except ValueError as exc:
+                messagebox.showwarning("Swap Parameter", str(exc), parent=parent)
+                return
+            if on_columns_changed is not None:
+                on_columns_changed("name")
+
+        hint = (f"Puts the parameter you pick in place of {old_name}, keeping the column's place, header group, "
+                "hidden setting and width. Its header override and Schedule Default Values go.")
+        return self._pick_names(
+            parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
+            other_buttons=[("Rename Parameter Instead...", rename)],
+        )
+
+    def _swap_schedule_column(self, schedule_name: str, old_name: str, new_name: str):
+        self._get_schedule(schedule_name).swap_column(old_name, new_name)
+        self.validate_all()
 
     def _add_schedule_header_group(self, schedule_name: str, parameter_names: Sequence[str], caption: str):
         group = self._get_schedule(schedule_name).add_header_group(caption, parameter_names)
@@ -4340,7 +4418,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
 
         dropdown_values = self._dropdown_values(field_name)
         if dropdown_values:
-            editor = ttk.Combobox(tree, values=[""] + dropdown_values, state="readonly")
+            editor = SearchableCombobox(tree, values=[""] + dropdown_values, state="readonly")
             editor.set(current_value)
         else:
             editor = ttk.Entry(tree)
@@ -4454,7 +4532,7 @@ class DDMGUI(SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthR
             ttk.Label(form, text=self._humanize_column_name(col), style="Section.TLabel").pack(anchor="w", padx=12, pady=(6, 0))
             dropdown_values = self._dropdown_values(col)
             if dropdown_values:
-                combo = ttk.Combobox(form, values=dropdown_values, state="readonly", width=90)
+                combo = SearchableCombobox(form, values=dropdown_values, state="readonly", width=90)
                 combo.set((fam.linker_role or "auto").title() if col == "linker_role" else str(row.get(col)))
                 entries[col] = combo
                 combo.pack(fill="x", padx=12, pady=(0, 4))

@@ -179,6 +179,7 @@ def app(tmp_path, monkeypatch):
 
 def test_the_window_adds_one(app):
 	window = app.open_combined_window()
+	assert str(window.tk.call('wm', 'transient', window._w)) == str(app.root)
 	window.name_var.set('TAG')
 	window.parts[:] = [dict(part, prefix=part.get('prefix', ''), suffix='', separator='') for part in TAG_PARTS]
 	window.render()

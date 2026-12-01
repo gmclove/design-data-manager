@@ -1,0 +1,630 @@
+# User Guide
+
+Detailed instructions for using the Design Data Manager. For installation and setup, see [INSTALL.md](INSTALL.md); for the project overview and developer setup, see [README.md](README.md).
+
+## Contents
+- [Main tabs and tables](#main-tabs-and-tables)
+- [Importing the Excel Master Workbook](#importing-the-excel-master-workbook)
+- [Column Widths From Revit](#column-widths-from-revit)
+- [Revit Add-in](#revit-add-in)
+- [Linker ID](#linker-id)
+- [Revit Schedule Macro](#revit-schedule-macro)
+- [Schedule Sections](#schedule-sections)
+- [Combined Parameters](#combined-parameters)
+- [Drop-Down Lists](#drop-down-lists)
+- [Scrolling, Copy and Paste](#scrolling-copy-and-paste)
+- [Formula Builder](#formula-builder)
+- [Deleting](#deleting)
+- [Families: Codes and Names](#families-codes-and-names)
+- [Overriding Default Values](#overriding-default-values)
+
+## Main Tabs and Tables
+
+Each main tab (Parameters, Families, Schedules) has a **Search** box above its list. A row shows
+only if it contains every word typed, in any column; case doesn't matter. Escape or **Clear** shows
+every row again. Editing works the same on a filtered list.
+
+Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the main tabs:
+- **Click a column header to sort** by it: ascending, descending, then back to the table's own
+  order. Numbers sort by value, and blanks go last.
+- **Columns fit their longest entry,** up to a cap, when a database loads.
+- **Drag a column's edge to resize that column only;** the others keep their width, and the table
+  scrolls sideways if needed.
+
+The schedule window's grid takes the template's heading font only. A click on its headers selects
+the column, and its column order and widths are the Revit schedule's.
+
+## Importing the Excel Master Workbook
+
+**Import Excel...** reads the old master workbook (`REVIT Schedules_Masters_Macro.xlsm`) into a
+new database:
+
+- **Parameters** come from the Parameters sheet: name, GUID, data type, instance or type, Group
+  Parameter Under, default value and formula. Where the Static and Dynamic formulas differ, the
+  Static one is used and the difference is listed.
+- **Families** come from the Families sheet, with category, client and country, and the client
+  and country abbreviations as codes.
+- **Schedules** come from every sheet after **Backstage**. Rows are found by their labels in
+  column B, so their positions can vary.
+  - **Columns** are the Parameter Name row.
+  - **Headings** are the text rows directly above it; stacked lines are joined.
+  - **Header groups** are captions spanning several columns above the headings.
+  - **Hidden columns** are those under a "Hidden ..." caption.
+  - **Settings** are Itemize Every Instance and View Template.
+
+  Schedule filters are left blank, so each defaults to its schedule's name. A column flagged
+  REMOVE is left out. A parameter used on a schedule but missing from the Parameters sheet is
+  defined from the schedule's own rows.
+
+The workbook doesn't record which families belong to which schedule, or which parameters each
+family has. Schedules are therefore imported on their own, with their columns taken straight
+from the parameters, and families are imported unlinked. A family without parameters shows a
+warning.
+
+To rename a schedule, edit its name at the top of the schedule window. Enter or clicking away
+renames it, and Escape undoes the edit. A blank name or one another schedule has is refused. A
+blank Schedule Filter follows the new name.
+
+To copy a schedule, select it on the Schedules tab and click **Duplicate Schedule...**. Name the
+copy (it suggests "*name* Copy") and click **Duplicate**. The copy gets everything the original
+has: columns, families, overrides, header groups, hidden columns, sections and settings. It goes
+right after the original and opens in the Schedule Builder. It has its own GUID, so the macro
+makes it a new schedule in Revit.
+
+**Standardize Into Schedule Section...** (top right of the Schedule Builder) opens the section window with
+this schedule loaded through **Start From Schedule...** (see **Schedule Sections**). The section is named
+after the schedule; rename it as needed. Saving the section is one of the Builder's held edits:
+**Apply** keeps it, and **Discard Changes** undoes it.
+
+Under the schedule window's table are **Add Parameter...**, **Remove Parameter**, **◀ Move
+Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
+
+- **Frozen labels and headers:** the two label columns on the left and the header rows (group
+  levels, column headers, Hidden Column, Column Width) stay in place while the table scrolls.
+- **Selecting:** click a column header or a parameter's Name cell to select a column, or click a
+  family's name on the left to select the family. Ctrl-click adds to the selection and
+  Shift-click selects a range.
+- **Swapping a column's parameter:** a plain click on a column's **Name** cell opens **Swap ... for
+  Another Parameter**. It lists the parameters (and combined parameters) that aren't columns yet; pick
+  one and click **Swap**, or double-click it.
+  - **What the column keeps:** its place, header group, hidden setting, column width and sort levels.
+  - **What goes:** the old parameter's header override and its Schedule Default Values.
+  - **Sections:** a column from a section is swapped in the section.
+  - **Renaming:** to rename the parameter itself everywhere, as the Name cell used to, click **Rename
+    Parameter Instead...** in that window.
+- **Add Parameter...** opens a searchable list of the parameters that aren't columns yet; pick
+  one or several. They go to the right of the selected column (the rightmost one, if several
+  are selected), or at the right end with none selected.
+- **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
+  so click again to keep moving. A move that would split a header group is refused: select all
+  of the group's columns to move the group.
+- **Group Selected Headers** (above the table, in the Header Groups row) puts a header group over the
+  selected columns. **Ungroup Selected
+  Headers** removes the innermost group around them; a group that comes from a section is changed
+  in that section instead. To rename a group, click its name once and type over it: Enter or clicking
+  away keeps the new name, Escape cancels.
+- **Add Family...** does the same for families not yet in the schedule. Each linked family is a
+  row in the table.
+- **Remove Parameter** and **Remove Family** act on the selection and ask first. A removed column
+  takes its column settings and Schedule Default Values with it; a removed family takes its
+  Schedule Default Values in that schedule.
+
+Linking families doesn't change the Revit macro: Revit finds a schedule's elements by
+`IPS_GROUP_Schedule_Name`.
+
+The import replaces the open database but saves nothing until you click **Save**. Anything that
+was fixed or skipped is listed in Messages.
+
+## Column Widths From Revit
+
+Your own Revit schedules show how wide each column really needs to be. To take those widths:
+
+1. **Save** here: it installs the macros, including `ExportScheduleWidths`.
+2. In each Revit project with schedules worth learning from, run **ExportScheduleWidths** from the
+   Macro Manager. It changes nothing in Revit, and writes `<project>.widths.json` to a `revit-widths`
+   folder next to the database. Schedules this app's macro builds are left out: they only repeat the
+   database's widths.
+3. On the Parameters tab, click **Column Widths From Revit...**. Each parameter found shows its current
+   Default Column Width, its **typical** width in Revit, how many columns agree, and the other widths
+   used. Typical is the most common width among columns someone adjusted: columns still at Revit's
+   width for a newly added field (1") and hidden columns don't count, and a tie goes to the wider width.
+4. Check **Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that
+   already match), then **Accept Selected** and **Save**. Schedules without their own width follow the
+   new default; a schedule's own width equal to it is cleared; other schedule widths stay.
+
+## Revit Add-in
+
+The add-in puts a **Design Data** tab on Revit's ribbon, so schedules are built without a macro
+module, the .NET SDK or the Macro Manager:
+
+- **Build Schedules:** does what the `CreateSchedulesFromDatabase` macro does, from the schedules
+  file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
+  last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
+  Revit schedule is which, so it updates schedules the macro already made.
+- **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
+  on **Review Revit Changes**: the changes made in Revit since the last sync, to accept into the database.
+  The app has to have been opened once, so Revit knows where it is.
+
+**Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
+taken back from Revit). So every change knows which side made it:
+
+- **Changed in Revit:** listed in Review Revit Changes; click `[ ]` in the Accept column (or focus a row and
+  press **Space**) to select changes, then **Accept Selected** and Save.
+- **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
+  **Apply** updates them now, **Review** picks which, **Later** asks again when a project is next opened
+  or switched to. Nothing changes in the model without a click.
+- **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's);
+  Revit leaves those schedules alone until they're reviewed.
+- Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
+  add-in just records that as the last sync.
+
+Schedules built before this (no last sync yet) get a plain side-by-side comparison until they're next built.
+
+**Installing:** step-by-step instructions for users, with troubleshooting, are in
+[INSTALL.md](INSTALL.md). In short: click **Install Revit Add-in...** in the app. It installs the add-in for each Revit
+2025 or later on the computer, for you only, in `%APPDATA%\Autodesk\Revit\Addins\<year>`; no admin
+rights or .NET SDK needed. Then start Revit. The first time, Revit asks whether to load an add-in it
+doesn't know (it isn't signed): choose **Always Load**. Close Revit first when reinstalling.
+
+**If it says Revit is using the add-in after you closed Revit:** a Revit session can keep running in
+the background after its window closes, for example while it finishes syncing, and it keeps the
+add-in open. Let any save or sync finish first. **End task force-closes Revit and can discard
+unsaved changes or interrupt a sync.** If Revit showed a Save/Sync/Discard prompt, choose what you
+want before ending its process.
+1. Open Task Manager (Ctrl+Shift+Esc).
+2. Find the **Revit** process with no project window open. End only that process, and only after
+   confirming you do not need to save or sync its changes.
+3. Click **Install Revit Add-in...** again.
+
+Restarting the computer also clears them.
+
+**Building it (developers):** `.conda\python.exe build_addin.py` builds it into
+`dist\revit-addin\<year>`; `build_exe.py` does this too and bundles the builds into the `.exe`. It
+needs the .NET SDK. Revit 2025 builds from a Revit API reference package (`Nice3point.Revit.Api`,
+set in `revit_addin.API_PACKAGES`) for .NET 8, so one build loads on every Revit 2025 update (2025.5
+and later run .NET 10, which still loads it) and Revit 2025 needn't be installed. Later years build
+against that Revit, so it has to be installed. The code is in
+`revit-addin/`: `Shared/` holds the schedule routine and the schedules file reader, which the
+generated macro also uses (copied into it), so the add-in and the macro stay the same.
+
+## Linker ID
+
+One item, such as AHU-1, is often drawn several times: on the airflow diagram, on a flow diagram, and
+in the 3D model. Only one of them holds the item's design data. The others show its tag, so their
+tag values must match it. `IPS_LINKER_ID` ties them together.
+
+**Not released yet.** The Linker is switched off on `main`, and so in the `.exe`, until it's been tried in
+Revit. It stays on in `dev`. Two switches control it:
+- **The app:** `FEATURES["linker"]` in `config/app_paths.py` hides the Linker Role column and the Linker Tag
+  Set checkbox.
+- **The add-in:** `LinkerEnabled` in `revit-addin/src/App.cs` hides the Linker panel and the check when a
+  project opens.
+
+Linker data in the database is kept either way.
+
+- **Primary and linked elements:**
+  - The **primary** is the main 2D detail item. It holds the design data, and only it shows in data
+    schedules.
+  - **Linked** elements show the same item elsewhere: on another diagram, or the 3D model element.
+- **How a family's role is worked out:** this applies to families that have `IPS_LINKER_ID`.
+  - **Primary:** a **Detail Item** family with design data, meaning parameters beyond its tag values,
+    `IPS_LINKER_ID` and the common parameters (`IPS_GROUP_...`).
+  - **Linked:** any other family, such as a 3D model family or a tag-only 2D copy.
+- **Linker Role column:** the Families tab shows each family's role, for example **Primary (AHU)** or
+  **Linked**. Click a cell to choose **Auto**, **Primary** or **Linked**.
+  - **Auto** works the role out.
+  - **Primary** or **Linked** sets it by hand, and the column then shows **(Set)**. Use this for
+    exceptions: the generic boxes on utility distribution diagrams (`IPS-US_EQUIP_PFD Distribution -
+    ..._2D`) are Detail Items with their own flow data, but they link to the item's primary, so set
+    them to **Linked**.
+- **Tag values:** these are the parameters in sections ticked **Linker Tag Set**, in the section window.
+  - For equipment, tick **Equipment Tag**.
+  - For spaces, make a **Space Tag** section, for example with `IPS_SPACE_Name`, `IPS_SPACE_Number`
+    and `IPS_LEVEL_Number`, and tick it.
+  - A linked element copies the tag values its own family has. All other design data stays on the
+    primary.
+- **The ID:**
+  - **Format:** a prefix and a number, such as `AHU-0001`, `VALVE-0012` or `SPACE-0004`. The prefix is
+    the primary family's Category 2 code, or its Category 1 code when it has none.
+  - **Numbering:** the add-in gives the next free number for that prefix in the project.
+  - **Stability:** once set, the ID never changes, even when the tag or the family does. The ID is
+    readable and sorts in schedules before the item is tagged.
+  - **Type:** single-line Text. Multi-line Text works poorly in tags and schedules, and an unseen line
+    break would stop two IDs matching.
+- **Why not the Revit element ID:** Revit gives a deleted and recreated element a new element ID. The
+  Linker ID lets you link the new element to its primary yourself.
+- **In Revit,** the **Linker** panel on the Design Data tab has three buttons. Each change is one undo
+  step.
+  - **Assign IDs:** gives every primary without an ID its next one. It also finds primaries that share
+    an ID, usually after a copy and paste. It offers to keep the ID on the oldest and renumber the
+    others.
+  - **Link Elements:** pick the primary, then the elements to link, such as a new or recreated 3D
+    element or a copy on another diagram. You can also select them first. They get the primary's ID
+    and tag values; the primary gets an ID first if it has none.
+  - **Sync Linked Elements:** copies each primary's tag values to its linked elements. It also lists
+    linked elements whose primary can't be found, and offers to select them.
+- **When a project opens,** Revit asks **Sync Now** or **Later** if any linked elements are out of
+  date, or if any primaries have no ID yet.
+- **What the add-in never does:** it never adds parameters to the project. A family without
+  `IPS_LINKER_ID` isn't linked. The add-in names any family that has the parameter but isn't in the
+  database.
+
+## Revit Schedule Macro
+
+Saving the database also writes a Revit macro, `CreateSchedulesFromDatabase`. A copy always goes
+next to the save as `<database>.cs`. Save also installs the macro in the user's own Revit
+application macro module and builds that module, so the macro appears in Macro Manager.
+
+**What each user needs (once):**
+
+1. **A macro module.** If you don't have an application macro module yet, create one in Revit
+   2025 or later: **Manage > Macro Manager > Application > Module**, language C#, any name.
+2. **The .NET SDK,** from https://dotnet.microsoft.com/download. Save uses it to build the module.
+3. **Pick the module.** Save picks it by itself when there's only one. With several, it asks
+   once, or you can choose under **Revit Macro Settings**. The choice is remembered per user in
+   `%APPDATA%\DesignDataManager\settings.json`.
+
+**What Save does:**
+
+- **Installs:** it writes the macro into the module's source folder,
+  `%ProgramData%\Autodesk\Revit\Macros\<year>\Revit\AppHookup\<module>\Source\<module>`, as
+  `CreateSchedulesFromDatabase.cs`. The code uses that module's namespace. Any older generated
+  macro file there is removed, since two copies would stop the module building.
+- **Builds:** it builds the module with `dotnet build`, in the background and after the other
+  save files are written, so you can keep working. The build's errors, warnings and a summary
+  appear in Messages when it finishes, and a failed build also pops up its errors. If you save
+  again while it's building, that save's macro is installed and built once the build finishes.
+- **Fixes the .NET version:** Revit updates can need a newer .NET than the module targets. Since
+  Revit 2025.5 the API needs .NET 10, and a .NET 8 module fails with error CS1705. Save then
+  switches the module to the needed version, keeps the old project file as `.csproj.bak`, and
+  builds again. If that .NET SDK isn't installed, Messages says which one to install.
+
+**Running it:** in Revit, open **Manage > Macro Manager**, select `CreateSchedulesFromDatabase`
+under your module and click **Run**. If Revit was open when you saved and the macro doesn't
+appear, restart Revit. To build by hand instead, open the module with **Edit** and press
+**Ctrl+Shift+B**.
+
+When it runs, the macro asks what to build:
+- **Rebuild All Schedules** (the default) or **Rebuild Selected Schedules**. Pick schedules from
+  the list; the search box narrows it, and **Select All** / **Clear** act on the schedules shown.
+  Checking a schedule switches to Rebuild Selected. A ✓ marks schedules already in the project.
+- **Override Existing Schedules** (on by default). On, a Revit schedule that already exists is
+  updated in place. Off, it's left as it is, and the summary lists it as left unchanged; only
+  missing schedules are created.
+
+The project remembers which Revit schedules the macro built, even after a rename in the database
+or in Revit. When a schedule's Revit name differs from the database name, the macro asks what to
+do with it:
+- **Use Database Name:** rename the Revit schedule and update it.
+- **Keep Revit Name:** update the Revit schedule and leave its name. The macro asks again next run.
+- **Leave Unchanged:** don't change this Revit schedule. Cancel does the same.
+- **Create New Schedule:** build a new schedule with the database name. The old one stays in the
+  project, no longer tracked.
+
+Tick **Do the Same for the Rest** to apply the choice to every other changed name in that run. The
+record belongs to one project: in another project, including a schedule copied there, schedules are
+matched by name.
+
+The dialog uses Windows Forms, so the first Save switches it on in the module's project file
+(`<UseWindowsForms>`, without its automatic `using`s, so names such as `View` don't clash with
+Revit's). The original project file is kept as `.csproj.bak`, and Messages says so.
+
+Each schedule in the database becomes three Revit schedules:
+
+| Revit schedule | Category | Columns |
+| --- | --- | --- |
+| `3D - {name}` | Multi-Category (model elements) | hidden columns hidden |
+| `{name} - Working` | Detail Items | every column shown |
+| `{name}` | Detail Items | hidden columns hidden |
+
+- **Schedule Settings,** at the top of the schedule window:
+  - **Schedule Filter:** the `IPS_GROUP_Schedule_Name` value. It defaults to the schedule's
+    name and overrides that parameter for every family in the schedule. Each Revit schedule
+    lists only the elements with that value; the filter column itself is hidden.
+  - **Sorting/Grouping...:** opens a window laid out and worded like Revit's Sorting/Grouping tab;
+    a summary next to the button shows what's set.
+    - **Sort by and three Then by levels:** each picks a column of the schedule (hidden columns too;
+      not combined parameters, which Revit can't sort by), Ascending or Descending, and Header,
+      Footer (Title, count, and totals; Title and totals; Count and totals; or Totals only) and
+      Blank line. A level is available once the one above it sorts by something; setting a level
+      to (none) drops the levels below it.
+    - **Grand totals:** with the same choices, and a custom grand total title.
+    - **Itemize every instance:** on by default.
+    - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
+      schedule is left out and listed as a problem. Removing or renaming a column updates its level.
+    - **Review Revit Changes:** sorting changed in Revit shows as a Sorting/Grouping row; accepting
+      it takes Revit's settings.
+  - **View Template:** the name of a schedule view template in the Revit project. It's applied
+    to all three schedules after they're built. If the template controls fields or filters, its
+    settings win. A name the project doesn't have is listed as a problem.
+- **Columns:** every column takes its header text, width and header groups from the database. To
+  hide a column, tick its box in the **Hidden Column** row under the column headers in the
+  schedule window. The same checkbox is also in the column settings that open when you
+  double-click a header.
+- **Running it again** with Override Existing Schedules on updates the schedules it made
+  before: their columns, filter and header groups are rebuilt to match the database, and the
+  views keep their place on sheets.
+- **When it finishes,** a dialog lists what was created, updated and left unchanged, plus any
+  problems. Problems
+  include a parameter that isn't loaded in the project's families, or a same-named schedule of a
+  different category.
+
+`tests/test_revit_schedule_macro_generator.py` builds the generated macro against the installed
+Revit API (it needs Revit 2025+ and the .NET SDK; otherwise it's skipped), so a macro that won't
+compile fails the tests.
+
+## Schedule Sections
+
+A section is a standard block of columns that many schedules share, such as electrical data. Change
+the section and every schedule using it changes. Sections only change a schedule's columns: they never
+add a parameter to the Revit project.
+
+- **What a section decides:** which columns travel together, their order, their header groups and
+  which columns are hidden. Headers and widths still come from each parameter, and a schedule can
+  still override a header.
+- **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
+  like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
+  included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
+  the most of its columns are listed first.
+- **Start From Schedule...:** builds a section from an existing schedule. Pick a schedule, and the section gets:
+  - its columns, in its order (columns the section already has stay where they are),
+  - which of them are hidden,
+  - its header groups over them. One over all of the section's columns becomes **Header Group Over All
+    Columns**.
+
+  The schedule is ticked on the right, so saving links it to the section; untick it to leave it alone.
+  Then remove, add or move columns as usual.
+- **Header groups:** **Header Group Over All Columns** is the one over the whole section. For more, click
+  headers to select them and **Group Selected Headers**, as in the Schedule Builder; groups can sit inside
+  one another but can't overlap. **Ungroup Selected Headers** removes the innermost group around the
+  selected headers. Selecting every column and grouping sets the one over all columns.
+- **Sections inside sections:** a section can include others, so `Pump` includes `Electric Motor`, which
+  includes `Electrical Data`. Change `Electrical Data` and the preview lists every schedule it reaches, at any
+  level. The outermost caption wins: `Electric Motor` shows one `MOTOR DATA` caption over its columns and
+  the electrical ones, and `Pump`, having no caption, keeps `MOTOR DATA` and leaves its own columns ungrouped.
+- **Only Add Columns a Schedule Already Has** is on by default, so a section doesn't add empty columns.
+  A schedule with none of the section's columns gets them all.
+- **Preview Changes...** shows each schedule's columns now and after, and which header groups are replaced,
+  trimmed or dropped. Nothing changes until **Apply Selected**. If a schedule shows a different header from
+  the parameter's, a check lets you go back to the parameter's.
+- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column, and a label
+  names the sections in use. Remove a section's column to leave it out of that schedule; add it back and it
+  returns to its place. A section's columns move only together, and only the section can reorder them.
+- **Rules:** a parameter can be in only one section of a schedule. If you don't accept an edit for a schedule,
+  it keeps its columns and stops using its section. Deleting a section leaves its columns as ordinary ones,
+  and any section including it lists them directly. Adding a section takes over any section inside it that
+  the schedule already uses.
+
+## Combined Parameters
+
+A combined parameter is one schedule column that joins several parameters, as Revit's combined
+parameters do. `TAG` joins the five tag terms, with a `-` before terms 2 and 4, so it reads like `HW-P-1A`.
+It's only a column: no family holds it, it isn't in the shared parameter file, and Revit works out its value.
+
+- **Combined Parameters tab:** click **Add Combined Parameter...**, or double-click one. Give it a name, a
+  column header and width, then add the parameters to combine, in order. Select rows to set their
+  **Prefix**, **Suffix** and **Separator** (the separator goes before the next part); spaces count.
+- **Using it:** **Add Parameter...** in the Schedule Builder lists combined parameters too, and a section can
+  list one. When adding a section, a schedule with all of a combined parameter's parts counts as having it.
+- **In the Schedule Builder:** its column shows its pattern in the Formula row, and each family's row shows
+  the value its Default Values come to. Header, width and hidden work like any column.
+- **Renames and deletes:** renaming a part parameter updates it. Deleting one drops that part; a combined
+  parameter with no parts left shows an error. Deleting a combined parameter takes it out of every schedule
+  and section.
+
+## Drop-Down Lists
+
+Every drop-down list can be searched: start typing, and a list under the box shows only the choices
+containing what you typed. Choices that start with it come first, and case doesn't matter.
+- **Picking:** use Up and Down to move, then Enter, or click a choice.
+- **Escape** closes the list.
+- **The arrow** shows the same narrowed choices.
+- **Lists of fixed choices** only take one of them. If you leave the box, or click anything else such
+  as OK, with text that isn't a choice, the box takes the only match, or goes back to its previous
+  value.
+- **Lists that allow new values,** such as the name terms in the Parameter Name Builder, keep whatever
+  you typed.
+
+## Scrolling, Copy and Paste
+
+- **Mouse wheel:** scrolls the table or list under the pointer, including the Schedule Builder's
+  grid and the section window's schedule list. Hold Shift to scroll sideways.
+- **Schedule Builder, family and section windows:** click a cell, then Ctrl+C copies it. With
+  column headers selected, it copies their parameter names. Ctrl+V pastes into the clicked cell
+  as if you had typed it there, so the usual prompts and checks apply; a formula cell opens the
+  Formula Builder with the pasted text. From a block copied in Excel, only the first value is used.
+- **Main tabs:** Ctrl+C copies the clicked cell, or the selected rows (tab-separated, ready for
+  Excel) when several are selected. On the Parameters and Families tabs, Ctrl+V pastes into the
+  clicked cell.
+- **Right-click** a cell for Copy and Paste (and Copy Rows on the main tabs).
+- Pasting into an empty box replaces its gray hint.
+
+## Formula Builder
+
+Clicking (or double-clicking) a formula anywhere (the Default Formula column on the Parameters
+tab, or a Default Formula row in a schedule or family window) opens the **Formula Builder**.
+
+Where a formula is in use, the Default Value shows **Formula in Use** and can't be edited, as in
+Revit, where a formula sets the value. In the schedule and family windows it's grayed out. On the
+Parameters tab only the text changes, because that table can't gray out a single cell. In Apply to
+All Families it shows only when every family uses a formula. Clear the formula to enter a value again.
+
+The Formula Builder:
+
+- Type the formula, or double-click a parameter or function to insert it at the cursor. The
+  operator buttons insert `+ - * / ^ = < > & ( ) ,` and **"Text"** a pair of quotation marks.
+- In a family's row, the list offers that family's parameters; in Apply to All Families, the
+  parameters of every family in the schedule.
+- It checks the formula as you type and lists what's wrong. **Save** is only available for a valid
+  formula: correct syntax, only real parameters, not the parameter itself, text (quotation marks or
+  `&`) only in a Text parameter's formula, for a family, only parameters the family has, and no
+  loop (A uses B and B uses A, checked with the family's own formulas in a family row).
+- A blank formula is allowed: Save clears it. **Clear** empties the box; **Cancel** changes nothing.
+
+## Deleting
+
+- **Parameters tab, Delete Parameters...:** deletes the selected parameters from the database. The
+  question lists the families, schedules, sections and combined parameters that lose them, and the
+  formulas that use them (which then show an error). Revit keeps the shared parameter where it's
+  already loaded.
+- **Families tab, Delete Families...:** deletes the selected families and takes them off their
+  schedules. **Remove Parameters From Family...** picks parameters to take out of the selected
+  family; they stay in the database, and the family's Default Values for them go.
+- **Schedules tab, Delete Schedules...:** the macro stops making them; schedules it already made
+  stay in Revit until deleted there.
+- Changing a parameter's **Data Type** asks first: Revit ties a shared parameter's GUID to its data
+  type, so the parameter gets a new GUID.
+
+## Families: Codes and Names
+
+On the Families tab, one click on a cell edits it in place; one click on a **Name** opens the Family
+Name Builder (below). Double-click does nothing.
+
+A family's **Client**, **Country**, **Category 1** and **Category 2** are picked from dropdowns
+listing every one already in the database. To add one that isn't listed, choose **Add New...** and
+enter its name and code. The **Client Code**, **Country Code**, **Category 1 Code** and
+**Category 2 Code** columns show their abbreviations, for example IPS, US, EQUIP and AHU. A code
+belongs to the client (country, ...), not the family, so editing it on one family changes it for
+every family with that client. Each code must be unique within its kind.
+
+**Category Code** belongs to the Revit category: **3D** for categories placed in floor plans
+(Mechanical Equipment, Duct Accessories, ...), **2D** for those on drafting views (Detail Item,
+Generic Annotation, ...), and blank for categories used in both (Multi-Category Tags). Several
+categories share a code; editing it on one family changes it for every family of that category.
+
+**Parameter Name Builder:** one click on a Name on the Parameters tab opens it, and **Add
+Parameter...** opens it to add a new one. It works like the Family Name Builder below. The terms
+are Company Code, Parent Category, Child Category, Descriptor, Clarifier and Units, each with
+**Use**, a **Prefix**, a **Suffix** and ▲▼ to reorder it, in one format shared by every parameter.
+The default format reproduces the master workbook's names, e.g. `IPS_SPACE_Air_ExhOccMax_CFM`:
+nothing separates Descriptor from Clarifier, so a Clarifier like `_TermUnit` brings its own
+underscore. Parameters have no other place for their terms, so the Values are edited here: Company
+Code, Parent Category, Child Category and Units list the values already in use, and typing adds a
+new one. Names over 30 characters get the workbook's long name warning.
+- **Rename This Parameter** saves the terms and the format, and renames the parameter if the
+  **New Name** differs, asking about the GUID as any parameter rename does. Opening a parameter and
+  saving with nothing changed changes nothing.
+- Changing the format doesn't rename other parameters. There's no rename-all: when a parameter is
+  next opened, the builder shows the name the new format gives it.
+- A parameter without recorded terms shows a guess from its name.
+- A new parameter's Data Type, Default Group Under and Instance or Type are chosen in the builder.
+
+**Family Name Builder:** builds a family's name from its terms: Client Code, Country Code,
+Category 1 Code, Category 2 Code, Description, Category Code, and the Category 1 and Category 2
+names. Each term has **Use**, a **Prefix**, a **Suffix** and ▲▼ to reorder it. A used term adds
+Prefix + value + Suffix; a blank value is left out with its prefix and suffix, and the first term
+in a name has no prefix, so prefixes work as separators. The default format reproduces the master
+workbook's names, e.g. `IPS-US_CTRL_Device_Pilot Light_2D`. The **New Name** can be edited before
+renaming.
+- **Rename This Family** renames the family and saves the format.
+- **Rename All Families to Match...** lists the families whose names differ from the format and
+  renames them after you confirm. Families whose new name would be blank, or the same as another
+  family's, are left as they are and listed in Messages. Only names in the database change.
+
+The format (order, prefixes, suffixes) is shared by every family and saved in the `.ddm.json`
+database (not in the CSV copy).
+
+## Overriding Default Values
+
+A parameter's default value, formula and Group Under can be overridden for a family, and its
+default value can be overridden for a family in one schedule. The family and schedule windows show
+all of this in one table, and their **ⓘ Override Rules** button explains it in the GUI. The
+explanation is kept in `OVERRIDE_RULES` in `ddm_gui.py`, so keep it in step with this section.
+
+**Three levels**
+
+| Level | Set on | Applies to |
+| --- | --- | --- |
+| Parameter Default Value | the parameter | every family and schedule that doesn't override it |
+| Family Default Value | one family | that family, in every schedule it's in |
+| Schedule Default Value | one family in one schedule | that family, in that schedule only |
+
+**Which value wins:** the most specific one. A Schedule Default Value beats a Family Default
+Value, and a Family Default Value beats the Parameter Default Value. If you clear an override
+(delete the value and save), the level above shows through again.
+
+**What can be overridden:**
+- **Default Value:** at all three levels.
+- **Formula, Group Under and Instance or Type:** at the Parameter and Family levels only. They
+  describe the family, so in a schedule a family's row sets the family's own, which every schedule
+  it's in uses.
+
+**Reading the tables:**
+- **Black text:** set at this level.
+- **Gray text:** inherited from the level above.
+- **Bold text** (schedule window): the value the schedule ends up using. A family's cell is bold
+  when the schedule or the family sets its own value; the Parameter cell is bold when a family
+  falls back to the parameter's (or the schedule has no family with that column). The Default
+  Header is bold unless the schedule overrides the column's header.
+- **White cell:** editable. Shaded cells are labels.
+- **Shaded value cell:** doesn't apply, because the family doesn't have that parameter. In a
+  schedule, an **Add Parameter to Family** button adds the missing parameter to the family, and
+  **Add All Parameters** under the family's name adds every column it's missing at once.
+- **Column Width (in)** (Schedule Builder, Schedule section): this column's width in this schedule
+  only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
+- **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
+  by every schedule that doesn't set its own.
+- **Default Header** (schedule window, Parameter section): the parameter's own header text, which
+  a column uses unless the schedule overrides it (double-click the column header). Gray means
+  the parameter has none, so the header is its name.
+- **Parameter section in the schedule window:** click a cell to edit the parameter itself
+  (Name, Default Header, Default Value, Formula, Group Under, Instance or Type). It changes the
+  parameter for every family and schedule, as editing it on the Parameters tab does; a rename
+  asks about the GUID first. In the family window the section is read-only.
+
+To edit a cell, click it in the schedule window (double-click it in the family window) and type.
+Enter or clicking away saves, Tab moves to the next cell, and Escape cancels.
+
+**Apply, Discard Changes and Close** (Schedule Builder, bottom):
+- **Edits show at once in the Builder,** and the values you type are checked as you enter them (a bad
+  width, a taken name, a formula that isn't valid). The check of the whole database and the main tabs
+  and messages wait until you click **Apply**; "Unapplied Changes" shows until you do. This keeps the
+  Builder quick.
+- **Discard Changes** puts the database back as it was when the Builder opened, or as of the last Apply,
+  and reopens the Builder.
+- **Close** with unapplied changes asks Apply, Discard Changes or Keep Editing.
+- **Status and Validation** at the top of the Builder show the result of the last Apply.
+- **Changes redraw the table in place:** editing a Default Header or Default Column Width, renaming a
+  parameter, and adding, removing or moving columns and families. The window stays, with its scroll
+  position and selected columns. Only renaming the schedule, Discard Changes, and adding the first column
+  to an empty schedule rebuild the window (keeping its place and your unapplied changes).
+
+**Apply to All Families rows:** in a schedule, these rows are a shortcut, not another level. They set
+every family in the schedule that has that column:
+- **Default Value** becomes each family's Schedule Default Value, in this schedule only.
+- **Formula** and **Group Under** become each family's Family Default Formula or Group Under.
+  Revit keeps these in the family, so they change the family in every schedule it's in.
+- **Instance or Type** (a drop-down) sets each family's own Instance or Type the same way.
+
+**Instance or Type:** each family can make a parameter Instance or Type, whatever the parameter's
+own setting. Set it in the family window, or in a schedule on the family's row or the Apply to
+All Families row; both set the family itself, so every schedule it's in uses it. Blank uses the
+parameter's. The RF Tools export (`.rfps`) uses each family's own Instance or Type, Default
+Value, Formula and Group Under, and the CSV keeps them on the family's link rows.
+
+**RF Tools exports:** Save writes two. `database.rfps` has one template per family, with the
+family's own parameters and settings. `database_schedules.rfps` keeps the older layout: one
+template per schedule, named after it, with the schedule's columns and each parameter's own
+settings. Combined parameters are left out of both, since they aren't Revit parameters.
+
+Each cell shows the shared value, **(Varies)** when the families differ, or blank when none is
+set. Leaving a (Varies) cell unchanged changes nothing.
+
+**Where else to override:** after you change a Family or Schedule Default Value, a prompt asks
+where else it should go.
+- **From a schedule:** pick other families in the same schedule to get the same value.
+- **From a family:** pick schedules that family is in to get the same value.
+- **Override Parameter Default Value?** makes the value the parameter's default for everything
+  that doesn't override it.
+
+Formula and Group Under changes offer only the parameter checkbox, because schedules can't hold
+them.
+
+**Renames:** overrides follow parameter and family renames. That includes parameter names used
+inside formula overrides.
+
+The model behind this is `Catalog.apply_override` and `Catalog.resolved_value` in
+`revit_parameter_manager.py`. For how the model fits together, see
+`parameter_model_overview.md`.
+
+Quickbase sync reads `QB_APP_ID`, `QB_USER_TOKEN` and optionally `QB_APP_TOKEN` from the environment.

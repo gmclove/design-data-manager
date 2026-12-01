@@ -8,7 +8,68 @@ import ddm_gui as gui_module
 from config import app_paths
 from ddm_gui import DDMGUI
 from revit_schedule_macro_generator import schedule_specs
-from test_ddm_gui import descendants, find_button
+from revit_sync import Difference
+from test_ddm_gui import descendants, find_button, make_test_gui
+
+
+def test_note_conflict_options_are_exclusive_and_accept_one_shared_list(tmp_path):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        schedule = gui.catalog.schedules[0]
+        spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
+        columns = [
+            {
+                "parameter": item["parameter"],
+                "heading": item["header"],
+                "width_feet": item["width_feet"],
+                "hidden": item["hidden"],
+            }
+            for item in spec["columns"]
+        ]
+        sent = [
+            {
+                "guid": schedule.guid,
+                "role": role,
+                "name": name,
+                "itemize": spec["itemize"],
+                "columns": columns,
+                "unavailable": [],
+                "comments": comments,
+            }
+            for role, name, comments in (
+                ("Model", f"3D - {schedule.name}", ["Model note"]),
+                ("Working", f"{schedule.name} - Working", ["Working note"]),
+                ("Finished", schedule.name, []),
+            )
+        ]
+        path = app_paths.get_revit_sync_path(gui.checkpoint_path)
+        path.write_text(json.dumps({
+            "version": 1, "project": "Test", "sent_at": "now", "sent_by": "revit-user",
+            "schedules": sent, "unlinked": [],
+        }), encoding="utf-8")
+
+        window = gui.open_revit_changes()
+        notes = [(difference, selected) for difference, selected in window.checks if difference.kind == "comments"]
+        assert [difference.parameter for difference, _selected in notes] == ["Model", "Working"]
+        find_button(window, "Select All").invoke()
+        assert not any(selected.get() for _difference, selected in notes)
+        notes[0][1].set(True)
+        notes[1][1].set(True)
+        assert [selected.get() for _difference, selected in notes] == [False, True]
+
+        accept = next(
+            widget for widget in descendants(window)
+            if isinstance(widget, ttk.Button) and widget.cget("text").startswith("Accept Selected")
+        )
+        accept.invoke()
+        assert [comment["text"] for comment in schedule.active_comments()] == ["Working note"]
+    finally:
+        root.destroy()
+
+
 def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_checked_ones(tmp_path, monkeypatch):
     infos = []
     monkeypatch.setattr(gui_module.messagebox, "showinfo", lambda *args, **kwargs: infos.append(args))
@@ -49,9 +110,12 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
         root.update()
         checks = {difference.kind: var for difference, var in window.checks}
         assert set(checks) == {"heading", "itemize"}
-        # The values show side by side.
-        shown = [widget.cget("text") for widget in descendants(window) if isinstance(widget, tk.Label)]
-        assert {"Database Value", "Revit Value", "From Revit", spec["columns"][0]["header"]} <= set(shown)
+        # The values show side by side in the virtualized table.
+        tree = window.diff_tree
+        headings = {tree.heading(column)["text"] for column in tree["columns"]}
+        shown = {value for item in tree.get_children() for value in tree.item(item, "values")}
+        assert {"Database Value", "Revit Value"} <= headings
+        assert {"From Revit", spec["columns"][0]["header"]} <= shown
 
         # Nothing is selected to start with, so there's nothing to accept.
         accept = next(
@@ -78,6 +142,49 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
         root.destroy()
 
 
+def test_large_review_populates_in_batches_without_per_cell_widgets():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        differences = [
+            Difference(
+                schedule_name=f"Schedule {index}",
+                kind="itemize",
+                database_value="Yes",
+                revit_value="No",
+            )
+            for index in range(600)
+        ]
+        window = gui._build_revit_changes_window(
+            {"project": "Large project", "sent_at": "now"}, differences,
+        )
+        assert str(window.tk.call("wm", "transient", window._w)) == str(root)
+        assert window.loading
+        assert 0 < len(window.diff_tree.get_children()) < len(differences)
+        assert len(window.winfo_children()) < 10
+
+        responsive = []
+        root.after(0, lambda: responsive.append(True))
+
+        def finish_when_loaded():
+            if window.loading:
+                root.after(5, finish_when_loaded)
+            else:
+                root.quit()
+
+        root.after(0, finish_when_loaded)
+        root.mainloop()
+        assert responsive
+        assert not window.loading
+        assert len(window.checks) == len(differences)
+        assert len(window.diff_tree.get_children()) == len(differences)
+        window.destroy()
+    finally:
+        root.destroy()
+
+
 
 def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypatch):
     from test_ddm_gui import make_test_gui
@@ -86,6 +193,22 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     gui.checkpoint_path = tmp_path / "database.ddm.json"
     opened = []
     monkeypatch.setattr(gui, "open_revit_changes", lambda: opened.append(True))
+    root_calls = []
+
+    class Root:
+        def deiconify(self):
+            root_calls.append("deiconify")
+
+        def lift(self):
+            root_calls.append("lift")
+
+        def focus_force(self):
+            root_calls.append("focus_force")
+
+        def attributes(self, *_args):
+            pytest.fail("Revit handoff should not force the DDM root to stay topmost")
+
+    gui.root = Root()
     path = app_paths.get_revit_sync_path(gui.checkpoint_path)
 
     def send(sent_at, review=True):
@@ -103,3 +226,4 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     send("2026-11-10 09:10:00")
     assert gui.check_revit_review_request() is True
     assert len(opened) == 2
+    assert root_calls == ["deiconify", "lift", "focus_force"] * 2

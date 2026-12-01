@@ -2,6 +2,66 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## Unreleased: Schedule Notes
+- Release builds now default to the demo CSV catalog and stage it as JSON; source development continues to use
+  the configured `database_folder`, which may be the live catalog.
+- Revit's Design Data Manager command starts the GUI before sending its project snapshot. Snapshot lookup now
+  indexes project schedules once rather than rebuilding a Revit collector for each database schedule and role;
+  the launch-time improvement still needs a live Revit test.
+- Python startup avoids per-family schedule validation during catalog loading, reuses a catalog-column map per
+  schedule lookup, and skips rendering empty tables before loading the database. DDMGUI initialized in 2.21s
+  against the configured live catalog (1,241 parameters, 351 families, 113 schedules); the Revit 2025 add-in
+  was rebuilt and installed with all five payload files matching the build. Launch time and stability still need
+  verification in Revit; the user will open and close Revit manually.
+- Revit's saved startup snapshot contains 333 schedules and 5,564 differences. The old review window created
+  separate Tk widgets for each difference and blocked the UI. It now uses a Treeview populated in 200-row batches;
+  with that snapshot, opening returned in 0.12s and all 4,844 displayed rows rendered in 1.15s. The configured
+  1.60 MB catalog contains no notes, so note history is unrelated to this stall.
+- Fixed Revit-launched auxiliary windows appearing behind the app/Revit by removing the temporary topmost root
+  override and explicitly owning popup windows; the user confirmed the popups now open. Full schedule and notes
+  round-trip testing in Revit remains pending.
+- Schedule Builder now manages per-schedule ordered notes, with stable IDs, author/time history,
+  position-change events and soft deletion; edits remain held until Apply/Discard.
+- Revit receives the active list in compact, numbered Header rows for Model, Working and Finished.
+  Revit edits return through Review Revit Changes; divergent variants are exclusive whole-list choices.
+- Catalog format 5 keeps prior versions readable. DDM/Revit note conflicts use the existing
+  three-way sync review.
+- Validated with the full Python suite (499 passed), including the add-in build/schedule-data
+  round-trip and generated Revit macro build. The Revit 2025 add-in is installed and loaded, but
+  live note rendering/sync testing remains pending; Revit UI automation was stopped before a test build.
+- Fixed the Revit "changes are disabled" error when opening DDM: `OpenAppCommand` now reads
+  schedule table data in a manual transaction and rolls it back. The targeted build/round-trip check
+  passed; the updated Revit 2025 payload was installed on 2026-12-01 and verified against the build.
+  The user confirmed the GUI opens from Revit; its slow startup is tracked in `chat/plan.md`, while
+  live note rendering/sync remains pending.
+- README/INSTALL clarify how a configured database folder overrides local defaults and warn that
+  ending a background Revit process can discard unsaved work or interrupt synchronization.
+- Removed the temporary Footer/Clean Probe ribbon commands and GLoveMacros footer/header probes
+  used during note development. Rebuilt and installed the cleaned Revit 2025 add-in; no project
+  elements were changed.
+
+## 2026-11-23: Searchable drop-down lists
+- `ddm_dropdown.SearchableCombobox` replaces every `ttk.Combobox` in `ddm_gui.py` (user: typing narrows every
+  drop-down). Typing shows a Listbox placed in the same toplevel (no focus change) with `matching()` results
+  (starts-with first, case-insensitive) and narrows the arrow's values; Up/Down/Enter/click pick and fire
+  `<<ComboboxSelected>>`; first Escape closes the list. Its handlers sit on a per-instance bind tag ahead of the
+  widget's, so screens' own (even non-`add`) bindings run after it. `state="readonly"` means strict: on focus-out
+  or any click elsewhere (`bind_all` ButtonPress, before a button's command), non-choice text becomes the single
+  match or reverts. `state(["readonly"])` is ignored so dialogs re-enabling it keep it typeable.
+- Checked with real key events: typing "ty" in a cell's Instance/Type list and Enter commits "Type".
+
+## 2026-11-23: Schedule Builder: click a column's Name to swap its parameter
+- `Schedule.swap_column(old, new)` (user): keeps place, header group, hidden, width override and sort levels (via
+  `_param_renamed`); drops the old parameter's header override and Schedule Default Values; sort levels go for a
+  combined parameter; refuses a section's column, or a parameter of a section the schedule uses.
+- A plain click on a Builder Name cell opens a single-pick list (Swap); its **Rename Parameter Instead...** button
+  gives the old in-place rename. `_pick_names` gains `single`, `action` and `other_buttons`.
+
+## 2026-11-20: INSTALL.md: For the BIM Lead: Setting Up the Team Database
+- What's in ddm-data, where it should live (own OneDrive now; a Teams/SharePoint library long term, and how to
+  move it), sharing with Specific people + **Can edit** (everyone: the add-in writes `revit-sync.json` and
+  `revit-widths` there), one editor at a time, and restoring from OneDrive version history or a conflict copy.
+
 ## 2026-11-20: Database Location... (team database on a new machine)
 - Bottom bar: **Database Location...** and a "Database: <file>" label (refreshed by `_mark_saved` and at startup).
   `choose_database_location(folder)`: asks about unsaved changes; opens `<folder>/database.ddm.json`, or offers to

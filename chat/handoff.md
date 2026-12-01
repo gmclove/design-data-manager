@@ -8,7 +8,11 @@ folder works.
   then merge `dev` into `main`.
 - Commit/push only when the user asks.
 - Build the `.exe` (`build_exe.py`, see the README) only when merging `dev` into `main`, never for
-  a `dev` push; then check it starts.
+  a `dev` push; then check it starts (with `$env:APPDATA` set to a scratch folder, so it doesn't
+  touch the user's settings or installed add-in). Release `.exe`s go on the public GitHub releases
+  page, so build them with the **demo** database as master (convert `data/test_data/demo_data.ddm.csv`
+  to JSON first), never the live one. Releases: README "Releasing an update"; main carries
+  unreleased features switched off (`FEATURES`, `App.LinkerEnabled`).
 - Always `git fetch` first: work happens on two machines.
 - Run tests with `pytest`. All tests live in `tests/`; config is `[tool.pytest.ini_options]` in
   `pyproject.toml`. On the second machine use the project env: `./.conda/python.exe -m pytest`.
@@ -36,13 +40,55 @@ one: stay away from project parameters, and add parameters to families instead.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
 ## State (2026-11-05)
+- **Current session, branch `schedule-notes`:** implemented Schedule Notes in the model, Schedule
+  Builder and Revit sync. Notes have stable IDs, explicit 1-based positions, author/time history,
+  move/edit/delete events and soft deletion. The Revit add-in writes numbered, compact Header rows
+  to all three schedule variants and sends their ordered text back for review. Divergent variants
+  are exclusive choices; accepting a Revit list records the Windows user and sync timestamp.
+  Validation: full suite passed (496 tests), including the latest add-in build/schedule-data
+  round-trip and generated macro build. Rebuilt and installed the Revit 2025 add-in; the user
+  manually resolved the unsigned-add-in warning and reopened the scratch project. Live note
+  rendering/sync was not completed. The temporary schedules-file setting was restored, and no
+  test schedule was built. The Design Data Manager command later failed because Revit requires a
+  modifiable transaction for schedule table reads; `OpenAppCommand` now reads within a manual
+  transaction and rolls it back. The targeted add-in build/round-trip check passed, and the updated
+  Revit 2025 payload was installed on 2026-12-01 with all five files verified against the build.
+  The user confirmed the installed command opens the Python GUI; launch was slow. Current uninstalled
+  changes start the GUI before sending the Revit snapshot and reuse one schedule collection. The
+  targeted packaging/add-in tests pass (10); rebuild, reinstall, measure the launch, and investigate
+  the reported crashes in Revit. Live note rendering/sync remains untested. Temporary note-development
+  probes were removed from the GLoveMacros source/list and add-in; the cleaned add-in was rebuilt,
+  installed and hash-verified. No Revit project elements were changed during cleanup.
+  No commit or push was made.
+- **2026-12-01 startup follow-up:** `Schedule` now loads its family list in one batch and uses a per-lookup catalog
+  column map; `DDMGUI` skips an empty render before it loads the database. Full suite: 498 passed. Measured DDMGUI
+  initialization at 2.21s with the configured live catalog (1,241 parameters, 351 families, 113 schedules), and
+  `build_addin.py 2025` succeeds. The add-in was installed for Revit 2025 and all five payload files hash-match the
+  build. The user will open/close Revit manually; launch time and runtime/crash behavior remain unverified. No
+  commit or push was made.
+- **2026-12-01 review-window follow-up:** The saved Revit snapshot contains 333 schedules, 5,564 differences
+  (4,840 actionable). The old review dialog built thousands of Tk widgets on the UI thread; it now renders one
+  Treeview in batches of 200. On the saved snapshot, the window returns in 0.12s and renders 4,844 rows in 1.15s.
+  The configured live catalog is 1.60 MB and has zero notes, so author/history tracking is not causing the crash;
+  no tracking fields were removed. All 499 Python tests pass. The user confirmed popup windows now open when DDM
+  is launched from Revit after removing the temporary root topmost behavior and assigning transient owners to
+  auxiliary windows. Broader startup-time, stability and schedule/note round-trip checks remain pending; the user
+  handles Revit testing.
+- **2026-11-23 handoff update:** uncommitted work adds searchable drop-down lists across the GUI and
+  lets a Schedule Builder Name cell swap it for another parameter. The swap keeps column position,
+  header group, hidden state, width and sort settings. The search box supports keyboard and click
+  selection, strict fixed-choice settlement, and Escape-first behavior. Documentation and tests were
+  updated. Validation: targeted dropdown/model/GUI tests pass (228), and the full pytest suite passes
+  (486). No commit or push was made.
 - Schedule sections and combined parameters are in `main` since 2026-11-09 (`dev` merged into `main`; `.exe` rebuilt with the live database, format 4). The live `database.ddm.json` now has them (user, 2026-11-09): format 4, 31 sections, TAG on 100 schedules, `Exhaust Equip` using `Equipment Tag`. The test copy was merged into it and removed. The `.exe` in `dist/` (built 2026-11-09 from `29c60f0`) opens it; the older beta `.exe` testers have doesn't.
 - The user's `reference code/equipment-inventory.zip` was reviewed and then deleted with the user's approval (2026-11-08): ideas taken, no code ported, see [decisions.md](decisions.md) and the roles entry in [plan.md](plan.md).
 - Next time the user saves in the GUI, the `.txt`, `.rfps` and `.cs` in `ddm-data` pick up the
   `IPS_SPACE_AirReq_DuctLeak_PRCNT` rename (GUID kept). In Revit it keeps the old name until its
   shared parameter is updated. Fix it in the workbook too; import corrects it either way.
-- `main` = `dev` as of 2026-11-09 (merge `dev` into `main` when asked; build the `.exe` then); `v0.1.0-beta` tags `82727d5`. The beta `.exe` is shared with
-  testers outside GitHub (the repo is public and the `.exe` holds the master database).
+- `main` carries the 0.2.0 release settings; `dev`/`schedule-notes` remain on the development settings.
+  Source development uses the configured `database_folder`, which may point to the live catalog.
+  `build_exe.py` now defaults to the demo CSV and converts it for packaging; do not redistribute an
+  older executable without verifying its bundled master database.
 - Latest work (see [changelog.md](changelog.md)): unsaved-changes warning (close / Load / Import);
   Families tab: Category 1/2 + codes, Category Code (2D/3D per Revit category), Family Name Builder
   (one click on a Name; shared `family_name_format`), no family double-click window; schedule

@@ -56,6 +56,18 @@ namespace DesignDataManager.Schedules
         public string[] Parameters { get; }
     }
 
+    public sealed class DdmComment
+    {
+        public DdmComment(string id, string text)
+        {
+            Id = id;
+            Text = text;
+        }
+
+        public string Id { get; }
+        public string Text { get; }
+    }
+
     /// <summary>One Sort by / Then by level: Revit's ScheduleSortGroupField.</summary>
     public sealed class DdmSortLevel
     {
@@ -117,7 +129,8 @@ namespace DesignDataManager.Schedules
     {
         public DdmSchedule(
             string name, string guid, string filterValue, bool itemize, string viewTemplate,
-            DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null)
+            DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null,
+            DdmComment[]? comments = null)
         {
             Name = name;
             Guid = guid;
@@ -127,6 +140,7 @@ namespace DesignDataManager.Schedules
             Columns = columns;
             HeaderGroups = headerGroups;
             Sorting = sorting ?? DdmSorting.None;
+            Comments = comments ?? Array.Empty<DdmComment>();
         }
 
         public string Name { get; }
@@ -137,6 +151,7 @@ namespace DesignDataManager.Schedules
         public DdmColumn[] Columns { get; }
         public DdmHeaderGroup[] HeaderGroups { get; }
         public DdmSorting Sorting { get; }
+        public DdmComment[] Comments { get; }
     }
 
     /// <summary>A parameter by name and shared-parameter GUID (blank when the database has none).</summary>
@@ -259,14 +274,25 @@ namespace DesignDataManager.Schedules
         public static string SpecJson(DdmSchedule spec)
         {
             object basics = SpecBasics(spec);
-            if (spec.Sorting.IsNone)
+            if (spec.Sorting.IsNone && spec.Comments.Length == 0)
             {
                 // Without sorting, the same text as before sorting was added, so the last sync of
-                // an unsorted schedule still matches.
+                // an unsorted schedule without notes still matches.
                 return JsonSerializer.Serialize(basics);
             }
             System.Text.Json.Nodes.JsonObject node = JsonSerializer.SerializeToNode(basics)!.AsObject();
-            node["sorting"] = JsonSerializer.SerializeToNode(SortingJson(spec.Sorting));
+            if (!spec.Sorting.IsNone)
+            {
+                node["sorting"] = JsonSerializer.SerializeToNode(SortingJson(spec.Sorting));
+            }
+            if (spec.Comments.Length > 0)
+            {
+                node["comments"] = JsonSerializer.SerializeToNode(spec.Comments.Select(comment => new
+                {
+                    id = comment.Id,
+                    text = comment.Text,
+                }));
+            }
             return node.ToJsonString();
         }
 
@@ -350,11 +376,30 @@ namespace DesignDataManager.Schedules
             DdmHeaderGroup[] groups = spec.GetProperty("header_groups").EnumerateArray().Select(group => new DdmHeaderGroup(
                 Text(group, "caption"),
                 group.GetProperty("parameters").EnumerateArray().Select(name => name.GetString() ?? "").ToArray())).ToArray();
+            DdmComment[] comments = Array.Empty<DdmComment>();
+            if (spec.TryGetProperty("comments", out JsonElement commentNodes))
+            {
+                if (commentNodes.ValueKind != JsonValueKind.Array)
+                {
+                    throw new InvalidDataException("A schedule's comments must be a list.");
+                }
+                comments = commentNodes.EnumerateArray().Select(comment =>
+                {
+                    string id = Text(comment, "id");
+                    string text = Text(comment, "text");
+                    if (comment.ValueKind != JsonValueKind.Object || id.Trim().Length == 0 || text.Trim().Length == 0)
+                    {
+                        throw new InvalidDataException("Each schedule comment needs an ID and nonblank text.");
+                    }
+                    return new DdmComment(id, text);
+                }).ToArray();
+            }
             return new DdmSchedule(
                 Text(spec, "name"), Text(spec, "guid"), Text(spec, "filter_value"),
                 spec.GetProperty("itemize").GetBoolean(), Text(spec, "view_template"), columns, groups,
                 spec.TryGetProperty("sorting", out JsonElement sorting) && sorting.ValueKind == JsonValueKind.Object
-                    ? ReadSorting(sorting) : null);
+                    ? ReadSorting(sorting) : null,
+                comments);
         }
 
         private static bool Flag(JsonElement element, string name, bool fallback) =>

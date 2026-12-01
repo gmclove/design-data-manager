@@ -279,7 +279,7 @@ def test_saved_file_is_readable_json(catalog, tmp_path):
 	build_sample(catalog)
 	path = catalog.save(tmp_path / 'catalog.json')
 	data = json.loads(path.read_text() if hasattr(path, 'read_text') else open(path).read())
-	assert data['version'] == 4
+	assert data['version'] == 5
 	assert [param['name'] for param in data['params']] == ['Width', 'Height', 'Area']
 	assert data['families'][0]['param_names'] == ['Width', 'Height', 'Area']
 	assert [param['name'] for param in data['families'][0]['custom_params']] == ['LocalOnly']
@@ -449,6 +449,45 @@ def test_catalog_rename_moves_schedule_overrides_and_header_groups(catalog):
 	assert schedule.header_groups[0]['parameter_names'][0] == 'PanelWidth'
 	header = {param.name: param.header_text for param in schedule.params}
 	assert header['PanelWidth'] == 'W'
+
+
+def test_swap_column_puts_another_parameter_in_its_place(catalog):
+	for name in ('Width', 'Height', 'Depth', 'Length'):
+		catalog.add_param(name, 'Length')
+	catalog.add_family('F', ['Width', 'Height', 'Depth'])
+	schedule = catalog.add_schedule('S', ['F'], field_names=['Width', 'Height', 'Depth'])
+	schedule.override_param('Width', header_text='W', grid_column_width=2.0)
+	schedule.override_family_param('F', 'Width', value='3')
+	schedule.add_header_group('Size', ['Width', 'Height'])
+	schedule.set_field_hidden('Width', True)
+	schedule.set_sorting([{'parameter': 'Width'}])
+
+	schedule.swap_column('Width', 'Length')
+
+	assert [param.name for param in schedule.params] == ['Length', 'Height', 'Depth']
+	assert schedule.header_groups[0]['parameter_names'] == ['Length', 'Height']
+	assert schedule.hidden_field_names == {'Length'}
+	assert schedule.grid_column_width_overrides == {'Length': 2.0}  # the column's width stays
+	assert schedule.header_text_overrides == {}  # the old parameter's header override goes
+	assert schedule.family_overrides == {}  # and so do its Schedule Default Values
+	assert schedule.sort_group_fields[0]['parameter'] == 'Length'
+	assert catalog.get_param('Width') is not None  # only the column changed
+
+	with pytest.raises(ValueError, match='already a column'):
+		schedule.swap_column('Length', 'Height')
+	with pytest.raises(ValueError, match='not a column'):
+		schedule.swap_column('Width', 'Height')
+	with pytest.raises(ValueError, match='Unknown parameter'):
+		schedule.swap_column('Length', 'Nope')
+
+	# A section's columns are changed in the section.
+	# (Width is in it but left out of this schedule: swapping it in would skip the section's order.)
+	catalog.add_section('Dims', ['Height', 'Depth', 'Width'])
+	schedule.apply_section_change(schedule.plan_section(catalog.get_section('Dims'), excluded=['Width']))
+	with pytest.raises(ValueError, match="comes from section 'Dims'"):
+		schedule.swap_column('Height', 'Width')
+	with pytest.raises(ValueError, match="is in section 'Dims'"):
+		schedule.swap_column('Length', 'Width')
 
 
 def test_rename_header_group_changes_only_its_caption(catalog):
@@ -755,6 +794,65 @@ def test_sorting_round_trips_and_follows_renames_and_removals(scheduled):
 	assert [field['parameter'] for field in schedule.sort_group_fields] == [names[1]]
 	scheduled.remove_param(names[1])
 	assert schedule.sort_group_fields == []
+
+
+def test_schedule_comments_round_trip_edits_moves_and_soft_deletes(scheduled):
+	schedule = scheduled.get_schedule('S1')
+	first = schedule.add_comment('Check the clearance.', actor='planner', timestamp='2026-11-05T09:00:00-05:00')
+	second = schedule.add_comment('Confirm finish.', actor='planner', timestamp='2026-11-05T09:01:00-05:00')
+	schedule.edit_comment(first['id'], 'Verify the clearance.', actor='reviewer', timestamp='2026-11-05T10:00:00-05:00')
+	schedule.move_comment(second['id'], 1, actor='reviewer', timestamp='2026-11-05T10:01:00-05:00')
+	schedule.delete_comment(first['id'], actor='reviewer', timestamp='2026-11-05T10:02:00-05:00')
+
+	assert [(item['position'], item['text']) for item in schedule.active_comments()] == [(1, 'Confirm finish.')]
+	assert first['deleted'] is True
+	assert [event['action'] for event in first['history']] == ['created', 'edited', 'moved', 'deleted']
+	assert first['history'][-1]['actor'] == 'reviewer'
+
+	restored = Catalog.from_dict(json.loads(json.dumps(scheduled.to_dict()))).get_schedule('S1')
+	assert restored.to_dict()['comments'] == schedule.to_dict()['comments']
+	assert restored.active_comments()[0]['id'] == second['id']
+
+
+def test_revit_comment_sync_preserves_ids_for_edits_and_reordered_rows(scheduled):
+	schedule = scheduled.get_schedule('S1')
+	first = schedule.add_comment('First', actor='planner', timestamp='created-1')
+	second = schedule.add_comment('Second', actor='planner', timestamp='created-2')
+	third = schedule.add_comment('Third', actor='planner', timestamp='created-3')
+
+	assert schedule.sync_comments_from_revit(
+		['Third', 'First', 'Second revised', 'Added'],
+		actor='revit-user',
+		timestamp='synced-at',
+	)
+
+	active = schedule.active_comments()
+	assert [(item['position'], item['text']) for item in active] == [
+		(1, 'Third'), (2, 'First'), (3, 'Second revised'), (4, 'Added'),
+	]
+	assert [item['id'] for item in active[:3]] == [third['id'], first['id'], second['id']]
+	assert active[2]['history'][-2] == {
+		'action': 'edited', 'old_text': 'Second', 'new_text': 'Second revised',
+		'position': 3, 'source': 'Revit', 'actor': 'revit-user', 'timestamp': 'synced-at',
+	}
+	assert active[0]['history'][-1]['action'] == 'moved'
+	assert active[0]['history'][-1]['old_position'] == 3
+	assert active[0]['history'][-1]['new_position'] == 1
+	assert active[3]['history'][0]['source'] == 'Revit'
+
+
+def test_revit_comment_sync_soft_deletes_removed_rows(scheduled):
+	schedule = scheduled.get_schedule('S1')
+	removed = schedule.add_comment('Remove me', actor='planner', timestamp='created')
+	kept = schedule.add_comment('Keep me', actor='planner', timestamp='created')
+
+	schedule.sync_comments_from_revit(['Keep me'], actor='revit-user', timestamp='synced')
+
+	assert [(item['position'], item['text']) for item in schedule.active_comments()] == [(1, 'Keep me')]
+	assert removed['deleted'] is True
+	assert removed['history'][-1]['action'] == 'deleted'
+	assert removed['history'][-1]['actor'] == 'revit-user'
+	assert schedule.active_comments()[0]['id'] == kept['id']
 
 
 def test_sorting_only_by_the_schedules_own_columns(scheduled):

@@ -9,6 +9,7 @@ from revit_sync import (
     COLUMN_ADDED,
     COLUMN_ORDER,
     COLUMN_REMOVED,
+    COMMENTS,
     HEADING,
     HIDDEN,
     INFORMATION,
@@ -56,6 +57,7 @@ def sent_from(catalog, role="Finished", name=None):
         "itemize": spec["itemize"],
         # The add-in always sends the schedule's sorting, unsorted or not.
         "sorting": normalized_sorting(spec.get("sorting")),
+        "comments": [comment["text"] for comment in spec.get("comments", [])],
         "columns": columns,
         "unavailable": [],
     }
@@ -66,6 +68,7 @@ def file_with(*schedules, unlinked=()):
         "version": SYNC_FORMAT_VERSION,
         "project": "Test Project",
         "sent_at": "2026-11-05 10:00",
+        "sent_by": "revit-user",
         "schedules": list(schedules),
         "unlinked": list(unlinked),
     }
@@ -179,6 +182,85 @@ def test_the_same_change_on_every_revit_schedule_is_one_row():
     differences = schedule_differences(catalog, file_with(*schedules))
     assert kinds(differences) == [WIDTH]
     assert differences[0].note == ""
+
+
+def test_shared_schedule_notes_changed_in_revit_are_accepted_with_sync_attribution():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    original = schedule.add_comment("Existing note", actor="planner", timestamp="created")
+    schedules = three_schedules(catalog)
+    for sent in schedules:
+        sent["comments"] = ["Revised note", "New note"]
+
+    differences = schedule_differences(catalog, file_with(*schedules))
+    [difference] = [item for item in differences if item.kind == COMMENTS]
+    assert difference.parameter == "Model, Working, Finished"
+    assert difference.database_value == "1. Existing note"
+    assert difference.revit_value == "1. Revised note\n2. New note"
+    assert difference.exclusive_group is None
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert applied and problems == []
+    active = schedule.active_comments()
+    assert [comment["text"] for comment in active] == ["Revised note", "New note"]
+    assert active[0]["id"] == original["id"]
+    assert active[0]["history"][-1]["source"] == "Revit"
+    assert active[0]["history"][-1]["actor"] == "revit-user"
+    assert active[0]["history"][-1]["timestamp"] == "2026-11-05 10:00"
+
+
+def test_different_revit_note_lists_are_exclusive_choices():
+    catalog = make_catalog()
+    model, working, finished = three_schedules(catalog)
+    model["comments"] = ["Model note"]
+    working["comments"] = ["Working note"]
+    differences = [
+        item for item in schedule_differences(catalog, file_with(model, working, finished))
+        if item.kind == COMMENTS
+    ]
+
+    assert [item.parameter for item in differences] == ["Model", "Working"]
+    assert len({item.exclusive_group for item in differences}) == 1
+    assert all("different note lists" in item.note for item in differences)
+    applied, problems = apply_differences(catalog, differences)
+    assert applied == [] and len(problems) == 1
+    assert catalog.schedules[0].active_comments() == []
+
+    applied, problems = apply_differences(catalog, differences[:1])
+    assert applied and problems == []
+    assert [item["text"] for item in catalog.schedules[0].active_comments()] == ["Model note"]
+
+
+def test_database_and_revit_note_edits_are_reported_as_a_three_way_conflict():
+    from revit_sync import BOTH_CHANGED
+
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_comment("Original", actor="planner", timestamp="created")
+    sent = sent_from(catalog)
+    data = synced_file(catalog, sent)
+    schedule.edit_comment(schedule.active_comments()[0]["id"], "Database edit", actor="planner", timestamp="edited")
+    data["schedules"][0]["comments"] = ["Revit edit"]
+
+    [difference] = [
+        item for item in schedule_differences(catalog, data)
+        if item.kind == COMMENTS
+    ]
+    assert difference.origin == BOTH_CHANGED
+
+
+def test_invalid_revit_note_numbering_is_information_not_a_silent_deletion():
+    catalog = make_catalog()
+    sent = sent_from(catalog)
+    sent["comments_error"] = "Notes must be numbered consecutively."
+
+    differences = schedule_differences(catalog, file_with(sent))
+
+    assert len(differences) == 1
+    assert differences[0].kind == INFORMATION
+    assert not differences[0].can_apply
+    assert "couldn't be read" in differences[0].note
 
 
 def test_different_values_on_revit_schedules_are_separate_rows_and_finished_wins():

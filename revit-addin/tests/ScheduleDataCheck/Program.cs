@@ -38,6 +38,7 @@ try
                 }),
             }),
             header_groups = schedule.HeaderGroups.Select(group => new { caption = group.Caption, parameters = group.Parameters }),
+            comments = schedule.Comments.Select(comment => new { id = comment.Id, text = comment.Text }),
         }),
         // How a project remembers each schedule as last synced, read back as JSON.
         synced = data.Schedules.Select(schedule => System.Text.Json.Nodes.JsonNode.Parse(DdmScheduleData.SpecJson(schedule))),

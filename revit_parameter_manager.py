@@ -8,21 +8,24 @@ against their own contents only.
 """
 
 import contextlib
+import difflib
+import getpass
 import json
 import math
 import os
 import uuid
+from datetime import datetime
 
 from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
 from formula import FORMULA_FUNCTIONS, check_syntax, rename_reference, scan_references, tokenize
 
-CATALOG_FORMAT_VERSION = 4
+CATALOG_FORMAT_VERSION = 5
 # Version 2 files lack schedule field lists and per-schedule family overrides; both default.
 # Client and country codes were added within version 3; files without them load with none.
-# Version 3 files have no schedule sections. An older app must refuse version 4, not drop them.
-# Combined parameters came within version 4, before it was released.
-READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4)
+# Version 3 files have no schedule sections. Version 4 added combined parameters; version 5 adds
+# schedule notes and their history. Older apps must refuse newer versions rather than drop data.
+READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4, 5)
 
 # Families name a client, a country, a Category 1 and a Category 2, each picked from a list
 # the user adds to; the catalog keeps one code (abbreviation) for each, unique per kind.
@@ -1324,7 +1327,7 @@ class Schedule(object):
 				 field_names=None, family_overrides=None, hidden_field_names=None,
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
-				 show_grand_total_count=True, grand_total_title=None):
+				 show_grand_total_count=True, grand_total_title=None, comments=None):
 		self._name = None
 		self.catalog = None
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
@@ -1366,12 +1369,12 @@ class Schedule(object):
 								 show_grand_total_count, grand_total_title)
 		# Name of a Revit schedule view template to apply, if any.
 		self.view_template = _clean_optional(view_template)
+		self.comments = self._load_comments(comments or [])
 		self.status = 'Ready'
 		self.validation_message = ''
 		if catalog is not None:
 			catalog._register_schedule(self)
-		for fam in fams or []:
-			self.add_family(fam)
+		self.fams.extend(fams or [])
 		self.refresh_params()
 		for group in header_groups or []:
 			self.add_header_group(
@@ -1382,6 +1385,256 @@ class Schedule(object):
 				section_guid=group.get('section_guid'),
 			)
 		self.validate()
+
+	@staticmethod
+	def _load_comments(comments):
+		if not isinstance(comments, (list, tuple)):
+			raise ValueError('Schedule comments must be a list.')
+		loaded = []
+		active_position = 0
+		for item in comments:
+			if not isinstance(item, dict):
+				raise ValueError('Each schedule comment must be an object.')
+			text = str(item.get('text') or '').strip()
+			if not text:
+				raise ValueError('Schedule comments cannot be blank.')
+			deleted = item.get('deleted', False)
+			if not isinstance(deleted, bool):
+				raise ValueError('Schedule comment deletion state must be true or false.')
+			position = None
+			if not deleted:
+				active_position += 1
+				position = item.get('position', active_position)
+				if type(position) is not int or position < 1:
+					raise ValueError('Schedule comment positions must be positive integers.')
+			history = item.get('history', [])
+			if not isinstance(history, list) or not all(isinstance(event, dict) for event in history):
+				raise ValueError('Schedule comment history must be a list of objects.')
+			loaded.append({
+				'id': _clean_optional(item.get('id')) or str(uuid.uuid4()),
+				'text': text,
+				'created_by': str(item.get('created_by') or ''),
+				'created_at': str(item.get('created_at') or ''),
+				'modified_by': item.get('modified_by'),
+				'modified_at': item.get('modified_at'),
+				'deleted': deleted,
+				'deleted_by': item.get('deleted_by'),
+				'deleted_at': item.get('deleted_at'),
+				'position': position,
+				'history': [dict(event) for event in history],
+			})
+		positions = sorted(comment['position'] for comment in loaded if not comment['deleted'])
+		if positions != list(range(1, len(positions) + 1)):
+			raise ValueError('Active schedule comment positions must be consecutive.')
+		ids = [comment['id'] for comment in loaded]
+		if len(ids) != len(set(ids)):
+			raise ValueError('Schedule comment IDs must be unique.')
+		return loaded
+
+	def active_comments(self):
+		"""The live comments in their numbered schedule order."""
+		return sorted(
+			(comment for comment in self.comments if not comment['deleted']),
+			key=lambda comment: comment['position'],
+		)
+
+	@staticmethod
+	def _comment_actor(actor):
+		return str(actor or getpass.getuser()).strip() or 'Unknown'
+
+	@staticmethod
+	def _comment_timestamp(timestamp):
+		return str(timestamp or datetime.now().astimezone().isoformat(timespec='seconds'))
+
+	@staticmethod
+	def _comment_text(text):
+		cleaned = '' if text is None else str(text).strip()
+		if not cleaned:
+			raise ValueError('A schedule comment cannot be blank.')
+		return cleaned
+
+	@staticmethod
+	def _append_comment_event(comment, event, actor, timestamp):
+		event['actor'] = actor
+		event['timestamp'] = timestamp
+		comment['history'].append(event)
+		comment['modified_by'] = actor
+		comment['modified_at'] = timestamp
+
+	def _find_active_comment(self, comment_id):
+		comment = next((item for item in self.comments if item['id'] == comment_id), None)
+		if comment is None or comment['deleted']:
+			raise ValueError('Schedule comment not found.')
+		return comment
+
+	def _record_comment_positions(self, old_positions, actor, timestamp, source):
+		for position, comment in enumerate(self.active_comments(), 1):
+			old_position = old_positions.get(comment['id'])
+			comment['position'] = position
+			if old_position is not None and old_position != position:
+				event = {
+					'action': 'moved',
+					'old_position': old_position,
+					'new_position': position,
+					'source': source,
+				}
+				self._append_comment_event(comment, event, actor, timestamp)
+
+	def add_comment(self, text, actor=None, timestamp=None, source='DDM'):
+		"""Add a numbered comment and its creation event; return the new comment."""
+		cleaned = self._comment_text(text)
+		actor = self._comment_actor(actor)
+		timestamp = self._comment_timestamp(timestamp)
+		position = len(self.active_comments()) + 1
+		comment = {
+			'id': str(uuid.uuid4()),
+			'text': cleaned,
+			'created_by': actor,
+			'created_at': timestamp,
+			'modified_by': None,
+			'modified_at': None,
+			'deleted': False,
+			'deleted_by': None,
+			'deleted_at': None,
+			'position': position,
+			'history': [{
+				'action': 'created', 'text': cleaned, 'position': position, 'source': source,
+				'actor': actor, 'timestamp': timestamp,
+			}],
+		}
+		self.comments.append(comment)
+		return comment
+
+	def edit_comment(self, comment_id, text, actor=None, timestamp=None, source='DDM'):
+		"""Change one live comment while retaining its ID and old text in history."""
+		comment = self._find_active_comment(comment_id)
+		cleaned = self._comment_text(text)
+		if cleaned == comment['text']:
+			return False
+		actor = self._comment_actor(actor)
+		timestamp = self._comment_timestamp(timestamp)
+		old_text = comment['text']
+		comment['text'] = cleaned
+		self._append_comment_event(comment, {
+			'action': 'edited', 'old_text': old_text, 'new_text': cleaned,
+			'position': comment['position'], 'source': source,
+		}, actor, timestamp)
+		return True
+
+	def delete_comment(self, comment_id, actor=None, timestamp=None, source='DDM'):
+		"""Soft-delete one live comment and retain its full history."""
+		comment = self._find_active_comment(comment_id)
+		actor = self._comment_actor(actor)
+		timestamp = self._comment_timestamp(timestamp)
+		old_positions = {item['id']: item['position'] for item in self.active_comments()}
+		position = comment['position']
+		comment['deleted'] = True
+		comment['deleted_by'] = actor
+		comment['deleted_at'] = timestamp
+		comment['position'] = None
+		self._append_comment_event(comment, {
+			'action': 'deleted', 'text': comment['text'], 'position': position, 'source': source,
+		}, actor, timestamp)
+		self._record_comment_positions(old_positions, actor, timestamp, source)
+		return True
+
+	def move_comment(self, comment_id, new_position, actor=None, timestamp=None, source='DDM'):
+		"""Move a live comment to a 1-based position, recording every resulting position change."""
+		comments = self.active_comments()
+		comment = self._find_active_comment(comment_id)
+		if type(new_position) is not int or not 1 <= new_position <= len(comments):
+			raise ValueError('Schedule comment position is out of range.')
+		old_position = comment['position']
+		if old_position == new_position:
+			return False
+		actor = self._comment_actor(actor)
+		timestamp = self._comment_timestamp(timestamp)
+		old_positions = {item['id']: item['position'] for item in comments}
+		comments.remove(comment)
+		comments.insert(new_position - 1, comment)
+		for position, item in enumerate(comments, 1):
+			item['position'] = position
+		self._record_comment_positions(old_positions, actor, timestamp, source)
+		return True
+
+	def sync_comments_from_revit(self, texts, actor=None, timestamp=None):
+		"""Reconcile Revit's ordered header rows with stable IDs and append audit events."""
+		new_texts = [self._comment_text(text) for text in texts]
+		actor = self._comment_actor(actor)
+		timestamp = self._comment_timestamp(timestamp)
+		old_comments = self.active_comments()
+		old_texts = [comment['text'] for comment in old_comments]
+		matches = {}
+		matched_old = set()
+		matched_new = set()
+
+		for old_start, new_start, length in difflib.SequenceMatcher(
+			None, old_texts, new_texts, autojunk=False,
+		).get_matching_blocks():
+			for offset in range(length):
+				old_index, new_index = old_start + offset, new_start + offset
+				matches[new_index] = old_comments[old_index]
+				matched_old.add(old_index)
+				matched_new.add(new_index)
+
+		# Preserve IDs for unchanged text that moved across other rows.
+		for old_index, comment in enumerate(old_comments):
+			if old_index in matched_old:
+				continue
+			new_index = next((
+				index for index, text in enumerate(new_texts)
+				if index not in matched_new and text == comment['text']
+			), None)
+			if new_index is not None:
+				matches[new_index] = comment
+				matched_old.add(old_index)
+				matched_new.add(new_index)
+
+		# A changed line at the same remaining position is an edit, not a delete plus an add.
+		unmatched_old = [index for index in range(len(old_comments)) if index not in matched_old]
+		unmatched_new = [index for index in range(len(new_texts)) if index not in matched_new]
+		for old_index, new_index in zip(unmatched_old, unmatched_new):
+			matches[new_index] = old_comments[old_index]
+			matched_old.add(old_index)
+			matched_new.add(new_index)
+
+		for old_index, comment in enumerate(old_comments):
+			if old_index in matched_old:
+				continue
+			position = comment['position']
+			comment['deleted'] = True
+			comment['deleted_by'] = actor
+			comment['deleted_at'] = timestamp
+			comment['position'] = None
+			self._append_comment_event(comment, {
+				'action': 'deleted', 'text': comment['text'], 'position': position, 'source': 'Revit',
+			}, actor, timestamp)
+
+		result = []
+		for new_index, text in enumerate(new_texts):
+			comment = matches.get(new_index)
+			if comment is None:
+				comment = self.add_comment(text, actor, timestamp, source='Revit')
+				comment['position'] = new_index + 1
+				comment['history'][0]['position'] = new_index + 1
+			elif comment['text'] != text:
+				old_text = comment['text']
+				comment['text'] = text
+				self._append_comment_event(comment, {
+					'action': 'edited', 'old_text': old_text, 'new_text': text,
+					'position': new_index + 1, 'source': 'Revit',
+				}, actor, timestamp)
+			result.append(comment)
+
+		retained_ids = {comment['id'] for comment in matches.values()}
+		old_positions = {
+			comment['id']: comment['position']
+			for comment in old_comments if comment['id'] in retained_ids
+		}
+		for position, comment in enumerate(result, 1):
+			comment['position'] = position
+		self._record_comment_positions(old_positions, actor, timestamp, 'Revit')
+		return old_texts != new_texts
 
 	@property
 	def name(self):
@@ -1716,6 +1969,38 @@ class Schedule(object):
 		self.set_field_names(order)
 		return True
 
+	def swap_column(self, old_name, new_name):
+		"""Put parameter ``new_name`` in place of column ``old_name``. The column keeps its place,
+		header group, hidden setting, width and sort levels; its header override and Schedule Default
+		Values belonged to the old parameter, so they go. Raises ``ValueError``."""
+		order = [param.name for param in self.params]
+		if old_name not in order:
+			raise ValueError("'{}' is not a column in schedule '{}'.".format(old_name, self.name))
+		if new_name == old_name:
+			return
+		if new_name in order:
+			raise ValueError("'{}' is already a column in schedule '{}'.".format(new_name, self.name))
+		if self.catalog is None or self.catalog.get_column(new_name) is None:
+			raise ValueError("Unknown parameter '{}' for schedule '{}'.".format(new_name, self.name))
+		for section, _use in self._used_sections():
+			if old_name in section.parameter_names:
+				raise ValueError("'{}' comes from section '{}': change it in the section.".format(old_name, section.name))
+			if new_name in section.parameter_names:
+				raise ValueError("'{}' is in section '{}', which this schedule uses: add it with Add Parameter... "
+								 "so it goes in the section's place.".format(new_name, section.name))
+		if self.field_names is None:
+			self.field_names = order  # columns from the families: fix them, so the swap holds
+		self.header_text_overrides.pop(old_name, None)
+		for param_overrides in self.family_overrides.values():
+			param_overrides.pop(old_name, None)
+		self.family_overrides = {name: overrides for name, overrides in self.family_overrides.items() if overrides}
+		self._param_renamed(old_name, new_name)
+		if getattr(self.catalog.get_column(new_name), 'is_combined', False):
+			# Revit can't sort or group by a combined parameter.
+			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != new_name]
+		self.refresh_params()
+		self.validate()
+
 	def remove_columns(self, param_names):
 		"""Take columns out of the schedule, with their settings and Schedule Default Values."""
 		if self.field_names is None:
@@ -1901,10 +2186,14 @@ class Schedule(object):
 			for param in fam.resolved_params():
 				params_by_name.setdefault(param.name, param)
 		if self.field_names is not None and self.catalog is not None:
+			catalog_columns = {param.name: param for param in self.catalog.params}
+			catalog_columns.update({
+				combined.name: combined for combined in self.catalog.combined_params
+			})
 			for name in self.field_names:
 				if name not in params_by_name:
 					# A combined parameter is only ever a chosen column.
-					param = self.catalog.get_column(name)
+					param = catalog_columns.get(name)
 					if param is not None:
 						params_by_name[name] = param
 		return params_by_name
@@ -2046,6 +2335,23 @@ class Schedule(object):
 			**self.sorting_dict(),
 			'view_template': self.view_template,
 		})
+		if self.comments:
+			data['comments'] = [
+				{
+					'id': comment['id'],
+					'text': comment['text'],
+					'created_by': comment['created_by'],
+					'created_at': comment['created_at'],
+					'modified_by': comment['modified_by'],
+					'modified_at': comment['modified_at'],
+					'deleted': comment['deleted'],
+					'deleted_by': comment['deleted_by'],
+					'deleted_at': comment['deleted_at'],
+					'position': comment['position'],
+					'history': [dict(event) for event in comment['history']],
+				}
+				for comment in self.comments
+			]
 		if self.section_uses:
 			data['section_uses'] = [
 				{'section_guid': use['section_guid'], 'excluded': list(use['excluded'])}
@@ -2084,6 +2390,7 @@ class Schedule(object):
 			show_grand_total_title=data.get('show_grand_total_title', True),
 			show_grand_total_count=data.get('show_grand_total_count', True),
 			grand_total_title=data.get('grand_total_title'),
+			comments=data.get('comments', []),
 		)
 
 	def override_param(self, param_name, **overrides):
