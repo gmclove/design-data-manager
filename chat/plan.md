@@ -73,6 +73,16 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [ ] Future development: **concurrent editing**. For now (user, 2026-11-20) one editor at a time, by agreement
       (INSTALL.md "One Person at a Time"). A first step: warn on Save when the file changed on disk since it was
       opened (someone else saved), offering to reload instead of overwriting; later, merging or a server.
+- [ ] **Possible** future development (user, 2026-11-20; not decided): make the schedule name parameter `IPS_GROUP_Schedule_Name`
+      **multi-line text**, presumably so one element can list several schedules, one per line. Each schedule filters
+      on it (`SCHEDULE_FILTER_PARAM`; `DdmFilterParameter` in the add-in and macro). To settle first:
+      - Confirm the reason with the user, and whether elements really belong to more than one schedule.
+      - Does Revit's schedule filter work on a multi-line text parameter, and with which rules ("contains")?
+        Test in Revit 2025 before changing anything.
+      - "Contains" also matches part of a name (a filter for `Pump` would match `Pump Skid`), so names may need
+        a pattern that can't be a prefix of another.
+      - A shared parameter's data type can't be changed: it needs a new parameter with a new GUID, a swap in every
+        family and a migration of values in projects. The add-in and macro's filter-building code changes too.
 - [ ] Future development (user, 2026-11-20): a button that draws the schedules and schedule sections as a tree,
       showing how they connect and nest: which sections each schedule uses (and its excluded columns), which
       sections include other sections, and the schedules reached through an included section. To settle: where
@@ -100,6 +110,16 @@ First scope: Build Schedules, reading `<database>.schedules.json` that Save writ
 no longer need a macro module, the .NET SDK or the Macro Manager. Revit 2025+, one DLL per year, installed per
 user from the app (Install Revit Add-in...). Same Extensible Storage tracking schema as the macro, so it updates
 the schedules the macro made. The macro stays until the user verifies the add-in in Revit.
+- [ ] Test manually in Revit: `OpenAppCommand` starts the GUI before sending its schedule snapshot, and
+      `SendSchedules` reuses one ViewSchedule collection instead of repeatedly collecting by name. Python startup
+      also batches schedule-family loading, indexes catalog columns during lookup, and skips the initial empty
+      table render. The review window now uses one Treeview populated in 200-row batches: the saved Revit snapshot
+      has 5,564 differences, and the window returned in 0.12s and rendered 4,844 rows in 1.15s. The configured
+      catalog has no notes, so note history isn't causing the stall. The user confirmed on 2026-12-01 that
+      auxiliary popup windows now open from Revit after fixing their Tk ownership/z-order. Still verify cold
+      startup time, Revit responsiveness/stability and the full snapshot/review flow. The 2025 add-in is
+      installed, all 499 Python tests pass, and DDMGUI initializes in 2.21s with the live catalog. The automated
+      source-side stress test stays responsive; the user handles Revit testing.
 - [x] Save writes `<database>.schedules.json` (`generate_schedule_data`) and records its path in settings.json.
 - [x] `revit-addin/` project: ribbon, Build Schedules command, the routine (now shared with the macro), JSON reader.
 - [x] `build_addin.py` (per installed Revit year; .NET version read from RevitAPI.dll), bundled in the `.exe`.
@@ -154,6 +174,14 @@ saving in the app should bring its changes into the open Revit project. Then the
       move their last sync up silently.
 - [ ] A5. Needs the user, in Revit: width changed in Revit shows in the review; header changed in the app is
       offered on save; both sides changed asks to choose.
+
+**Schedule Notes**
+- [x] Ordered per-schedule notes with author/time history, soft deletion and position-change history;
+      Schedule Builder edits participate in Apply/Discard.
+- [x] Mirror active notes as numbered Header rows in all three views; sync Revit edits through Review
+      Revit Changes, with an exclusive whole-list choice when variants disagree.
+- [ ] Needs the user, in Revit: build/update a schedule with notes, edit a row, send for review, then
+      save and confirm the same list is applied to all three variants.
 
 **Phase B: the family folder** (after A)
 - [ ] B1. A Family Folder setting; families match `.rfa` files by file name; Families tab shows each file and lists

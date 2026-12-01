@@ -134,17 +134,23 @@ namespace DesignDataManager.Schedules
                 {
                     continue;
                 }
-                if (DdmMatches(doc, finished, spec))
+                if (DdmMatches(doc, finished, spec, compareComments: false)
+                    && DdmCommentsMatchAllRoles(doc, tracker, spec))
                 {
                     check.AlreadyInRevit.Add(spec);
                 }
-                else if (DdmMatches(doc, finished, DdmScheduleData.ParseSpec(synced)))
-                {
-                    check.ToApply.Add(spec);
-                }
                 else
                 {
-                    check.ChangedInBoth.Add(spec);
+                    DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
+                    if (DdmMatches(doc, finished, baseline, compareComments: false)
+                        && DdmCommentsMatchCurrentOrBaseline(doc, tracker, spec, baseline))
+                    {
+                        check.ToApply.Add(spec);
+                    }
+                    else
+                    {
+                        check.ChangedInBoth.Add(spec);
+                    }
                 }
             }
             return check;
@@ -171,10 +177,11 @@ namespace DesignDataManager.Schedules
 
         /// <summary>
         /// Whether a Revit schedule shows what <paramref name="spec"/> says: its name, Itemize, and
-        /// each column's parameter, order, header, width and Hidden. Columns Revit can't schedule here,
-        /// and the filter column the routine adds itself, don't count.
+        /// each column's parameter, order, header, width and Hidden. Notes are included unless
+        /// <paramref name="compareComments"/> is false. Columns Revit can't schedule here, and the
+        /// filter column the routine adds itself, don't count.
         /// </summary>
-        private static bool DdmMatches(Document doc, ViewSchedule schedule, DdmSchedule spec)
+        private static bool DdmMatches(Document doc, ViewSchedule schedule, DdmSchedule spec, bool compareComments = true)
         {
             ScheduleDefinition definition = schedule.Definition;
             if (schedule.Name != spec.Name || definition.IsItemized != spec.Itemize)
@@ -222,7 +229,202 @@ namespace DesignDataManager.Schedules
                 spec.Sorting.ShowGrandTotal, spec.Sorting.ShowGrandTotalTitle, spec.Sorting.ShowGrandTotalCount,
                 spec.Sorting.GrandTotalTitle);
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
-                == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)));
+                == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
+                && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        private static bool DdmCommentsMatchAllRoles(Document doc, DdmTracker tracker, DdmSchedule spec)
+        {
+            var roles = new[]
+            {
+                (Role: DdmModelRole, Name: DdmModelPrefix + spec.Name),
+                (Role: DdmWorkingRole, Name: spec.Name + DdmWorkingSuffix),
+                (Role: DdmFinishedRole, Name: spec.Name),
+            };
+            foreach (var (role, name) in roles)
+            {
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role), name);
+                if (schedule != null && !DdmCommentsMatch(schedule, spec))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool DdmCommentsMatchCurrentOrBaseline(
+            Document doc, DdmTracker tracker, DdmSchedule current, DdmSchedule baseline)
+        {
+            var roles = new[]
+            {
+                (Role: DdmModelRole, Name: DdmModelPrefix + current.Name),
+                (Role: DdmWorkingRole, Name: current.Name + DdmWorkingSuffix),
+                (Role: DdmFinishedRole, Name: current.Name),
+            };
+            foreach (var (role, name) in roles)
+            {
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(current, role), name);
+                if (schedule != null
+                    && !DdmCommentsMatch(schedule, current)
+                    && !DdmCommentsMatch(schedule, baseline))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool DdmCommentsMatch(ViewSchedule schedule, DdmSchedule spec)
+        {
+            var read = DdmReadComments(schedule);
+            return read.Error.Length == 0
+                && read.Comments.SequenceEqual(spec.Comments.Select(comment => comment.Text));
+        }
+
+        private static (List<string> Comments, string Error) DdmReadComments(ViewSchedule schedule)
+        {
+            TableSectionData? section = schedule.GetTableData().GetSectionData(SectionType.Header);
+            if (section == null)
+            {
+                return (new List<string>(), "");
+            }
+            List<int> rows = DdmFindCommentRows(section, out string error);
+            if (error.Length > 0)
+            {
+                return (new List<string>(), error);
+            }
+            return (rows.Select(row =>
+            {
+                DdmTryParseCommentRow(section.GetCellText(row, 0), out _, out string text);
+                return text;
+            }).ToList(), "");
+        }
+
+        private static List<int> DdmFindCommentRows(TableSectionData section, out string error)
+        {
+            error = "";
+            var rows = new List<int>();
+            int row = section.NumberOfRows - 1;
+            if (row < 0 || !DdmTryParseCommentRow(section.GetCellText(row, 0), out int number, out _))
+            {
+                return rows;
+            }
+
+            int expected = number;
+            for (; row >= 0; row--)
+            {
+                if (!DdmTryParseCommentRow(section.GetCellText(row, 0), out int current, out string text))
+                {
+                    break;
+                }
+                if (current != expected || text.Trim().Length == 0)
+                {
+                    error = "Revit schedule notes must be nonblank and numbered consecutively from 1.";
+                    return new List<int>();
+                }
+                rows.Add(row);
+                expected--;
+                if (expected == 0)
+                {
+                    rows.Reverse();
+                    return rows;
+                }
+            }
+            error = "Revit schedule notes must be numbered consecutively from 1.";
+            return new List<int>();
+        }
+
+        private static bool DdmTryParseCommentRow(string value, out int number, out string text)
+        {
+            number = 0;
+            text = "";
+            int separator = value.IndexOf(". ", StringComparison.Ordinal);
+            if (separator <= 0
+                || !int.TryParse(value.Substring(0, separator), out number)
+                || number < 1)
+            {
+                return false;
+            }
+            text = value.Substring(separator + 2);
+            return true;
+        }
+
+        private static void DdmRemoveCommentRows(ViewSchedule schedule)
+        {
+            TableSectionData? section = schedule.GetTableData().GetSectionData(SectionType.Header);
+            if (section == null)
+            {
+                return;
+            }
+            List<int> rows = DdmFindCommentRows(section, out string error);
+            if (error.Length > 0)
+            {
+                throw new InvalidOperationException(error);
+            }
+            foreach (int row in rows.OrderByDescending(row => row))
+            {
+                if (!section.CanRemoveRow(row))
+                {
+                    throw new InvalidOperationException("Revit wouldn't allow the previous schedule notes to be removed.");
+                }
+                section.RemoveRow(row);
+            }
+        }
+
+        private static void DdmWriteComments(Document doc, ViewSchedule schedule, DdmSchedule spec, string viewName)
+        {
+            if (spec.Comments.Length == 0)
+            {
+                return;
+            }
+            doc.Regenerate();
+            TableSectionData? section = schedule.GetTableData().GetSectionData(SectionType.Header);
+            if (section == null || section.NumberOfRows == 0 || section.NumberOfColumns == 0)
+            {
+                throw new InvalidOperationException($"{viewName}: Revit's Header section is unavailable for schedule notes.");
+            }
+
+            using TableCellStyle titleStyle = section.GetTableCellStyle(0, 0);
+            for (int index = 0; index < spec.Comments.Length; index++)
+            {
+                int row = section.NumberOfRows;
+                if (!section.CanInsertRow(row))
+                {
+                    throw new InvalidOperationException($"{viewName}: Revit wouldn't allow another schedule note row.");
+                }
+                section.InsertRow(row);
+                if (section.NumberOfColumns > 1)
+                {
+                    section.MergeCells(new TableMergedCell(row, 0, row, section.NumberOfColumns - 1));
+                }
+                section.SetCellText(row, 0, $"{index + 1}. {spec.Comments[index].Text}");
+
+                using TableCellStyle style = section.GetTableCellStyle(row, 0);
+                style.FontHorizontalAlignment = HorizontalAlignmentStyle.Left;
+                style.TextSize = titleStyle.TextSize * 0.75;
+                style.IsFontBold = false;
+                using TableCellStyleOverrideOptions options = style.GetCellStyleOverrideOptions();
+                options.HorizontalAlignment = true;
+                options.FontSize = true;
+                options.Bold = true;
+                if (index > 0)
+                {
+                    style.BorderTopLineStyle = ElementId.InvalidElementId;
+                    options.BorderTopLineStyle = true;
+                }
+                if (index < spec.Comments.Length - 1)
+                {
+                    style.BorderBottomLineStyle = ElementId.InvalidElementId;
+                    options.BorderBottomLineStyle = true;
+                }
+                style.SetCellStyleOverrideOptions(options);
+                section.SetCellStyle(row, 0, style);
+
+                double noteTextHeightFeet = style.TextSize / 72.0 / 12.0;
+                double targetHeight = Math.Max(section.GetRowHeight(row) * 0.5, noteTextHeightFeet * 1.15);
+                section.SetRowHeight(row, targetHeight);
+            }
+            doc.Regenerate();
         }
 
         private static string DdmFieldName(Document doc, ScheduleField field)
@@ -255,6 +457,18 @@ namespace DesignDataManager.Schedules
             }
 
             var tracker = new DdmTracker(doc, DdmSchedules);
+            List<ViewSchedule> projectSchedules = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewSchedule))
+                .Cast<ViewSchedule>()
+                .ToList();
+            var schedulesByName = new Dictionary<string, ViewSchedule>(StringComparer.Ordinal);
+            foreach (ViewSchedule view in projectSchedules)
+            {
+                if (!view.IsTemplate)
+                {
+                    schedulesByName.TryAdd(view.Name, view);
+                }
+            }
             var found = new List<object>();
             var foundIds = new HashSet<ElementId>();
             var missing = new List<string>();
@@ -268,7 +482,8 @@ namespace DesignDataManager.Schedules
                 };
                 foreach (var (role, name) in roles)
                 {
-                    ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role), name);
+                    ViewSchedule? schedule = DdmFindSchedule(
+                        doc, tracker, DdmTracker.Key(spec, role), name, schedulesByName);
                     if (schedule == null)
                     {
                         missing.Add(name);
@@ -278,9 +493,7 @@ namespace DesignDataManager.Schedules
                     found.Add(DdmDescribeSchedule(doc, schedule, spec, role));
                 }
             }
-            List<string> unlinked = new FilteredElementCollector(doc)
-                .OfClass(typeof(ViewSchedule))
-                .Cast<ViewSchedule>()
+            List<string> unlinked = projectSchedules
                 .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
                 .Select(view => view.Name)
                 .OrderBy(name => name)
@@ -293,6 +506,7 @@ namespace DesignDataManager.Schedules
                     version = DdmSyncVersion,
                     project = doc.Title,
                     sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    sent_by = Environment.UserName,
                     review,
                     schedules = found,
                     unlinked,
@@ -352,6 +566,7 @@ namespace DesignDataManager.Schedules
                 .Select(column => column.Parameter)
                 .Where(parameter => !names.Contains(parameter) && DdmFindField(doc, schedulable, parameter) == null)
                 .ToList();
+            var comments = DdmReadComments(schedule);
             return new
             {
                 guid = spec.Guid,
@@ -360,6 +575,8 @@ namespace DesignDataManager.Schedules
                 itemize = definition.IsItemized,
                 sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)),
                 columns,
+                comments = comments.Comments,
+                comments_error = comments.Error,
                 unavailable,
             };
         }
@@ -376,14 +593,27 @@ namespace DesignDataManager.Schedules
         /// The recorded Revit schedule, whatever it's called now; otherwise the one with this
         /// name, unless it's recorded as another database schedule's.
         /// </summary>
-        private static ViewSchedule? DdmFindSchedule(Document doc, DdmTracker tracker, string key, string name)
+        private static ViewSchedule? DdmFindSchedule(
+            Document doc,
+            DdmTracker tracker,
+            string key,
+            string name,
+            IReadOnlyDictionary<string, ViewSchedule>? schedulesByName = null)
         {
             ViewSchedule? recorded = tracker.Find(key);
             if (recorded != null)
             {
                 return recorded;
             }
-            ViewSchedule? named = DdmScheduleNamed(doc, name);
+            ViewSchedule? named;
+            if (schedulesByName == null)
+            {
+                named = DdmScheduleNamed(doc, name);
+            }
+            else
+            {
+                schedulesByName.TryGetValue(name, out named);
+            }
             return named != null && !tracker.IsAnothersSchedule(named, key) ? named : null;
         }
 
@@ -707,6 +937,7 @@ namespace DesignDataManager.Schedules
                     // A template that controls fields or filters would block the rebuild; reapplied below.
                     schedule.ViewTemplateId = ElementId.InvalidElementId;
                     ScheduleDefinition definition = schedule.Definition;
+                    DdmRemoveCommentRows(schedule);
                     definition.IsItemized = spec.Itemize;
                     definition.ClearSortGroupFields();
                     definition.ClearFilters();
@@ -824,6 +1055,8 @@ namespace DesignDataManager.Schedules
                             schedule.ViewTemplateId = template.Id;
                         }
                     }
+
+                    DdmWriteComments(doc, schedule, spec, viewName);
 
                     tracker.Record(key, schedule);
                     if (role == DdmFinishedRole)

@@ -118,6 +118,12 @@ def schedule_specs(catalog):
                 for group in header_groups
             ],
         }
+        comments = [
+            {"id": comment["id"], "text": comment["text"]}
+            for comment in schedule.active_comments()
+        ]
+        if comments:
+            spec["comments"] = comments
         # Only a sorted schedule has "sorting", as the add-in writes it, so specs compare the same.
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting
@@ -156,9 +162,9 @@ def _spec_source(spec):
             lines.append(
                 f"                    new DdmHeaderGroup({_csharp_string(group['caption'])}, new[] {{ {parameters} }}),"
             )
-        lines.append("                }" + _sorting_source(spec) + "),")
+        lines.append("                }" + _schedule_optional_source(spec) + "),")
     else:
-        lines.append("                Array.Empty<DdmHeaderGroup>()" + _sorting_source(spec) + "),")
+        lines.append("                Array.Empty<DdmHeaderGroup>()" + _schedule_optional_source(spec) + "),")
     return lines
 
 
@@ -188,6 +194,19 @@ def _sorting_source(spec) -> str:
         f"{_csharp_bool(sorting['show_grand_total_title'])}, {_csharp_bool(sorting['show_grand_total_count'])}, "
         f"{_csharp_string(sorting['grand_total_title'])})"
     )
+
+
+def _schedule_optional_source(spec) -> str:
+    """The optional DdmSchedule arguments after header groups: sorting and active comments."""
+    sorting = _sorting_source(spec)
+    comments = spec.get("comments", [])
+    if not comments:
+        return sorting
+    comments_source = ", new[] { " + ", ".join(
+        f"new DdmComment({_csharp_string(comment['id'])}, {_csharp_string(comment['text'])})"
+        for comment in comments
+    ) + " }"
+    return (sorting or ", DdmSorting.None") + comments_source
 
 
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,

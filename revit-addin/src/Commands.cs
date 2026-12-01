@@ -42,12 +42,40 @@ namespace DesignDataManager.Revit
     /// Design Data Manager: send this project's schedules to the app and open it on Review Revit
     /// Changes. If the app is already open, it notices the snapshot and opens the review itself.
     /// </summary>
-    [Transaction(TransactionMode.ReadOnly)]
+    [Transaction(TransactionMode.Manual)]
     public sealed class OpenAppCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIApplication application = commandData.Application;
+            string? launchError = null;
+            Result launchFailure = Result.Cancelled;
+            if (!AddinSettings.AppIsRunning())
+            {
+                string[]? command = AddinSettings.AppCommand();
+                if (command == null || command.Length == 0 || !File.Exists(command[0]))
+                {
+                    launchError = "Revit doesn't know where the Design Data Manager is yet. Open it once yourself; after that, this button opens it.";
+                }
+                else
+                {
+                    var start = new ProcessStartInfo(command[0]) { UseShellExecute = false };
+                    foreach (string argument in command.Skip(1))
+                    {
+                        start.ArgumentList.Add(argument);
+                    }
+                    try
+                    {
+                        Process.Start(start);
+                    }
+                    catch (Win32Exception ex)
+                    {
+                        launchError = $"Couldn't start {command[0]}:\n{ex.Message}";
+                        launchFailure = Result.Failed;
+                    }
+                }
+            }
+
             Document? doc = application.ActiveUIDocument?.Document;
             string? syncPath = AddinSettings.RevitSyncPath();
             if (doc != null && !doc.IsFamilyDocument && syncPath != null)
@@ -58,7 +86,21 @@ namespace DesignDataManager.Revit
                     try
                     {
                         DdmScheduleData data = DdmScheduleData.Load(dataPath);
-                        new DdmScheduleRoutine(data.Schedules, data.Notes).SendSchedules(doc, syncPath, quiet: true, review: true);
+                        // Revit requires a modifiable transaction to read schedule table cells.
+                        using var tx = new Transaction(doc, "Read Design Data schedules");
+                        tx.Start();
+                        try
+                        {
+                            new DdmScheduleRoutine(data.Schedules, data.Notes).SendSchedules(
+                                doc, syncPath, quiet: true, review: true);
+                        }
+                        finally
+                        {
+                            if (tx.GetStatus() == TransactionStatus.Started)
+                            {
+                                tx.RollBack();
+                            }
+                        }
                     }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
                     {
@@ -66,31 +108,10 @@ namespace DesignDataManager.Revit
                     }
                 }
             }
-            if (AddinSettings.AppIsRunning())
+            if (launchError != null)
             {
-                return Result.Succeeded;  // it picks up the snapshot within a couple of seconds
-            }
-
-            string[]? command = AddinSettings.AppCommand();
-            if (command == null || command.Length == 0 || !File.Exists(command[0]))
-            {
-                TaskDialog.Show("Design Data Manager",
-                    "Revit doesn't know where the Design Data Manager is yet. Open it once yourself; after that, this button opens it.");
-                return Result.Cancelled;
-            }
-            var start = new ProcessStartInfo(command[0]) { UseShellExecute = false };
-            foreach (string argument in command.Skip(1))
-            {
-                start.ArgumentList.Add(argument);
-            }
-            try
-            {
-                Process.Start(start);
-            }
-            catch (Win32Exception ex)
-            {
-                TaskDialog.Show("Design Data Manager", $"Couldn't start {command[0]}:\n{ex.Message}");
-                return Result.Failed;
+                TaskDialog.Show("Design Data Manager", launchError);
+                return launchFailure;
             }
             return Result.Succeeded;
         }

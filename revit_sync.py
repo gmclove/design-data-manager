@@ -4,10 +4,11 @@ The macro ``SendSchedulesToDatabase`` writes ``<database>.revit-sync.json``. Thi
 and lists the differences; the user decides on each one, and the ones they accept are applied to
 the catalog. Nothing here changes the catalog until ``apply_differences``.
 
-Headers and widths are compared on all three Revit schedules, since the database keeps one value
-for all of them and an edit can be made on any. The rest (name, which columns, their order, hidden
-columns, itemize) comes from the finished schedule ``{name}``; if the columns of the other two no
-longer match it, that is listed for information.
+Headers, widths and notes are compared on all three Revit schedules, since the database keeps one
+value for all of them and an edit can be made on any. Notes are one ordered list; differing variants
+are exclusive choices. The rest (name, which columns, their order, hidden columns, itemize) comes
+from the finished schedule ``{name}``; if the columns of the other two no longer match it, that is
+listed for information.
 """
 
 import json
@@ -34,9 +35,10 @@ WIDTH = "width"
 HIDDEN = "hidden"
 ITEMIZE = "itemize"
 SORTING = "sorting"
+COMMENTS = "comments"
 INFORMATION = "information"
 # Columns change first, so settings can then apply to a column that was just added.
-APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, HEADING, WIDTH, HIDDEN, ITEMIZE, SORTING)
+APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, HEADING, WIDTH, HIDDEN, ITEMIZE, SORTING, COMMENTS)
 CHANGE_LABELS = {
     NAME: "Name",
     COLUMN_REMOVED: "Column Removed in Revit",
@@ -47,6 +49,7 @@ CHANGE_LABELS = {
     HIDDEN: "Hidden Column",
     ITEMIZE: "Itemize Every Instance",
     SORTING: "Sorting/Grouping",
+    COMMENTS: "Schedule Notes",
     INFORMATION: "Information",
 }
 
@@ -72,6 +75,10 @@ class Difference:
     # Which side changed it since the project's last sync: REVIT_CHANGED or BOTH_CHANGED; blank
     # when the project has no last sync for the schedule (a plain comparison).
     origin: str = ""
+    actor: Optional[str] = None
+    timestamp: Optional[str] = None
+    # Revit comment lists are exclusive choices: one variant's entire list must win.
+    exclusive_group: Optional[str] = None
 
     @property
     def key(self):
@@ -115,6 +122,66 @@ def _width_text(inches):
 
 def _join(names):
     return ", ".join(names)
+
+
+def _comment_texts(comments):
+    return [comment["text"] if isinstance(comment, dict) else str(comment) for comment in comments]
+
+
+def _comment_list_text(comments):
+    return "\n".join(f"{index}. {text}" for index, text in enumerate(comments, 1)) or "(none)"
+
+
+def _comment_differences(spec, roles, data):
+    """Compare one shared database list with each Revit variant's ordered header rows."""
+    database = _comment_texts(spec.get("comments", ()))
+    changed = {}
+    differences = []
+    for role in ALL_ROLES:
+        sent = roles.get(role)
+        if sent is None:
+            continue
+        if sent.get("comments_error"):
+            differences.append(Difference(
+                spec["name"], INFORMATION, can_apply=False, schedule_guid=spec["guid"],
+                note=f"{role} schedule notes couldn't be read: {sent['comments_error']}",
+            ))
+            continue
+        if "comments" not in sent:
+            continue
+        comments = sent["comments"]
+        if not isinstance(comments, list) or not all(isinstance(text, str) for text in comments):
+            differences.append(Difference(
+                spec["name"], INFORMATION, can_apply=False, schedule_guid=spec["guid"],
+                note=f"{role} schedule sent an invalid notes list.",
+            ))
+            continue
+        text_list = tuple(text.strip() for text in comments)
+        if list(text_list) != database:
+            changed.setdefault(text_list, []).append(role)
+
+    conflict = len(changed) > 1
+    for comments, changed_roles in changed.items():
+        differences.append(Difference(
+            spec["name"],
+            COMMENTS,
+            ", ".join(changed_roles),
+            _comment_list_text(database),
+            _comment_list_text(comments),
+            (
+                "The changed Revit variants contain different note lists. Choose one entire list; "
+                "it will become the shared list across all three schedules."
+                if conflict
+                else (f"In {', '.join(changed_roles)}." if len(changed_roles) < len(roles) else "")
+            ),
+            True,
+            spec["guid"],
+            list(comments),
+            actor=data.get("sent_by"),
+            timestamp=data.get("sent_at"),
+            exclusive_group=f"{spec['guid']}:comments" if conflict else None,
+        ))
+    return differences
 
 
 def _other_schedule_note(schedule_name, finished, other, spec_names):
@@ -305,6 +372,7 @@ def _differences(catalog, specs, data, notes=True):
         if not roles:
             continue
         differences.extend(_setting_differences(spec, roles))
+        differences.extend(_comment_differences(spec, roles, data))
         finished = roles.get(FINISHED_ROLE)
         if finished is None:
             if not notes:
@@ -398,6 +466,8 @@ def _apply_one(catalog, schedule, difference):
             value["sort_group_fields"], value["show_grand_total"], value["show_grand_total_title"],
             value["show_grand_total_count"], value["grand_total_title"],
         )
+    elif kind == COMMENTS:
+        schedule.sync_comments_from_revit(value, actor=difference.actor, timestamp=difference.timestamp)
     else:
         raise ValueError(f"Can't apply a change of kind '{kind}'.")
 
@@ -408,8 +478,24 @@ def apply_differences(catalog, accepted):
     applied = []
     problems = []
     by_guid = {schedule.guid: schedule for schedule in catalog.schedules}
+    accepted_changes = [item for item in accepted if item.can_apply]
+    exclusive_counts = {}
+    for item in accepted_changes:
+        if item.exclusive_group:
+            exclusive_counts[item.exclusive_group] = exclusive_counts.get(item.exclusive_group, 0) + 1
+    rejected_groups = {
+        group for group, count in exclusive_counts.items() if count > 1
+    }
+    for group in rejected_groups:
+        item = next(item for item in accepted_changes if item.exclusive_group == group)
+        problems.append(
+            f"{item.schedule_name}: Revit schedule notes disagree; accept only one variant's list."
+        )
     for difference in sorted(
-        (item for item in accepted if item.can_apply),
+        (
+            item for item in accepted_changes
+            if not item.exclusive_group or item.exclusive_group not in rejected_groups
+        ),
         key=lambda item: APPLY_ORDER.index(item.kind),
     ):
         schedule = by_guid.get(difference.schedule_guid)

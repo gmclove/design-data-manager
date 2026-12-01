@@ -246,6 +246,20 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   totals). Levels sort only by the schedule's own columns, not combined parameters; Revit-only fields
   (Family and Type, Count, ...) aren't offered. Applied to all three Revit schedules.
 
+## Schedule notes
+- **One ordered note list per DDM schedule** (user): the Schedule Builder owns it, and all three
+  Revit variants show the same active list. DDM numbers entries by their current position.
+- **Keep stable note IDs and record position changes** (user): Revit header rows map unchanged text
+  to its existing ID across insertions/reordering; unmatched changed rows at the same position edit
+  that ID. Position moves are history events, supporting a future schedule Notes column.
+- **Keep author, time and edit history; delete softly** (user): DDM actions use the Windows
+  username and local time; Revit edits use the Windows username and timestamp from the Revit sync.
+- **Revit notes live in Header rows** (user approved after Footer/Summary were unavailable): left
+  aligned, regular weight, 75% of the title text size, compact rows and no divider between entries.
+- **If Revit variants disagree, review one whole list per variant and accept at most one** (user).
+  DDM/Revit simultaneous changes use the existing three-way review; accepted Revit edits are then
+  applied to all three variants on the next save.
+
 ## Excel import (user, 2026-11-03)
 - **Schedules stand alone**: the workbook doesn't link families to schedules or parameters, so
   schedule columns come straight from catalog parameters and families import unlinked.

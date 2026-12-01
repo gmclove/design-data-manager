@@ -37,7 +37,10 @@ class CombinedParamWindows:
     def open_combined_window(self, combined=None):
         """Define a combined parameter (``None`` for a new one): its name, header and parts.
         Add it to schedules from the Schedule Builder or through a section."""
-        window = tk.Toplevel(getattr(self, "root", None))
+        root = getattr(self, "root", None)
+        window = tk.Toplevel(root)
+        if root is not None:
+            window.transient(root)
         window.title(f"Combined Parameter: {combined.name}" if combined else "Add Combined Parameter")
         window.geometry("820x560")
         parts = [dict(part) for part in combined.parts] if combined else []
@@ -199,6 +202,7 @@ class CombinedParamWindows:
         window.parts, window.tree, window.edit_vars = parts, tree, edit_vars
         window.save, window.render, window.add_parameters = save, render, add_parameters
         window.pattern_var = pattern_var
+        window.lift()
         return window
 
     @staticmethod

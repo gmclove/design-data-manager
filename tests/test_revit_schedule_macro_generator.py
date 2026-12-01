@@ -227,6 +227,21 @@ def test_schedule_settings_reach_the_macro():
     assert "schedule.ViewTemplateId = template.Id;" in source
 
 
+def test_schedule_notes_reach_the_addin_and_generated_macro():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    comment = schedule.add_comment("Check the installed dimensions.", actor="tester", timestamp="created")
+
+    spec = schedule_specs(catalog)[0][0]
+    assert spec["comments"] == [{"id": comment["id"], "text": "Check the installed dimensions."}]
+    data = generate_schedule_data(catalog, saved_at="2026-11-09 12:00")
+    assert data["schedules"][0]["comments"] == spec["comments"]
+
+    source = generate_schedule_macro_source(catalog)
+    assert f'new DdmComment("{comment["id"]}", "Check the installed dimensions.")' in source
+    assert ", DdmSorting.None, new[] {" in source
+
+
 def test_header_groups_go_innermost_first():
     catalog = make_catalog()
     schedule = catalog.schedules[0]
@@ -308,6 +323,7 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
     schedule.set_sorting([{"parameter": names[0], "descending": True, "show_footer": True},
                           {"parameter": names[1], "show_header": True}],
                          show_grand_total=True, grand_total_title='Total "All"')
+    schedule.add_comment("Check the generated macro notes.", actor="tester", timestamp="created")
     # And a section on another schedule: a caption with a quote, a hidden column and added columns.
     other = next(other for other in demo.schedules if other is not schedule and other.status == "Ready")
     spare = [param.name for param in demo.params if param.name not in {p.name for p in other.params}][:2]

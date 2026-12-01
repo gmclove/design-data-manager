@@ -151,6 +151,8 @@ class SectionWindows:
         """Define a section (``None`` for a new one) and pick the schedules that use it. ``on_saved``
         is called with the section once it's saved and the window has closed."""
         window = tk.Toplevel(getattr(self, "root", None))
+        if getattr(self, "root", None) is not None:
+            window.transient(self.root)
         window.title(f"Section: {section.name}" if section else "Add Section")
         geometry = "1320x820"
         window.geometry(geometry)
@@ -612,6 +614,7 @@ class SectionWindows:
             render_columns(list(names))
 
         window.select = select
+        window.lift()
         return window
 
     @staticmethod
@@ -766,6 +769,7 @@ class SectionWindows:
         # For tests.
         window.accepted_vars, window.header_vars, window.problems = accepted_vars, header_vars, problems
         window.apply, window.set_all = apply, set_all
+        window.lift()
         return window
 
     # --- schedule builder -------------------------------------------------------

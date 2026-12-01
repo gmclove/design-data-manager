@@ -145,6 +145,8 @@ def test_the_addin_builds_and_reads_the_schedules_file_save_writes(tmp_path):
          {"parameter": names[1], "show_header": True, "show_blank_line": True}],
         show_grand_total=True, show_grand_total_count=False, grand_total_title='Total "All"',
     )
+    demo.schedules[0].add_comment("Verify the field dimensions.", actor="tester", timestamp="2026-11-09T12:00:00")
+    demo.schedules[0].add_comment("Confirm the finish.", actor="tester", timestamp="2026-11-09T12:01:00")
     data = generate_schedule_data(demo, "demo.ddm.json", saved_at="2026-11-09 12:00")
     schedules_file = tmp_path / "demo.schedules.json"
     schedules_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -165,6 +167,7 @@ def test_the_addin_builds_and_reads_the_schedules_file_save_writes(tmp_path):
     assert "sorting" in data["schedules"][0]  # so the synced check above covers reading it
     expected = json.loads(json.dumps({key: data[key] for key in ("source", "saved_at", "notes", "schedules")}))
     for spec in expected["schedules"]:
+        spec.setdefault("comments", [])
         spec.pop("sorting", None)  # the check prints the plain fields; sorting is in synced
         for column in spec["columns"]:
             column["width_feet"] = float(column["width_feet"])

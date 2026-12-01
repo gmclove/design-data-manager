@@ -145,6 +145,8 @@ called **ddm-data**, which your BIM lead shares with you.
 That's it. From now on the program opens the team database by itself, and the **Design Data** tab in
 Revit uses it too.
 
+For detailed instructions on using DDM's features, see the [User Guide](USER_GUIDE.md).
+
 > **If it asks "There's no database in ... yet. Save the open database there?"**, click **No**.
 > You picked the wrong folder. The team folder already has a database in it. Try again and pick
 > **ddm-data** itself, not a folder inside it or above it.
@@ -204,7 +206,9 @@ Revit Add-in...** with Revit closed.
 ### "Revit 2025 is using the add-in, so it can't be replaced", but I closed Revit
 
 Revit sometimes keeps running in the background after you close its window, for example while it
-finishes syncing a cloud model. While it runs, it keeps the add-in in use.
+finishes syncing a cloud model. While it runs, it keeps the add-in in use. Let any save or sync
+finish first. **End task force-closes Revit and can discard unsaved changes or interrupt a sync.**
+If Revit showed a Save/Sync/Discard prompt, choose what you want before ending its process.
 
 1. Press **Ctrl + Shift + Esc** together. **Task Manager** opens.
    - If you see only a small window with a short list, click **More details** at the bottom.
@@ -212,9 +216,10 @@ finishes syncing a cloud model. While it runs, it keeps the add-in in use.
 3. Look for any entry named **Revit** or **Autodesk Revit 2025**.
    - Use the search box at the top, or click the **Name** heading to sort the list
      alphabetically.
-4. Click the Revit entry once, then click **End task**. There's a button at the top right, or you
-   can right-click the entry and choose **End task**. Do this for **every** Revit entry.
-   - These sessions have no window, so there's nothing in them you can still save.
+4. Find the Revit process with no project window open. Only after confirming you do not need to
+   save or sync its changes, click that entry, then click **End task**. There's a button at the top
+   right, or you can right-click the entry and choose **End task**. Do not end a Revit process that
+   is still saving or synchronizing.
 5. Close Task Manager.
 6. Go back to the **DDM Review** window and click **Install Revit Add-in...** again.
 
@@ -284,6 +289,88 @@ https://github.com/gmclove/design-data-manager/releases.
 
 To remove the program too, delete the **Documents > Design Data Manager** folder. This also deletes
 your data, so keep a copy of its **data** folder if you need it.
+
+---
+
+## For the BIM Lead: Setting Up the Team Database
+
+These steps are for the person who looks after the database. They only need doing once. Everyone
+else follows [Part 5](#part-5-connect-to-the-team-database).
+
+### What's in the Folder
+
+The team database is the folder **ddm-data**. The program keeps everything for the database there,
+and other people's copies of the program and the Revit add-in read and write it too:
+
+| File | What It Is |
+|---|---|
+| `database.ddm.json` | **The database itself.** |
+| `database.ddm.csv` | A copy you can open in Excel. Written on every Save. |
+| `database.schedules.json` | What the Revit add-in builds schedules from. Written on every Save. |
+| `database.txt`, `.rfps`, `.cs` | Revit shared parameter file and exports. Written on every Save. |
+| `database.revit-sync.json`, `revit-widths` folder | Written **by Revit** when someone sends schedule changes to the program. |
+
+**Don't rename these files or move them out of the folder**, and keep the folder name the same once
+people are connected.
+
+### Step 1: Decide Where the Folder Lives
+
+- **For now: your own OneDrive.** This is where it is today:
+  `OneDrive - IPS\Documents\_BIM\_PARAMETERS\ddm-data`. It works, but the folder belongs to your
+  account. If you leave the company or your account is removed, everyone loses access.
+- **Better long term: a SharePoint site or Teams channel** that the team owns, for example the BIM
+  team's channel. **Files** there is a SharePoint library that outlives any one person.
+
+To move it to Teams or SharePoint:
+1. Make sure nobody is editing. Close the program.
+2. In the Teams channel, open **Files**, then **Open in SharePoint**. Click **Sync** to sync the
+   library to your computer. It then appears in File Explorer under the company name.
+3. In File Explorer, move the whole **ddm-data** folder into that synced library.
+4. Open the program, click **Database Location...** and pick the folder in its new place.
+5. Everyone already connected needs to redo [Part 5](#part-5-connect-to-the-team-database) with
+   the new location.
+
+### Step 2: Share the Folder
+
+1. Open **File Explorer** (Windows key + E) and go to the folder that contains **ddm-data**.
+2. Right-click **ddm-data** and choose **Share**. On Windows 11 you may need **Show more options**
+   first, then the **Share** item with the OneDrive cloud icon.
+3. In the sharing box:
+   1. Click the link settings at the top. They may say **People in IPS with the link can edit**.
+   2. Choose **Specific people**. That way only the people you name can open it.
+   3. Make sure **Can edit** is selected, not **Can view**. Everyone needs edit access, even people
+      who never change the database: the Revit add-in writes small files into this folder when
+      it sends schedule changes to the program.
+   4. Click **Apply**.
+4. Type the names or email addresses of the people to share with.
+5. Click **Copy link**, or **Send** to email it to them. They use this link in
+   [Part 5, Step 1](#part-5-connect-to-the-team-database).
+
+To add someone later, repeat these steps. To see or remove who has access, right-click
+**ddm-data** > **Share**, then click **...** > **Manage access**.
+
+### Step 3: Agree on Who Edits
+
+The program doesn't lock the database, so **only one person may change it at a time** (see
+[Editing the Team Database](#editing-the-team-database-one-person-at-a-time)). Tell the team who is
+editing, for example in the Teams channel, and when they've finished and OneDrive has synced.
+
+### If Someone's Changes Are Lost: Restore an Earlier Version
+
+OneDrive keeps earlier versions of every file. If two people saved at the same time, or a save went
+wrong:
+
+1. Make sure nobody has the program open with unsaved work they want to keep.
+2. In File Explorer, open **ddm-data**, right-click **database.ddm.json** and choose **Version
+   history**. On Windows 11, look under **Show more options** if you don't see it.
+3. Find the version from before the problem, by date and time and who saved it. Click **...** next to
+   it, then **Restore**.
+4. Open the program, check the database, and click **Save**. That rewrites the other files in the
+   folder to match.
+
+If OneDrive made a copy with a name such as `database.ddm-YOURPC.json`, two people saved at once.
+Open each copy in the program (**Load**), keep the right one as `database.ddm.json`, and delete the
+other.
 
 ---
 

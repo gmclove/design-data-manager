@@ -2,9 +2,10 @@
 
     <build python> build_exe.py [master database] [--console]
 
-The master database (default ``data/database.ddm.json``) is bundled into the .exe and
-opened on first launch; saves then go to a ``data`` folder next to the .exe. The .exe is
-written to ``dist/``; ``--console`` builds one that shows errors in a console window.
+The demo catalog (``data/test_data/demo_data.ddm.csv``) is the default master database and is
+converted to JSON before being bundled. Pass a JSON database explicitly for a local development
+build. The .exe is written to ``dist/``; ``--console`` builds one that shows errors in a console
+window.
 
 Build with a pip environment, not the project's ``.conda`` one: conda's numpy uses Intel
 MKL, which makes a 230 MB .exe that takes ~25 s to start. A venv made from the conda
@@ -25,14 +26,42 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_NAME = "DesignDataManager"
+DEFAULT_MASTER_DATABASE = PROJECT_ROOT / "data" / "test_data" / "demo_data.ddm.csv"
 
 
-def build(master_database, console=False):
+def stage_master_database(master_database, destination):
+    """Validate and stage a JSON database or convert a readable database CSV to JSON."""
+    master_database = Path(master_database).resolve()
+    destination = Path(destination)
+    if not master_database.exists():
+        raise SystemExit(f"No master database at {master_database}.")
+
+    if master_database.suffix.lower() == ".csv":
+        from ddm_tables import catalog_from_tables, read_database_csv
+
+        tables, header_groups = read_database_csv(master_database)
+        catalog, issues = catalog_from_tables(header_groups=header_groups, **tables)
+        if issues:
+            raise SystemExit(
+                f"Cannot bundle {master_database}: the catalog has import issues:\n"
+                + "\n".join(issues)
+            )
+        catalog.save(destination)
+        return
+
+    if master_database.suffix.lower() != ".json":
+        raise SystemExit(f"Master database must be a .csv or .json file: {master_database}")
+
+    from revit_parameter_manager import Catalog
+
+    Catalog.load(master_database)
+    shutil.copy2(master_database, destination)
+
+
+def build(master_database=None, console=False):
     import PyInstaller.__main__
 
-    master_database = Path(master_database).resolve()
-    if not master_database.exists():
-        raise SystemExit(f"No master database at {master_database}; import or save one first.")
+    master_database = Path(master_database or DEFAULT_MASTER_DATABASE).resolve()
     # A venv made from a conda Python still loads Tcl/Tk, libffi and friends from the conda
     # environment's Library\bin; put it on PATH so PyInstaller finds and bundles them.
     conda_bin = Path(sys.base_prefix) / "Library" / "bin"
@@ -53,7 +82,7 @@ def build(master_database, console=False):
     with tempfile.TemporaryDirectory(prefix="ddm-build-") as work:
         work = Path(work)
         staged = work / "master.ddm.json"
-        shutil.copy2(master_database, staged)
+        stage_master_database(master_database, staged)
         PyInstaller.__main__.run([
             str(PROJECT_ROOT / "ddm_gui.py"),
             "--name", APP_NAME,
@@ -77,4 +106,4 @@ def build(master_database, console=False):
 
 if __name__ == "__main__":
     args = [arg for arg in sys.argv[1:] if arg != "--console"]
-    build(args[0] if args else PROJECT_ROOT / "data" / "database.ddm.json", console="--console" in sys.argv)
+    build(args[0] if args else DEFAULT_MASTER_DATABASE, console="--console" in sys.argv)

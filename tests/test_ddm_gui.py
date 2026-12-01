@@ -1238,7 +1238,13 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     assert edit("Default Header", "WIDTH")["value"] == ""
     assert param.header_text == "WIDTH"
     monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
-    assert edit("Name", "Breite")["value"] == "Width"
+    # Clicking the Name offers a swap first (test_clicking_a_column_name_swaps_in_another_parameter);
+    # its Rename Parameter Instead... renames the parameter itself.
+    table = fake_table(rows_builder(), ["Width"])
+    table.typed = "Breite"
+    row = next(i for i, r in enumerate(table.rows) if r["label"] == "Name" and r.get("param_field"))
+    gui._edit_parameter_cell(table, rows_builder, "S1", row, 0, lambda field: changed.append(field), rename=True)
+    assert table.edits[-1]["value"] == "Width"
     assert gui.catalog.get_param("Breite") is param
     assert changed == ["header_text", "name"]
 
@@ -2343,7 +2349,7 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
         assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
-                          "Not Sorted; Itemized", "View Template"]
+                          "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes"]
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
         # Itemize Every Instance moved into the Sorting/Grouping window, as in Revit.
         assert not [w for w in descendants(box) if isinstance(w, ttk.Checkbutton)]
@@ -3297,6 +3303,37 @@ def test_schedule_builder_holds_edits_until_apply(tmp_path, monkeypatch):
         root.destroy()
 
 
+def test_schedule_notes_window_tracks_order_history_and_builder_discard(tmp_path, monkeypatch):
+    root, gui, checks = open_builder(monkeypatch, tmp_path)
+    try:
+        form = find_window(root, "Schedule Builder: Schedule A")
+        find_button(form, "Manage Notes...").invoke()
+        root.update()
+        notes = find_window(root, "Schedule Notes: Schedule A")
+        schedule = gui.catalog.get_schedule("Schedule A")
+
+        notes.add_note("First note")
+        first = schedule.active_comments()[0]
+        notes.edit_note("Revised first note")
+        notes.add_note("Second note")
+        second = schedule.active_comments()[1]
+        notes.move_note(-1)
+
+        assert [(item["position"], item["text"]) for item in schedule.active_comments()] == [
+            (1, "Second note"), (2, "Revised first note"),
+        ]
+        assert len(second["history"]) == 2
+        assert notes.history_tree.get_children()
+        assert gui._builder_session()["pending"]
+        assert checks == []
+
+        notes.destroy()
+        form.builder_buttons.discard()
+        assert gui.catalog.get_schedule("Schedule A").active_comments() == []
+    finally:
+        root.destroy()
+
+
 def test_standardize_into_schedule_section_opens_the_section_window_with_the_schedule(tmp_path, monkeypatch):
     root, gui, _checks = open_builder(monkeypatch, tmp_path)
     try:
@@ -3305,6 +3342,7 @@ def test_standardize_into_schedule_section_opens_the_section_window_with_the_sch
         assert find_button(form, "Standardize Into Schedule Section...")
         window = form.standardize()
         root.update()
+        assert str(window.tk.call("wm", "transient", window._w)) == str(form)
         assert window.name_var.get() == "Schedule A"
         assert window.names == [param.name for param in schedule.params]
         assert window.schedule_vars["Schedule A"].get() is True
@@ -3402,15 +3440,49 @@ def test_schedule_builder_default_header_edit_redraws_in_place(tmp_path, monkeyp
             assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert param.header_text == "NEW HEADER" and param.grid_column_width == 2.25
         assert gui._builder_session()["pending"]
-        # A rename sets the columns again, in the same window; the column stays selected.
+        # A rename (clicking the Name opens Swap; Rename Parameter Instead... renames) sets the columns
+        # again, in the same window; the column stays selected.
         monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
         table.selected_indices = {0}
         row = next(i for i, r in enumerate(table.rows) if r.get("param_field") == "name")
         monkeypatch.setattr(table, "start_cell_edit", lambda r, c, current, on_commit, **kw: on_commit("Renamed Col"))
-        table.on_cell_double_click(row, 0)
+        picker = table.on_cell_double_click(row, 0)
+        find_button(picker, "Rename Parameter Instead...").invoke()
         root.update()
         assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert table.parameter_names[0] == "Renamed Col" and table.get_selected_parameter_names() == ["Renamed Col"]
+    finally:
+        root.destroy()
+
+
+def test_clicking_a_column_name_swaps_in_another_parameter(tmp_path, monkeypatch):
+    root, gui, _checks = open_builder(monkeypatch, tmp_path)
+    try:
+        schedule = gui.catalog.get_schedule("Schedule A")
+        form = find_window(root, "Schedule Builder: Schedule A")
+        table = next(widget for widget in descendants(form) if isinstance(widget, OverrideTable))
+        old, second = table.parameter_names[0], table.parameter_names[1]
+        new = next(param.name for param in gui.catalog.params if param.name not in table.parameter_names)
+        schedule.set_field_hidden(old, True)
+        schedule.add_header_group("PAIR", [old, second])
+        row = next(i for i, r in enumerate(table.rows) if r.get("param_field") == "name")
+        table.selected_indices = {0}
+
+        picker = table.on_cell_double_click(row, 0)
+        assert picker.title() == f"Swap {old} for Another Parameter"
+        assert str(picker.listbox.cget("selectmode")) == "browse"
+        assert old not in picker.listbox.get(0, "end") and second not in picker.listbox.get(0, "end")
+        picker.listbox.selection_set(list(picker.listbox.get(0, "end")).index(new))
+        picker.add()
+        root.update()
+
+        # Same place, group and hidden setting; the window redraws in place with the new column selected.
+        assert [param.name for param in schedule.params][:2] == [new, second]
+        assert schedule.hidden_field_names >= {new} and old not in schedule.hidden_field_names
+        assert next(g for g in schedule.header_groups if g["caption"] == "PAIR")["parameter_names"] == [new, second]
+        assert find_window(root, "Schedule Builder: Schedule A") is form
+        assert table.parameter_names[0] == new and table.get_selected_parameter_names() == [new]
+        assert gui._builder_session()["pending"]
     finally:
         root.destroy()
 
