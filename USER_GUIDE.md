@@ -249,6 +249,33 @@ Linker data in the database is kept either way.
   `IPS_LINKER_ID` isn't linked. The add-in names any family that has the parameter but isn't in the
   database.
 
+### First use on an existing project: read-only audit
+
+The Linker has no dedicated audit/preview command yet. This checklist is a manual, no-write first pass;
+it cannot inventory elements that aren't exposed by existing schedules or records. Do not use **Assign
+IDs**, **Link Elements**, **Sync Linked Elements**, or **Sync Now** during the audit. If Revit asks to sync
+when the project opens, choose **Later**.
+
+1. Use the existing Space schedules and the external airflow spreadsheet to record the current
+   `IPS_LINKER_ID` values and the corresponding 2D Space family/instances. Treat these IDs as stable
+   external keys; do not regenerate or renumber them.
+2. Record blanks, repeated IDs, and IDs whose family is not listed in DDM's Linker data. A repeated ID
+   is a review item, not automatically an error: first establish whether the spreadsheet expects those
+   elements to represent the same space.
+3. Review, without saving changes, whether DDM's Linker data includes the Space family and the intended
+   tag parameters. Confirm which element is the primary and which elements should copy its tags.
+4. Stop if an ID is missing from the spreadsheet, appears on an unexpected family, or has an unclear
+   primary. Resolve the mapping before running any command that writes to Revit.
+
+**Important:** the current allocator only reserves IDs from families in DDM's Linker family map. Until
+that is guarded, a new ID could collide with an existing ID on an unlisted family. The on-open prompt's
+**Later** choice is safe; **Sync Now** writes values. Revit transactions provide Undo, but are not a
+substitute for protecting the spreadsheet's existing IDs.
+
+An exhaustive automated inventory should be a read-only report command in the Revit add-in, sharing the
+Linker's rules—not a separate `GLoveMacros` script. The macro and add-in are separate implementations,
+and the Linker currently lives in the add-in.
+
 ## Revit Schedule Macro
 
 Saving the database also writes a Revit macro, `CreateSchedulesFromDatabase`. A copy always goes
