@@ -7,7 +7,17 @@ This file is the plan. The original claude.ai doc
 (https://claude.ai/artifact/EVpeSRoyvJHmLp6cW37dtZ, last updated 2026-11-01) is now history: its
 open items were copied below on 2026-11-05 and checked against the code.
 
-## Top priority: a working Revit schedule macro (user, 2026-11-02)
+## Current top priority: safely pilot Linker with existing Space IDs (user, 2026-12-01)
+- [ ] Follow the read-only audit in [USER_GUIDE.md](../USER_GUIDE.md#first-use-on-an-existing-project-read-only-audit) to inventory the
+      existing `IPS_LINKER_ID` values used by the 2D Spaces family and external airflow spreadsheet. The user
+      prefers not to make a detached test copy; do not run any Linker write command during this audit.
+- [ ] Before assigning IDs in the live project, close the ID-reservation gap: IDs on families absent from DDM's
+      Linker family map are reported as unknown but currently aren't reserved by the allocator. Ensure those
+      existing IDs cannot be reused, and inspect duplicates before any renumbering.
+- [ ] Only after the audit and guard, pilot a specifically identified primary/linked pair. Preserve every
+      existing Space ID used by the spreadsheet; do not choose **Renumber the Newer Ones** for those IDs.
+
+## Revit schedule macro validation (user, 2026-11-02)
 Goal: Save in the GUI, run `CreateSchedulesFromDatabase` in Revit, and get the schedules the
 database describes. The macro lives in the Revit 2025 application module `GLoveMacros`
 (`C:\ProgramData\Autodesk\Revit\Macros\2025\Revit\AppHookup\GLoveMacros\Source\GLoveMacros`,
