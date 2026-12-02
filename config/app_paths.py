@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "0.2.0 Beta"
+APP_VERSION = "0.2.1 Beta"
 # Features still being tried out, switched off for releases (main) and on for dev. Read at run time
 # (FEATURES["linker"]), so tests can switch them. The Revit add-in has its own switch (App.LinkerEnabled).
 # - linker: the Linker ID (Families tab Linker Role, the sections' Linker Tag Set, the add-in's Linker panel).
