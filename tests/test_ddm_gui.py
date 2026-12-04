@@ -3713,7 +3713,13 @@ def test_column_and_family_changes_redraw_the_builder_in_place(tmp_path, monkeyp
         table, bar = schedule_window_parts(root, schedule)
         root.geometry("600x400")
         form.geometry("700x600")
+        # Make the table wider than its window, so it can scroll. The window's minimum width depends
+        # on the platform's fonts, so widen the columns rather than relying on the window size.
+        for name in table.parameter_names:
+            schedule.override_param(name, grid_column_width=8)
+        table.set_grid_column_widths([8] * len(table.parameter_names))
         root.update()
+        assert table.winfo_width() < table.left + sum(table._base_column_widths), "the table must scroll"
         table.xview_moveto(0.3)
         root.update()
         view = table.canvasx(0)  # in pixels: a fraction changes as the table widens

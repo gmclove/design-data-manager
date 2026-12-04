@@ -3,8 +3,10 @@
 Newest first. One entry per piece of work; link commits where useful.
 
 ## 2026-12-04: Linux machine setup, test fix, crash dump removed
-- Third machine (Linux) set up; full suite there: 504 passed, 3 skipped, 1 failed (pre-existing Linux
-  scrolling test). The schedule-popup test now checks the set column width rather than the on-screen width,
+- Third machine (Linux) set up; full suite there: 505 passed, 3 skipped.
+- `test_column_and_family_changes_redraw_the_builder_in_place` no longer depends on the platform: the
+  Schedule Builder's minimum window width follows its fonts, so on Linux the table fitted and couldn't
+  scroll. The test now widens the columns to 8 in so the table always overflows. The schedule-popup test now checks the set column width rather than the on-screen width,
   which the last-column stretch widens. `.0001.dmp` removed from git; `*.dmp` ignored.
 
 ## Unreleased: Schedule column unit formatting
