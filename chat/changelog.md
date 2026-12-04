@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Linux machine setup, test fix, crash dump removed
+- Third machine (Linux) set up; full suite there: 504 passed, 3 skipped, 1 failed (pre-existing Linux
+  scrolling test). The schedule-popup test now checks the set column width rather than the on-screen width,
+  which the last-column stretch widens. `.0001.dmp` removed from git; `*.dmp` ignored.
+
 ## Unreleased: Schedule column unit formatting
 - Parameters can have a Revit unit-format default; schedules can override it per column or explicitly
   use Revit project defaults. With neither setting, the project format remains untouched.

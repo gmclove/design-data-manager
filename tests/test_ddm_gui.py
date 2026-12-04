@@ -1753,7 +1753,9 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         schedule = gui.catalog.get_schedule("Schedule A")
         assert schedule.grid_column_width_overrides == {"Width": 2.25}
-        assert table.column_widths[1] == 2.25 * table.pixels_per_inch
+        # Width is the last column, which stretches on screen to fill the window; its set width stays 2.25 in.
+        assert table._base_column_widths[1] == 2.25 * table.pixels_per_inch
+        assert table.column_widths[1] >= 2.25 * table.pixels_per_inch
         assert schedule.hidden_field_names == {"Width"}
         assert table.hidden_names == {"Width"}
 

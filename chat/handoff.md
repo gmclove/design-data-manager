@@ -40,6 +40,12 @@ one: stay away from project parameters, and add parameters to families instead.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
 ## Latest state (2026-12-04)
+- **Third machine (Linux, Claude Code):** repo at `~/code/design-data-manager`, SSH remote as gmclove,
+  conda-forge env in `.conda` (`./.conda/bin/python -m pytest -q`). No Revit or Windows builds here:
+  use it for Python/GUI work, tests and review; Revit checks and releases stay on Windows.
+- The unit-formatting work was committed and pushed to `dev` as `2978e74` (empty message), including the
+  crash dump `.0001.dmp`. The dump is now untracked and `*.dmp` ignored. The outdated
+  schedule-popup width test now checks the set width, since the last column stretches on screen.
 - **Schedule unit formatting (paused at user request; uncommitted on `dev`):** implementation is
   present across `revit_parameter_manager.py`, `ddm_tables.py`,
   `config/revit_unit_format_definitions.py`, `ddm_gui.py`,

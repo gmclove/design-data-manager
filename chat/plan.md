@@ -27,8 +27,10 @@ open items were copied below on 2026-11-05 and checked against the code.
       Accuracy specifies precision; Revit schedule fields use Revit's default rounding method.
 - [x] Focused Python suites pass (291 tests); Revit API probe confirms the empty-symbol and
       project-default FormatOptions behavior; `build_addin.py 2025` succeeds.
-- [ ] Full Python suite: attempted, but stopped around 85% with Windows exit code `1073807364`.
-      Result is unknown, not passing; rerun `.conda\python.exe -m pytest -q`.
+- [x] Full Python suite on Linux (2026-12-04, third machine): 504 passed, 3 skipped, 1 failed.
+      The failure, `test_column_and_family_changes_redraw_the_builder_in_place`, also fails on the
+      commit before unit formatting (viewport scrolling under Linux Tk); check it on Windows. The
+      Windows run that stopped at ~85% (exit `1073807364`) is still unexplained.
 - [ ] In Revit, verify a selected unit/precision/symbol, project-default behavior, snapshot export
       and accepted Revit-to-DDM format changes. Use the add-in; MCP testing is not relied on.
 - [ ] Paused at the user's request on 2026-12-04. Do not continue implementation unless asked;
