@@ -53,9 +53,19 @@ def revit_schedule_names(name):
     return [MODEL_PREFIX + name, name + WORKING_SUFFIX, name]
 
 
+def sheet_part_letter(number):
+    """Sheet part ``number`` (from 1) as a letter: A, B, ... Z, then AA, AB, ..."""
+    letters = ""
+    while number > 0:
+        number, remainder = divmod(number - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
+
+
 def sheet_part_name(name, number):
-    """The Revit schedule for sheet part ``number`` (from 1) of database schedule ``name``."""
-    return f"{name} - Part {number}"
+    """The Revit schedule for sheet part ``number`` (from 1) of database schedule ``name``:
+    ``name (PART A)``, ``name (PART B)``, ... (user, 2026-12-04)."""
+    return f"{name} (PART {sheet_part_letter(number)})"
 
 
 def _csharp_string(value) -> str:

@@ -413,7 +413,7 @@ Each schedule in the database becomes three Revit schedules:
     to all three schedules after they're built. If the template controls fields or filters, its
     settings win. A name the project doesn't have is listed as a problem.
   - **Sheet Parts...:** for a schedule too wide for a sheet. Enter the sheet's usable width in
-    inches and the schedule is also built as parts, `{name} - Part 1`, `{name} - Part 2`, ... Each
+    inches and the schedule is also built as parts, `{name} (PART A)`, `{name} (PART B)`, ... Each
     part is a finished (Detail Items) schedule with every column, but the other parts' columns
     hidden, so its sorting, grouping and filter, and so its rows, are the same as the others'.
     - **Repeat on Every Part:** the columns every part shows, so its rows can be read: the tag

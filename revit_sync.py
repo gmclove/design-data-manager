@@ -23,7 +23,7 @@ FINISHED_ROLE = "Finished"
 OTHER_ROLES = ("Model", "Working")
 # Finished last: if more than one value is accepted for a column, the last one applied wins.
 ALL_ROLES = OTHER_ROLES + (FINISHED_ROLE,)
-# Sheet parts ("Part 1", "Part 2", ...): extra finished schedules, each hiding the other parts'
+# Sheet parts (roles "Part 1", "Part 2", ...; named "name (PART A)", ...): extra finished schedules, each hiding the other parts'
 # columns. Their headers, widths and formats are compared like the others'; what they hide isn't.
 PART_ROLE_PREFIX = "Part "
 

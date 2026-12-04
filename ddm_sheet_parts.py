@@ -8,6 +8,7 @@ come from the sheet width; any can be moved by hand. Notes go on the last part o
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from revit_schedule_macro_generator import sheet_part_letter
 from table_view import HeaderSort
 
 CHECKED, UNCHECKED = "☑", "☐"
@@ -52,7 +53,7 @@ class SheetPartsWindows:
         ttk.Label(
             window, wraplength=760, justify="left",
             text=("A schedule too wide for a sheet is built as extra finished schedules, one per part "
-                  f"('{schedule.name} - Part 1', ...). Each part hides the other parts' columns but keeps "
+                  f"('{schedule.name} (PART A)', ...). Each part hides the other parts' columns but keeps "
                   "the repeated ones, so its rows line up with the others. Changes to this schedule reach "
                   "every part when you save and apply in Revit. Notes go on the last part."),
         ).pack(anchor="w", padx=12, pady=(10, 6))
@@ -135,7 +136,7 @@ class SheetPartsWindows:
                 lines = []
                 for number, part in enumerate(parts, 1):
                     over = "  (wider than the sheet)" if part["width"] > width + 1e-9 else ""
-                    lines.append(f"Part {number}: {_inches(part['width'])} in, "
+                    lines.append(f"PART {sheet_part_letter(number)}: {_inches(part['width'])} in, "
                                  f"{', '.join(part['columns'])}{over}")
                 manual = " Breaks set by hand." if state["breaks"] is not None else ""
                 text = f"{len(parts)} parts on a {_inches(width)} in sheet.{manual}\n" + "\n".join(lines)

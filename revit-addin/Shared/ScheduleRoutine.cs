@@ -38,7 +38,8 @@ namespace DesignDataManager.Schedules
         private const string DdmModelRole = "Model";
         private const string DdmWorkingRole = "Working";
         private const string DdmFinishedRole = "Finished";
-        // Sheet part N of a schedule too wide for a sheet: "Part 1", "Part 2", ...
+        // Sheet part N of a schedule too wide for a sheet, in the project's record: "Part 1", "Part 2", ...
+        // (its Revit name, "name (PART A)", comes from the schedules file).
         private static string DdmPartRole(int number) => "Part " + number;
 
         // The database's schedules, and the notes on database schedules left out.

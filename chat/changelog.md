@@ -10,7 +10,7 @@ Newest first. One entry per piece of work; link commits where useful.
   is still built; notes on the last part only.
 - Model: `Schedule.sheet_width`, `sheet_repeat_columns`, `sheet_part_breaks` (saved as `sheet_parts`),
   `sheet_parts()`, `auto_sheet_part_breaks()`; renames/removals follow. Not in the readable CSV.
-- Schedules file: `sheet_parts: [{name, columns}]` per spec (`{name} - Part N`, clash-checked); the macro
+- Schedules file: `sheet_parts: [{name, columns}]` per spec (`{name} (PART A)`, `(PART B)`, ...: user, clash-checked); the macro
   source passes `DdmSheetPart`s too. Add-in: builds role `Part N` per part (other parts' columns hidden,
   notes on the last), sends them for review, skips them in ExportScheduleWidths, and `CheckSaved` rebuilds
   when a part is missing or shows the wrong columns (`DdmSheetPartsMatch`). Review Revit Changes compares

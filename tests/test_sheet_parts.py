@@ -5,7 +5,9 @@ import tkinter as tk
 import pytest
 
 from revit_parameter_manager import SCHEDULE_FILTER_PARAM, Catalog, Schedule, normalized_sorting
-from revit_schedule_macro_generator import generate_schedule_macro_source, schedule_specs, sheet_part_name
+from revit_schedule_macro_generator import (
+    generate_schedule_macro_source, schedule_specs, sheet_part_letter, sheet_part_name,
+)
 from revit_sync import WIDTH, schedule_differences
 
 
@@ -70,13 +72,19 @@ def test_the_schedules_file_and_macro_carry_the_parts(catalog):
     catalog.get_schedule("Pumps").set_sheet_parts(7)
     spec = schedule_specs(catalog)[0][0]
     assert spec["sheet_parts"] == [
-        {"name": "Pumps - Part 1", "columns": ["Equipment Tag", "A", "B"]},
-        {"name": "Pumps - Part 2", "columns": ["Equipment Tag", "C", "D"]},
-        {"name": "Pumps - Part 3", "columns": ["Equipment Tag", "E"]},
+        {"name": "Pumps (PART A)", "columns": ["Equipment Tag", "A", "B"]},
+        {"name": "Pumps (PART B)", "columns": ["Equipment Tag", "C", "D"]},
+        {"name": "Pumps (PART C)", "columns": ["Equipment Tag", "E"]},
     ]
     source = generate_schedule_macro_source(catalog)
-    assert 'new DdmSheetPart("Pumps - Part 3", new[] { "Equipment Tag", "E" })' in source
+    assert 'new DdmSheetPart("Pumps (PART C)", new[] { "Equipment Tag", "E" })' in source
     assert "Array.Empty<DdmComment>()" in source  # no notes, so parts still land in the right argument
+
+
+def test_parts_are_lettered_like_spreadsheet_columns():
+    assert [sheet_part_letter(number) for number in (1, 2, 26, 27, 28, 52, 53)] == [
+        "A", "B", "Z", "AA", "AB", "AZ", "BA"]
+    assert sheet_part_name("Pumps", 3) == "Pumps (PART C)"
 
 
 def test_a_part_name_another_schedule_has_is_skipped(catalog):
@@ -112,7 +120,7 @@ def test_review_takes_width_edits_from_a_part_but_not_its_hidden_columns(catalog
         finished, sent_part(spec, 1), sent_part(spec, 2, {"C": 2.5 / 12}), sent_part(spec, 3)]}
     differences = [difference for difference in schedule_differences(catalog, data) if difference.can_apply]
     assert [(difference.kind, difference.parameter) for difference in differences] == [(WIDTH, "C")]
-    assert "Pumps - Part 2" in differences[0].note
+    assert "Pumps (PART B)" in differences[0].note
 
 
 def test_sheet_parts_window_moves_a_break_and_saves(catalog):
