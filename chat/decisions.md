@@ -337,3 +337,7 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **One editor at a time; everyone is an admin for now** (user, 2026-11-20). The team database is one JSON file in a
   shared OneDrive folder, picked with Database Location...; editing is coordinated by people, not locked. Role-based
   access is future development (plan.md).
+- **Quickbase sync removed** (user, 2026-12-04). It never worked (wrong auth header, mappers got empty values,
+  nothing was sent) and was the lowest priority. `quickbase_integration.py`, the **Sync to Quickbase** button,
+  its test and the `requests` dependency are gone; recover them from git history (before the removal commit) if a
+  Quickbase link is wanted again. Supersedes the "Lowest priority" Quickbase items in plan.md.

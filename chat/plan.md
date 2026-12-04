@@ -293,23 +293,8 @@ unsaved-changes prompts.
       Coil Unit`: fan and coil) already works as one; a rule for Revit changes inside a section when `revit-schedule-sync` merges (a removed column
       becomes excluded; a header or order change stays local).
 - [ ] Long term: push parameters into families and audit families against the catalog from Revit
-      (pyRevit or an add-in); real storage (SQLite, or Quickbase as system of record) with change
+      (pyRevit or an add-in); real storage (SQLite or a server database) with change
       history and multi-user editing; a web UI instead of Tkinter if other people will use it.
-
-## Lowest priority (user, 2026-11-09)
-Quickbase is last on the list: develop it only after everything above.
-- [ ] Working Quickbase sync: correct auth, native upsert via `mergeFieldId`, table and field IDs
-      from config, a dry-run mode, tests against a mocked HTTP layer. Still wrong in
-      `quickbase_integration.py`: the token goes in a `QB-USER-TOKEN` header instead of
-      `Authorization` (which is only set when there's an app token), `name` maps to reserved field
-      3, and `upsert_record` reads `record.get("id")`.
-- [ ] "Sync to Quickbase" sends nothing, and now maps nothing either: `sync_to_quickbase` passes
-      row dicts to mappers that use `getattr`, so every value comes out empty. The doc listed this
-      as partly fixed (mapping model objects); the current code is back to dicts.
-
-## Open questions
-- Who uses this, and is Quickbase the system of record or a mirror? Decides storage and sync
-  priority. (From the claude.ai plan, unanswered.)
 
 ## Known issues
 - Families' Category 1 and 2 were filled from the workbook on 2026-11-09. The Family Name Builder now gives

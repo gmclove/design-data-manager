@@ -5,6 +5,5 @@ dependencies:
   - python=3.12
   - pandas
   - numpy
-  - requests
   - openpyxl
   - pytest

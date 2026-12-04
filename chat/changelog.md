@@ -2,6 +2,10 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Quickbase sync removed
+- Removed `quickbase_integration.py`, the toolbar's **Sync to Quickbase** button, `sync_to_quickbase`, its test,
+  the USER_GUIDE note and the now-unused `requests` dependency (user). See [decisions.md](decisions.md).
+
 ## 2026-12-04: Default Unit Format column on the Parameters tab
 - The Parameters tab's unit format column (was raw JSON, not editable) is now **Default Unit Format**: a short
   summary such as `Inches, in, 0.01`, and one or two clicks open the Parameter Unit Format editor.

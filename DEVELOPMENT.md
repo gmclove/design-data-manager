@@ -111,7 +111,7 @@ database, pass that JSON file as the first argument; never do this for a release
 
 ```powershell
 .\.conda\python.exe -m venv $env:LOCALAPPDATA\ddm-build\venv
-& $env:LOCALAPPDATA\ddm-build\venv\Scripts\pip install pandas==3.0.6 numpy==2.5.3 openpyxl requests pyinstaller
+& $env:LOCALAPPDATA\ddm-build\venv\Scripts\pip install pandas==3.0.6 numpy==2.5.3 openpyxl pyinstaller
 & $env:LOCALAPPDATA\ddm-build\venv\Scripts\python build_exe.py [master database.json] [--console]
 ```
 

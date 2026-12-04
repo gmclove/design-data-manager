@@ -666,4 +666,3 @@ The model behind this is `Catalog.apply_override` and `Catalog.resolved_value` i
 `revit_parameter_manager.py`. For how the model fits together, see
 `parameter_model_overview.md`.
 
-Quickbase sync reads `QB_APP_ID`, `QB_USER_TOKEN` and optionally `QB_APP_TOKEN` from the environment.

@@ -31,12 +31,6 @@ from config.app_paths import (
     get_revit_widths_folder,
 )
 
-try:
-    from quickbase_integration import QuickbaseClient, QuickbaseSyncService
-except ImportError:  # pragma: no cover
-    QuickbaseClient = None
-    QuickbaseSyncService = None
-
 from ddm_tables import (
     DEFAULT_GRID_COLUMN_WIDTH_IN,
     FAMILY_COLUMNS,
@@ -1313,7 +1307,6 @@ class DDMGUI(
         toolbar.grid(row=1, column=0, sticky="ew")
 
         ttk.Button(toolbar, text="Validate", command=self.validate_all, style="Action.TButton").pack(side="left", padx=(0, 8))
-        ttk.Button(toolbar, text="Sync to Quickbase", command=self.sync_to_quickbase, style="Action.TButton").pack(side="left", padx=(0, 8))
         ttk.Button(
             toolbar, text="Revit Macro Settings", command=self.open_macro_settings, style="Action.TButton",
         ).pack(side="left")
@@ -5706,44 +5699,6 @@ class DDMGUI(
                 payload = pickle.load(handle)
             tables, header_groups = tables_from_legacy_pickle(payload)
         return catalog_from_tables(header_groups=header_groups, **tables)
-
-    # --- Quickbase --------------------------------------------------------------
-
-    def sync_to_quickbase(self):
-        if QuickbaseClient is None or QuickbaseSyncService is None:
-            messagebox.showwarning(
-                "Quickbase not available",
-                "The Quickbase sync classes were not imported. Confirm that quickbase_integration.py is available.",
-            )
-            return
-
-        app_id = os.getenv("QB_APP_ID")
-        user_token = os.getenv("QB_USER_TOKEN")
-        if not app_id or not user_token:
-            messagebox.showwarning(
-                "Quickbase configuration missing",
-                "Set QB_APP_ID and QB_USER_TOKEN in your environment before syncing.",
-            )
-            return
-
-        validation_errors = len(self.validate_all())
-        if validation_errors:
-            messagebox.showwarning(
-                "Validation failed",
-                f"Resolve {validation_errors} validation error(s) before syncing. See Messages for details.",
-            )
-            return
-
-        try:
-            client = QuickbaseClient(app_id=app_id, user_token=user_token, app_token=os.getenv("QB_APP_TOKEN"))
-            sync = QuickbaseSyncService(client)
-            for _, row in self.params_df.iterrows():
-                sync.map_param_record(row.to_dict())
-            for _, row in self.families_df.iterrows():
-                sync.map_family_record(row.to_dict())
-            self._show_messages(["Quickbase mapping prepared. Connect real table IDs before live sync."])
-        except Exception as exc:  # pragma: no cover
-            messagebox.showerror("Quickbase sync error", str(exc))
 
 
 def main():

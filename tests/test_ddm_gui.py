@@ -651,27 +651,6 @@ def test_family_validation_detects_missing_link():
     assert str(family_a["status"]).lower() == "warning"  # flagged, but not an error: imported families start unlinked
 
 
-def test_sync_is_blocked_when_validation_errors_exist(monkeypatch):
-    gui = make_test_gui()
-    warning_calls = []
-
-    def fail_if_sync_starts(*args, **kwargs):
-        raise AssertionError("Quickbase client should not be created for invalid data")
-
-    monkeypatch.setattr(gui_module.os, "getenv", lambda key, default=None: {
-        "QB_APP_ID": "test-app",
-        "QB_USER_TOKEN": "test-token",
-    }.get(key, default))
-    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda *args, **kwargs: warning_calls.append(args))
-    monkeypatch.setattr(gui_module, "QuickbaseClient", fail_if_sync_starts)
-    monkeypatch.setattr(gui_module, "QuickbaseSyncService", fail_if_sync_starts)
-
-    gui.sync_to_quickbase()
-
-    assert warning_calls
-    assert warning_calls[0][0] == "Validation failed"
-
-
 # --- editing ----------------------------------------------------------------
 
 def test_gui_cell_edit_updates_the_model():
