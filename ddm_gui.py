@@ -209,7 +209,8 @@ class OverrideTable(tk.Canvas):
 
     With ``edit_on_click`` one click on an editable cell edits it (``on_cell_double_click``
     is then called on that click). A cell with ``"bold": True`` is drawn in bold.
-    With ``wrap_body`` body text wraps to each cell's width and row heights grow as needed.
+    With ``wrap_body`` body text wraps to each cell's width and row heights grow as needed; a row
+    with ``"wrap": False`` (the formula rows) stays one line high, its text cut short with an ellipsis.
 
     A section's first row with ``"family_action": text`` gets a button with that text under
     the section label; clicking it calls ``on_family_action(family)``.
@@ -798,7 +799,7 @@ class OverrideTable(tk.Canvas):
         offset = 0
         for row in self.rows:
             height = self.row_height
-            if self.wrap_body:
+            if self.wrap_body and row.get("wrap", True):
                 line_height = self.body_font.metrics("linespace")
                 line_count = len(self._wrap_body_text(
                     row.get("label", ""), self.label_width - 12, self.label_font,
@@ -942,7 +943,7 @@ class OverrideTable(tk.Canvas):
                 if cell.get("text") and state != "none":
                     font = self.body_bold_font if cell.get("bold") else self.body_font
                     text = ("\n".join(self._wrap_body_text(cell["text"], self.column_widths[index] - 12, font))
-                            if self.wrap_body
+                            if self.wrap_body and row.get("wrap", True)
                             else self._fit_text(cell["text"], self.column_widths[index] - 12, font))
                     self.create_text(
                         left + 6, top + height / 2,
@@ -3150,6 +3151,8 @@ class DDMGUI(
                 "section": "",
                 "label": label,
                 "param_field": self._parameter_row_fields[attribute],
+                # Formulas stay on one line rather than making the row tall (user, 2026-12-04).
+                "wrap": attribute != "formula",
                 "cells": [
                     self._formula_in_use_cell() if formula_in_use(param, attribute)
                     else self._table_cell(attribute_text(param, attribute), editable=editable(param))
@@ -3222,6 +3225,7 @@ class DDMGUI(
                 "cells": cells,
                 "family": fam.name,
                 "attribute": attribute,
+                "wrap": attribute != "formula",
             })
         if schedule is not None and any(cell.get("action") for cell in rows[0]["cells"]):
             rows[0]["family_action"] = "Add All Parameters"
@@ -3282,6 +3286,7 @@ class DDMGUI(
                 "family": None,
                 "attribute": attribute,
                 "all_families": True,
+                "wrap": attribute != "formula",
             })
         return rows
 

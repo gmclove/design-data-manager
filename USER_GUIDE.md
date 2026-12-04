@@ -534,7 +534,9 @@ containing what you typed. Choices that start with it come first, and case doesn
 ## Formula Builder
 
 Clicking (or double-clicking) a formula anywhere (the Default Formula column on the Parameters
-tab, or a Default Formula row in a schedule or family window) opens the **Formula Builder**.
+tab, or a Default Formula row in a schedule or family window) opens the **Formula Builder**. In the
+Schedule Builder, where long values wrap and make their row taller, Default Formula rows stay one
+line high: a long formula is cut short with "…", and clicking it shows it whole.
 
 Where a formula is in use, the Default Value shows **Formula in Use** and can't be edited, as in
 Revit, where a formula sets the value. In the schedule and family windows it's grayed out. On the

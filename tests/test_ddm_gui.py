@@ -4356,3 +4356,32 @@ def test_schedule_notes_tables_sort_by_their_headers():
         window.destroy()
     finally:
         root.destroy()
+
+
+def test_schedule_builder_formula_rows_stay_one_line_while_long_values_wrap(monkeypatch, tmp_path):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        schedule = gui.catalog.schedules[0]
+        param = next(p for p in schedule.params if not getattr(p, "is_combined", False))
+        gui.catalog.get_param(param.name).header_text = " ".join(["Word"] * 40)
+        schedule.refresh_params()
+        gui._open_detail_window("schedule", schedule.name)
+        root.update()
+        form = find_window(root, f"Schedule Builder: {schedule.name}")
+        table = next(widget for widget in descendants(form) if isinstance(widget, OverrideTable))
+        rows = {(row.get("family"), row.get("param_field") or row.get("attribute")): index
+                for index, row in enumerate(table.rows)}
+        assert table.row_heights[rows[(None, "header_text")]] > table.row_height  # long text still wraps
+
+        catalog_param = gui.catalog.get_param(param.name)
+        catalog_param.formula = " + ".join(["LongParameterName"] * 30)
+        table.set_rows(gui._schedule_table_rows(schedule))
+        formula_rows = [index for index, row in enumerate(table.rows)
+                        if row.get("param_field") == "formula" or row.get("attribute") == "formula"]
+        assert formula_rows
+        assert all(table.row_heights[index] == table.row_height for index in formula_rows)
+    finally:
+        root.destroy()

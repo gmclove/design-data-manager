@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Formula rows don't grow to fit
+- User: in the Schedule Builder, wrapped values make rows taller; formulas are now the exception. Default
+  Formula rows (Parameter, family and All Families sections) carry `"wrap": False`; `OverrideTable` keeps such
+  a row one line high and cuts its text with an ellipsis. Clicking still opens the full formula. Full suite on Linux: 527 passed, 3 skipped.
+
 ## 2026-12-04: Sheet parts for schedules too wide for a sheet
 - User: a wide schedule is split onto sheets in Revit by copying it and hiding, in each copy, the columns
   of the other copies but the tag; keeping the copies in step with a master was the problem. DDM now
