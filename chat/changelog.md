@@ -2,6 +2,18 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Accepted Revit widths no longer come back after a save
+- Bug (user): Review Revit Changes offered the same width changes on every open, though they'd been accepted and
+  saved. Accepting a width changed on the finished schedule moved the database to it, but the `3D -` and
+  `- Working` schedules kept the old width. After the save the add-in's `CheckSaved` compared only the finished
+  schedule, found it matching, and just marked it synced, so nothing gave the other two the new width; the
+  Review compares all three and offered the old width back each time.
+- Fix: `CheckSaved` also checks the model and working schedules' headers, widths and formats
+  (`DdmOtherRolesMatch`); when they differ, the schedule is offered to apply (rebuild) instead of only marked
+  synced. C# not compiled on Linux: build the add-in on Windows to check it.
+- Projects already stuck (marked synced with the old widths still on 3D/Working): run Build Schedules once for
+  those schedules, overriding existing, and the Review stops offering them.
+
 ## 2026-12-04: Import Schedules From Revit
 - Schedules tab: **Import From Revit...** makes database schedules from a project's own (unconnected) Revit
   schedules (user chose option 1: import as new schedules, not adopt in place). `revit_schedule_import.py`

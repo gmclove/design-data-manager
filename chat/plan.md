@@ -139,6 +139,8 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [ ] Needs the user, in Revit: build the add-in on Windows (the version-2 export's C# wasn't compiled on Linux),
       Save, run ExportScheduleWidths in a project with hand-made schedules, then Schedules tab >
       Import From Revit... and build an imported schedule.
+- [ ] Needs the user, in Revit: check the save-check fix (changelog 2026-12-04): accept a width changed on a finished
+      schedule, Save, apply when the add-in offers, reopen; the Review shouldn't offer it again.
 
 ## Revit add-in (user, 2026-11-09), branch `revit-addin` off `dev`
 A compiled C# add-in with a Design Data ribbon tab, plus the existing desktop app (which the ribbon opens).

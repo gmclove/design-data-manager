@@ -136,23 +136,25 @@ namespace DesignDataManager.Schedules
                 {
                     continue;
                 }
-                if (DdmMatches(doc, finished, spec, compareComments: false)
-                    && DdmCommentsMatchAllRoles(doc, tracker, spec))
+                DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
+                bool finishedMatches = DdmMatches(doc, finished, spec, compareComments: false);
+                if (finishedMatches
+                    && DdmCommentsMatchAllRoles(doc, tracker, spec)
+                    && DdmOtherRolesMatch(doc, tracker, spec))
                 {
                     check.AlreadyInRevit.Add(spec);
                 }
+                // A header, width or format accepted from the finished schedule is in the database
+                // now, but the model and working schedules still have the old one: rebuilding gives
+                // them the database's, or Review Revit Changes would offer the old value back every time.
+                else if ((finishedMatches || DdmMatches(doc, finished, baseline, compareComments: false))
+                    && DdmCommentsMatchCurrentOrBaseline(doc, tracker, spec, baseline))
+                {
+                    check.ToApply.Add(spec);
+                }
                 else
                 {
-                    DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
-                    if (DdmMatches(doc, finished, baseline, compareComments: false)
-                        && DdmCommentsMatchCurrentOrBaseline(doc, tracker, spec, baseline))
-                    {
-                        check.ToApply.Add(spec);
-                    }
-                    else
-                    {
-                        check.ChangedInBoth.Add(spec);
-                    }
+                    check.ChangedInBoth.Add(spec);
                 }
             }
             return check;
@@ -234,6 +236,46 @@ namespace DesignDataManager.Schedules
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
                 == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        /// <summary>
+        /// Whether the model and working schedules show the database's header, width and format for
+        /// each of their columns (what Review Revit Changes compares on them; columns and their
+        /// order come from the finished schedule only).
+        /// </summary>
+        private static bool DdmOtherRolesMatch(Document doc, DdmTracker tracker, DdmSchedule spec)
+        {
+            var wanted = spec.Columns.ToDictionary(column => column.Parameter);
+            var roles = new[]
+            {
+                (Role: DdmModelRole, Name: DdmModelPrefix + spec.Name),
+                (Role: DdmWorkingRole, Name: spec.Name + DdmWorkingSuffix),
+            };
+            foreach (var (role, name) in roles)
+            {
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role), name);
+                if (schedule == null)
+                {
+                    continue;
+                }
+                ScheduleDefinition definition = schedule.Definition;
+                foreach (ScheduleFieldId id in definition.GetFieldOrder())
+                {
+                    ScheduleField field = definition.GetField(id);
+                    if (field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage
+                        || !wanted.TryGetValue(DdmFieldName(doc, field), out DdmColumn? column))
+                    {
+                        continue;
+                    }
+                    if (field.ColumnHeading != column.Header
+                        || Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 > 0.01
+                        || !DdmFormatMatches(doc, field, column.FormatOptions))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         private static bool DdmCommentsMatchAllRoles(Document doc, DdmTracker tracker, DdmSchedule spec)
