@@ -20,12 +20,12 @@ from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
 from formula import FORMULA_FUNCTIONS, check_syntax, rename_reference, scan_references, tokenize
 
-CATALOG_FORMAT_VERSION = 5
+CATALOG_FORMAT_VERSION = 6
 # Version 2 files lack schedule field lists and per-schedule family overrides; both default.
 # Client and country codes were added within version 3; files without them load with none.
 # Version 3 files have no schedule sections. Version 4 added combined parameters; version 5 adds
 # schedule notes and their history. Older apps must refuse newer versions rather than drop data.
-READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4, 5)
+READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4, 5, 6)
 
 # Families name a client, a country, a Category 1 and a Category 2, each picked from a list
 # the user adds to; the catalog keeps one code (abbreviation) for each, unique per kind.
@@ -203,10 +203,11 @@ class Param(object):
 
 	def __init__(self, name, dtype, guid=None, group_under=None, value=None,
 				 formula=None, instance_param=True, header_text=None,
-				 grid_column_width=1.0, catalog=None):
+				 grid_column_width=1.0, catalog=None, unit_format=None):
 		self._name = _clean_name(name)
 		self._header_text = None
 		self._grid_column_width = self._coerce_grid_column_width(grid_column_width)
+		self.unit_format = unit_format
 		self._validate_dtype_name(dtype)
 		self._dtype = dtype
 		self.guid = guid or str(uuid.uuid4())
@@ -314,6 +315,52 @@ class Param(object):
 			raise ValueError('Grid column width must be a finite, positive number of inches.')
 		return coerced_width
 
+	@staticmethod
+	def _coerce_unit_format(options):
+		"""Validate optional Revit FormatOptions values; ``None`` means project defaults."""
+		if options is None:
+			return None
+		if not isinstance(options, dict):
+			raise ValueError('Unit format must be a mapping.')
+		allowed = {
+			'use_default', 'unit_type_id', 'symbol_type_id', 'accuracy',
+			'suppress_leading_zeros', 'suppress_trailing_zeros', 'use_digit_grouping',
+		}
+		unknown = set(options) - allowed
+		if unknown:
+			raise ValueError('Unknown unit format option(s): {}'.format(', '.join(sorted(unknown))))
+		if 'use_default' in options:
+			if options['use_default'] is not True or set(options) != {'use_default'}:
+				raise ValueError('Project-default formatting must be the only unit format option.')
+			return {'use_default': True}
+		cleaned = {}
+		for key in ('unit_type_id', 'symbol_type_id'):
+			value = options.get(key)
+			if key == 'symbol_type_id':
+				if key in options and value is not None:
+					cleaned[key] = str(value).strip()
+			elif value is not None:
+				if not str(value).strip():
+					raise ValueError('Unit type ID must be a non-empty string.')
+				cleaned[key] = str(value).strip()
+		if options.get('accuracy') is not None:
+			try:
+				accuracy = float(options['accuracy'])
+			except (TypeError, ValueError):
+				raise ValueError('Unit format accuracy must be a positive number.') from None
+			if not math.isfinite(accuracy) or accuracy <= 0:
+				raise ValueError('Unit format accuracy must be a positive number.')
+			cleaned['accuracy'] = accuracy
+		for key in ('suppress_leading_zeros', 'suppress_trailing_zeros', 'use_digit_grouping'):
+			value = options.get(key)
+			if value is not None:
+				if not isinstance(value, bool):
+					raise ValueError('{} must be true or false.'.format(key.replace('_', ' ').capitalize()))
+				cleaned[key] = value
+		if not cleaned:
+			raise ValueError('Unit format must set at least one option.')
+		return cleaned
+
 	@property
 	def dtype(self):
 		return self._dtype
@@ -327,6 +374,14 @@ class Param(object):
 		self._validate_formula_compatibility(new_dtype)
 		self._dtype = new_dtype
 		self.guid = str(uuid.uuid4())
+
+	@property
+	def unit_format(self):
+		return self._unit_format
+
+	@unit_format.setter
+	def unit_format(self, options):
+		self._unit_format = self._coerce_unit_format(options)
 
 	def _validate_dtype_name(self, dtype):
 		if get_dtype_row(dtype) is None:
@@ -418,6 +473,7 @@ class Param(object):
 			instance_param=self.instance_param,
 			header_text=self._header_text,
 			grid_column_width=self.grid_column_width,
+			unit_format=self.unit_format,
 		)
 		for attribute, value in overrides.items():
 			setattr(result, attribute, value)
@@ -435,6 +491,8 @@ class Param(object):
 			'header_text': self._header_text,
 			'grid_column_width': self.grid_column_width,
 		}
+		if self.unit_format is not None:
+			data['unit_format'] = dict(self.unit_format)
 		if self.has_name_terms:
 			data['name_terms'] = dict(self._name_terms)
 		return data
@@ -451,6 +509,7 @@ class Param(object):
 			instance_param=data.get('instance_param', True),
 			header_text=data.get('header_text'),
 			grid_column_width=data.get('grid_column_width', 1.0),
+			unit_format=data.get('unit_format'),
 			catalog=catalog,
 		)
 		param.load_name_terms(data.get('name_terms') or {})
@@ -1327,7 +1386,8 @@ class Schedule(object):
 				 field_names=None, family_overrides=None, hidden_field_names=None,
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
-				 show_grand_total_count=True, grand_total_title=None, comments=None):
+				 show_grand_total_count=True, grand_total_title=None, comments=None,
+				 unit_format_overrides=None):
 		self._name = None
 		self.catalog = None
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
@@ -1345,6 +1405,11 @@ class Schedule(object):
 		self.grid_column_width_overrides = {
 			param_name: Param._coerce_grid_column_width(width)
 			for param_name, width in (grid_column_width_overrides or {}).items()
+		}
+		self.unit_format_overrides = {
+			param_name: Param._coerce_unit_format(options)
+			for param_name, options in (unit_format_overrides or {}).items()
+			if options is not None
 		}
 		self.family_overrides = {}
 		for family_name, param_overrides in (family_overrides or {}).items():
@@ -1901,6 +1966,7 @@ class Schedule(object):
 		for name in change.removed:
 			self.header_text_overrides.pop(name, None)
 			self.grid_column_width_overrides.pop(name, None)
+			self.unit_format_overrides.pop(name, None)
 			for param_overrides in self.family_overrides.values():
 				param_overrides.pop(name, None)
 		self.family_overrides = {
@@ -1991,6 +2057,7 @@ class Schedule(object):
 		if self.field_names is None:
 			self.field_names = order  # columns from the families: fix them, so the swap holds
 		self.header_text_overrides.pop(old_name, None)
+		self.unit_format_overrides.pop(old_name, None)
 		for param_overrides in self.family_overrides.values():
 			param_overrides.pop(old_name, None)
 		self.family_overrides = {name: overrides for name, overrides in self.family_overrides.items() if overrides}
@@ -2018,6 +2085,28 @@ class Schedule(object):
 			self.hidden_field_names.add(param_name)
 		else:
 			self.hidden_field_names.discard(param_name)
+
+	def unit_format_for_column(self, param_name):
+		"""The schedule override, parameter default, or ``None`` for Revit project defaults."""
+		options = self.unit_format_overrides.get(param_name)
+		if options is not None:
+			return dict(options)
+		param = next((candidate for candidate in self.params if candidate.name == param_name), None)
+		options = getattr(param, 'unit_format', None)
+		return dict(options) if options is not None else None
+
+	def set_unit_format_override(self, param_name, options):
+		"""Set one schedule column's format override, or clear it to inherit the parameter default."""
+		param = next((candidate for candidate in self.params if candidate.name == param_name), None)
+		if param is None:
+			raise ValueError("'{}' is not a column in schedule '{}'.".format(param_name, self.name))
+		if getattr(param, 'is_combined', False):
+			raise ValueError("Combined column '{}' does not have a Revit unit format.".format(param_name))
+		if options is None:
+			self.unit_format_overrides.pop(param_name, None)
+		else:
+			self.unit_format_overrides[param_name] = Param._coerce_unit_format(options)
+		self.validate()
 
 	# --- Sorting/Grouping ---------------------------------------------------------
 
@@ -2166,6 +2255,14 @@ class Schedule(object):
 				if param_name not in family_names:
 					issues.append("Override for '{}' on family '{}', which doesn't have it".format(
 						param_name, family_name))
+
+		for param_name in self.unit_format_overrides:
+			param = next((candidate for candidate in self.params if candidate.name == param_name), None)
+			if param is None:
+				issues.append("Unit format override for '{}', which isn't a schedule column".format(param_name))
+			elif getattr(param, 'is_combined', False):
+				issues.append("Unit format override for combined column '{}', which has no Revit unit format".format(
+					param_name))
 
 		sortable = set(self.sortable_column_names())
 		unsortable = [field['parameter'] for field in self.sort_group_fields if field['parameter'] not in sortable]
@@ -2352,6 +2449,10 @@ class Schedule(object):
 				}
 				for comment in self.comments
 			]
+		if self.unit_format_overrides:
+			data['unit_format_overrides'] = {
+				param_name: dict(options) for param_name, options in self.unit_format_overrides.items()
+			}
 		if self.section_uses:
 			data['section_uses'] = [
 				{'section_guid': use['section_guid'], 'excluded': list(use['excluded'])}
@@ -2377,6 +2478,7 @@ class Schedule(object):
 			header_text_overrides=data.get('header_text_overrides', {}),
 			header_groups=data.get('header_groups', []),
 			grid_column_width_overrides=data.get('grid_column_width_overrides', {}),
+			unit_format_overrides=data.get('unit_format_overrides', {}),
 			catalog=catalog,
 			field_names=data.get('field_names'),
 			family_overrides=data.get('family_overrides', {}),
@@ -2440,6 +2542,8 @@ class Schedule(object):
 			self.header_text_overrides[new_name] = self.header_text_overrides.pop(old_name)
 		if old_name in self.grid_column_width_overrides:
 			self.grid_column_width_overrides[new_name] = self.grid_column_width_overrides.pop(old_name)
+		if old_name in self.unit_format_overrides:
+			self.unit_format_overrides[new_name] = self.unit_format_overrides.pop(old_name)
 		for group in self.header_groups:
 			group['parameter_names'] = [
 				new_name if name == old_name else name
@@ -2468,6 +2572,7 @@ class Schedule(object):
 				del self.family_overrides[family_name]
 		self.header_text_overrides.pop(param_name, None)
 		self.grid_column_width_overrides.pop(param_name, None)
+		self.unit_format_overrides.pop(param_name, None)
 		self.hidden_field_names.discard(param_name)
 		# A level can't sort by a column the schedule no longer has.
 		self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != param_name]

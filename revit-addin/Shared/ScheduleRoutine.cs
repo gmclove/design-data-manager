@@ -217,7 +217,8 @@ namespace DesignDataManager.Schedules
                 if (DdmFieldName(doc, field) != column.Parameter || field.ColumnHeading != column.Header
                     || Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 > 0.01
                     // The finished schedule hides the hidden columns.
-                    || field.IsHidden != column.Hidden)
+                    || field.IsHidden != column.Hidden
+                    || !DdmFormatMatches(doc, field, column.FormatOptions))
                 {
                     return false;
                 }
@@ -553,13 +554,19 @@ namespace DesignDataManager.Schedules
                 // DdmFieldName: a combined column (e.g. TAG) has no schedulable field to ask.
                 string parameter = DdmFieldName(doc, field);
                 names.Add(parameter);
-                columns.Add(new
+                var columnData = new Dictionary<string, object>
                 {
-                    parameter,
-                    heading = field.ColumnHeading,
-                    width_feet = field.GridColumnWidth,
-                    hidden = field.IsHidden,
-                });
+                    ["parameter"] = parameter,
+                    ["heading"] = field.ColumnHeading,
+                    ["width_feet"] = field.GridColumnWidth,
+                    ["hidden"] = field.IsHidden,
+                };
+                object? formatOptions = DdmSnapshotFormatOptions(doc, field, spec, parameter);
+                if (formatOptions != null)
+                {
+                    columnData["format_options"] = formatOptions;
+                }
+                columns.Add(columnData);
             }
             IList<SchedulableField> schedulable = definition.GetSchedulableFields();
             List<string> unavailable = spec.Columns
@@ -972,6 +979,7 @@ namespace DesignDataManager.Schedules
                         field.ColumnHeading = column.Header;
                         field.GridColumnWidth = column.WidthFeet;
                         field.IsHidden = hideHiddenColumns && column.Hidden;
+                        DdmApplyFormatOptions(doc, field, column.FormatOptions);
                         try
                         {
                             field.HorizontalAlignment = ScheduleHorizontalAlignment.Center;
@@ -1174,6 +1182,113 @@ namespace DesignDataManager.Schedules
                 return null;
             }
             return definition.InsertCombinedParameterField(data, column.Parameter, definition.GetFieldCount());
+        }
+
+        private static void DdmApplyFormatOptions(Document doc, ScheduleField field, DdmFormatOptions? requested)
+        {
+            if (requested == null)
+            {
+                return;
+            }
+            if (requested.UseDefault == true)
+            {
+                field.SetFormatOptions(new FormatOptions());
+                return;
+            }
+            field.SetFormatOptions(DdmCreateFormatOptions(doc, field, requested));
+        }
+
+        private static FormatOptions DdmCreateFormatOptions(Document doc, ScheduleField field, DdmFormatOptions requested)
+        {
+            ForgeTypeId spec = field.GetSpecTypeId();
+            FormatOptions projectDefaults = doc.GetUnits().GetFormatOptions(spec);
+            ForgeTypeId unit = requested.UnitTypeId == null
+                ? projectDefaults.GetUnitTypeId()
+                : new ForgeTypeId(requested.UnitTypeId);
+            if (!UnitUtils.GetValidUnits(spec).Any(valid => valid.TypeId == unit.TypeId))
+            {
+                throw new InvalidOperationException($"Unit '{unit.TypeId}' is not valid for '{field.GetName()}'.");
+            }
+
+            var options = new FormatOptions(unit);
+            ForgeTypeId projectSymbol = projectDefaults.GetSymbolTypeId();
+            if (requested.SymbolTypeId != null)
+            {
+                options.SetSymbolTypeId(new ForgeTypeId(requested.SymbolTypeId));
+            }
+            else if (projectSymbol != null && string.IsNullOrEmpty(projectSymbol.TypeId))
+            {
+                options.SetSymbolTypeId(new ForgeTypeId(string.Empty));
+            }
+            else if (projectSymbol != null && FormatOptions.IsValidSymbol(unit, projectSymbol))
+            {
+                options.SetSymbolTypeId(projectSymbol);
+            }
+
+            bool usesProjectUnit = unit.TypeId == projectDefaults.GetUnitTypeId().TypeId;
+            if (requested.Accuracy != null)
+            {
+                options.Accuracy = requested.Accuracy.Value;
+                if (Math.Abs(options.Accuracy - requested.Accuracy.Value) > 1e-12)
+                {
+                    throw new InvalidOperationException(
+                        $"Accuracy {requested.Accuracy.Value:G} is not supported for '{field.GetName()}'; "
+                        + $"Revit supports {options.Accuracy:G} for this unit.");
+                }
+            }
+            else if (usesProjectUnit)
+            {
+                options.Accuracy = projectDefaults.Accuracy;
+            }
+            options.SuppressLeadingZeros = requested.SuppressLeadingZeros ?? (usesProjectUnit && projectDefaults.SuppressLeadingZeros);
+            options.SuppressTrailingZeros = requested.SuppressTrailingZeros ?? (usesProjectUnit && projectDefaults.SuppressTrailingZeros);
+            options.UseDigitGrouping = requested.UseDigitGrouping ?? (usesProjectUnit && projectDefaults.UseDigitGrouping);
+            return options;
+        }
+
+        private static bool DdmFormatMatches(Document doc, ScheduleField field, DdmFormatOptions? requested)
+        {
+            FormatOptions actual = field.GetFormatOptions();
+            if (requested == null)
+            {
+                return actual.UseDefault;
+            }
+            if (requested.UseDefault == true)
+            {
+                return actual.UseDefault;
+            }
+            if (actual.UseDefault)
+            {
+                return false;
+            }
+            FormatOptions expected = DdmCreateFormatOptions(doc, field, requested);
+            ForgeTypeId? actualSymbol = actual.GetSymbolTypeId();
+            ForgeTypeId? expectedSymbol = expected.GetSymbolTypeId();
+            return actual.GetUnitTypeId().TypeId == expected.GetUnitTypeId().TypeId
+                && (actualSymbol?.TypeId ?? "") == (expectedSymbol?.TypeId ?? "")
+                && Math.Abs(actual.Accuracy - expected.Accuracy) <= 1e-12
+                && actual.SuppressLeadingZeros == expected.SuppressLeadingZeros
+                && actual.SuppressTrailingZeros == expected.SuppressTrailingZeros
+                && actual.UseDigitGrouping == expected.UseDigitGrouping;
+        }
+
+        private static object? DdmSnapshotFormatOptions(
+            Document doc, ScheduleField field, DdmSchedule spec, string parameter)
+        {
+            DdmFormatOptions? requested = spec.Columns.FirstOrDefault(column => column.Parameter == parameter)?.FormatOptions;
+            if (DdmFormatMatches(doc, field, requested))
+            {
+                return requested == null ? null : DdmScheduleData.FormatOptionsJson(requested);
+            }
+            FormatOptions actual = field.GetFormatOptions();
+            if (actual.UseDefault)
+            {
+                return null;
+            }
+            ForgeTypeId? symbol = actual.GetSymbolTypeId();
+            return DdmScheduleData.FormatOptionsJson(new DdmFormatOptions(
+                actual.GetUnitTypeId().TypeId, symbol?.TypeId, actual.Accuracy,
+                actual.SuppressLeadingZeros, actual.SuppressTrailingZeros, actual.UseDigitGrouping));
         }
 
         private static SchedulableField? DdmFindField(Document doc, IList<SchedulableField> fields, string parameter)

@@ -38,7 +38,8 @@ SORTING = "sorting"
 COMMENTS = "comments"
 INFORMATION = "information"
 # Columns change first, so settings can then apply to a column that was just added.
-APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, HEADING, WIDTH, HIDDEN, ITEMIZE, SORTING, COMMENTS)
+UNIT_FORMAT = "unit_format"
+APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, UNIT_FORMAT, HEADING, WIDTH, HIDDEN, ITEMIZE, SORTING, COMMENTS)
 CHANGE_LABELS = {
     NAME: "Name",
     COLUMN_REMOVED: "Column Removed in Revit",
@@ -47,6 +48,7 @@ CHANGE_LABELS = {
     HEADING: "Header",
     WIDTH: "Column Width (in)",
     HIDDEN: "Hidden Column",
+    UNIT_FORMAT: "Unit Format",
     ITEMIZE: "Itemize Every Instance",
     SORTING: "Sorting/Grouping",
     COMMENTS: "Schedule Notes",
@@ -211,6 +213,7 @@ def _setting_differences(spec, roles):
     database_columns = {column["parameter"]: column for column in spec["columns"]}
     # {(kind, parameter): {value: [Revit schedule names]}}, in the order the columns come.
     found = {}
+    found_formats = {}
     for role in ALL_ROLES:
         sent = roles.get(role)
         for column in (sent or {}).get("columns", ()):
@@ -224,6 +227,14 @@ def _setting_differences(spec, roles):
             if abs(inches - wanted["width_feet"] * 12) > WIDTH_TOLERANCE_INCHES:
                 value = round(inches, 3)
                 found.setdefault((WIDTH, parameter), {}).setdefault(value, []).append(sent["name"])
+            actual_format = column.get("format_options")
+            wanted_format = wanted.get("format_options")
+            if actual_format != wanted_format:
+                encoded = json.dumps(actual_format, sort_keys=True, separators=(",", ":"))
+                values = found_formats.setdefault(parameter, {})
+                if encoded not in values:
+                    values[encoded] = (actual_format, [])
+                values[encoded][1].append(sent["name"])
 
     differences = []
     for (kind, parameter), values in found.items():
@@ -239,6 +250,21 @@ def _setting_differences(spec, roles):
             differences.append(Difference(
                 spec["name"], kind, parameter, database_value, revit_value, " ".join(notes), True,
                 spec["guid"], (parameter, value),
+            ))
+    for parameter, values in found_formats.items():
+        wanted = database_columns[parameter].get("format_options")
+        for actual_format, names in values.values():
+            notes = []
+            if len(names) < len(roles):
+                notes.append(f"In {_join(names)}.")
+            if len(values) > 1:
+                notes.append("Revit's schedules have different values here. If you accept more than one, the last listed wins.")
+            difference_value = actual_format if actual_format is not None else {"use_default": True}
+            differences.append(Difference(
+                spec["name"], UNIT_FORMAT, parameter,
+                json.dumps(wanted or {"use_default": True}, sort_keys=True),
+                json.dumps(actual_format or {"use_default": True}, sort_keys=True),
+                " ".join(notes), True, spec["guid"], (parameter, difference_value),
             ))
     return differences
 
@@ -302,7 +328,8 @@ def _schedule_differences(catalog, spec, finished):
                 continue
             add(COLUMN_ADDED, parameter, database_value="(none)", revit_value=column["heading"],
                 value={"parameter": parameter, "heading": column["heading"], "inches": column["width_feet"] * 12,
-                       "hidden": column["hidden"], "order": list(revit_columns)})
+                       "hidden": column["hidden"], "order": list(revit_columns),
+                       "format_options": column.get("format_options")})
             continue
         if bool(column["hidden"]) != bool(wanted["hidden"]):
             add(HIDDEN, parameter, database_value=wanted["hidden"], revit_value=column["hidden"],
@@ -450,6 +477,8 @@ def _apply_one(catalog, schedule, difference):
         schedule.set_field_names(_with_column_added(_current_columns(schedule), parameter, value["order"]))
         schedule.override_param(parameter, header_text=value["heading"], grid_column_width=value["inches"])
         schedule.set_field_hidden(parameter, bool(value["hidden"]))
+        if value.get("format_options") is not None:
+            schedule.set_unit_format_override(parameter, value["format_options"])
     elif kind == COLUMN_ORDER:
         _reorder(schedule, value)
     elif kind == HEADING:
@@ -458,6 +487,8 @@ def _apply_one(catalog, schedule, difference):
         schedule.override_param(value[0], grid_column_width=value[1])
     elif kind == HIDDEN:
         schedule.set_field_hidden(value[0], value[1])
+    elif kind == UNIT_FORMAT:
+        schedule.set_unit_format_override(value[0], value[1])
     elif kind == ITEMIZE:
         schedule.itemize = value
     elif kind == SORTING:

@@ -3,6 +3,7 @@ import pickle
 from pathlib import Path
 from types import SimpleNamespace
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 import pandas as pd
@@ -1105,6 +1106,44 @@ def fake_table(rows, parameter_names):
     return table
 
 
+def test_override_table_wraps_body_text_and_grows_rows():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        long_label = "A label that wraps over multiple lines in the schedule builder"
+        long_value = "A long schedule value that needs several lines in a narrow column"
+        table = OverrideTable(
+            root,
+            ["Parameter"],
+            rows=[
+                {"section": "Values", "label": long_label, "cells": [{"text": long_value, "state": "set"}]},
+                {"section": "", "label": "Short label", "cells": [{"text": "Short value", "state": "set"}]},
+                {"section": "", "label": "Last row", "cells": [{"text": "Last value", "state": "set"}]},
+            ],
+            show_header=False,
+            wrap_body=True,
+        )
+        table.pack(fill="both", expand=True)
+        root.update()
+
+        assert table.row_height == table.wrapped_row_height
+        assert table.row_heights[0] > table.row_height
+        rendered_text = [
+            table.itemcget(item, "text")
+            for item in table.find_all() if table.type(item) == "text"
+        ]
+        assert any("\n" in text and text.replace("\n", " ") == long_value for text in rendered_text)
+        assert any("\n" in text and text.replace("\n", " ") == long_label for text in rendered_text)
+
+        second_top, second_height = table.cell_bbox(1, 0)[1::2]
+        assert second_top == table.body_top + table.row_heights[0]
+        assert second_height == table.row_height
+        third_top, third_height = table.cell_bbox(2, 0)[1::2]
+        assert table._cell_at(SimpleNamespace(x=table.left + 5, y=third_top + third_height // 2)) == (2, 0)
+    finally:
+        root.destroy()
+
+
 def test_schedule_builder_default_column_width_edits_the_parameter_everywhere():
     gui = three_family_gui()
     schedule = gui.catalog.get_schedule("S1")
@@ -1255,6 +1294,38 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     row = next(i for i, r in enumerate(table.rows) if r["label"] == "Instance or Type" and r.get("param_field"))
     gui._edit_table_cell(table, rows_builder, "S1", row, 0)
     assert errors == ["A parameter is always Instance or Type; pick one."] and param.instance_param is False
+
+
+def test_schedule_builder_opens_formula_builder_for_parameter_default_formula(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = three_family_gui()
+        gui.root = root
+        gui.catalog.add_param("Height", "Length")
+        schedule = gui.catalog.get_schedule("S1")
+        gui._open_detail_window("schedule", schedule.name)
+        root.update()
+        table, _bar = schedule_window_parts(root, schedule)
+        row = next(i for i, row in enumerate(table.rows) if row.get("param_field") == "formula")
+        column = table.parameter_names.index("Width")
+        assert table.rows[row]["cells"][column]["editable"]
+
+        left, top, _width, _height = table.cell_bbox(row, column)
+        table._on_mouse_down(SimpleNamespace(x=left + 5, y=top + 5, state=0))
+        root.update()
+        builder = find_window(root, "Formula Builder: Width")
+        assert builder.formula() == ""
+
+        builder.text.insert("1.0", "Height * 2")
+        assert builder.check() == []
+        builder.save()
+        root.update()
+        assert gui.catalog.get_param("Width").formula == "Height * 2"
+        assert not builder.winfo_exists()
+    finally:
+        root.destroy()
 
 
 def test_all_families_row_can_also_set_the_parameter_default_or_cancel(monkeypatch):
@@ -1653,6 +1724,9 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         gui = DDMGUI(root)
         tab_texts = [gui.notebook.tab(tab_id, "text") for tab_id in gui.notebook.tabs()]
         assert tab_texts == ["Parameters", "Families", "Schedules", "Schedule Sections", "Combined Parameters"]
+        assert gui.notebook.cget("style") == "Main.TNotebook"
+        tab_font = tkfont.Font(root=root, font=ttk.Style(root).lookup("Main.TNotebook.Tab", "font"))
+        assert tab_font.actual("size") == 11 and tab_font.actual("weight") == "bold"
         assert gui.file_actions.grid_info()["row"] == 5
         location, *buttons = sorted(gui.file_actions.winfo_children(), key=lambda item: item.grid_info()["column"])
         assert location.winfo_children()[0].cget("text") == "Database Location..."
@@ -1679,7 +1753,9 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         schedule = gui.catalog.get_schedule("Schedule A")
         assert schedule.grid_column_width_overrides == {"Width": 2.25}
-        assert table.column_widths[1] == 2.25 * table.pixels_per_inch
+        # Width is the last column, which stretches on screen to fill the window; its set width stays 2.25 in.
+        assert table._base_column_widths[1] == 2.25 * table.pixels_per_inch
+        assert table.column_widths[1] >= 2.25 * table.pixels_per_inch
         assert schedule.hidden_field_names == {"Width"}
         assert table.hidden_names == {"Width"}
 
@@ -1750,7 +1826,7 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         )
         table._on_mouse_down(SimpleNamespace(
             x=table.column_offsets[1] + 10,
-            y=table.body_top + row_index * table.row_height + 5,
+            y=table._row_top(row_index) + 5,
             state=0,
         ))
         root.update()
@@ -1764,6 +1840,112 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         assert table._cell_editor is None
         assert gui.catalog.resolved_value(("Family_A", "Schedule A"), "Width") == "3.5"
         assert cells(table.rows, "Default Value", "Family_A")[1] == ("3.5", "set", True)
+    finally:
+        root.destroy()
+
+
+def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        gui._open_detail_window("schedule", "Schedule A")
+        root.update()
+        schedule_popup = find_window(root, "Schedule Builder: Schedule A")
+        table = next(widget for widget in descendants(schedule_popup) if isinstance(widget, OverrideTable))
+        table._on_double_click(SimpleNamespace(x=table.column_offsets[0] + 10, y=table.header_top + 10))
+        root.update()
+        settings = find_window(schedule_popup, "Schedule Column Settings")
+
+        find_button(settings, "Parameter Default...").invoke()
+        root.update()
+        default_editor = find_window(settings, "Parameter Unit Format")
+        unit = next(widget for widget in descendants(default_editor)
+                    if isinstance(widget, ttk.Combobox) and "Millimeters" in widget.cget("values"))
+        unit.set("Millimeters")
+        unit.event_generate("<<ComboboxSelected>>")
+        root.update()
+        symbol = next(widget for widget in descendants(default_editor)
+                      if isinstance(widget, ttk.Combobox) and "mm" in widget.cget("values"))
+        symbol.set("mm")
+        accuracy = next(
+            widget for widget in descendants(default_editor)
+            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
+        )
+        accuracy.insert(0, "1")
+        assert accuracy.get() == "1"
+        find_button(default_editor, "Save").invoke()
+        assert gui.catalog.get_param("Length").unit_format == {
+            "unit_type_id": "autodesk.unit.unit:millimeters-1.0.1",
+            "symbol_type_id": "autodesk.unit.symbol:mm-1.0.1",
+            "accuracy": 1.0,
+        }
+
+        find_button(settings, "Schedule Override...").invoke()
+        root.update()
+        override_editor = find_window(settings, "Schedule Unit Format")
+        unit = next(widget for widget in descendants(override_editor)
+                    if isinstance(widget, ttk.Combobox) and "Feet" in widget.cget("values"))
+        unit.set("Feet")
+        unit.event_generate("<<ComboboxSelected>>")
+        root.update()
+        symbol = next(widget for widget in descendants(override_editor)
+                      if isinstance(widget, ttk.Combobox) and "ft" in widget.cget("values"))
+        symbol.set("ft")
+        accuracy = next(
+            widget for widget in descendants(override_editor)
+            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
+        )
+        accuracy.insert(0, "0.125")
+        find_button(override_editor, "Save").invoke()
+        schedule = gui.catalog.get_schedule("Schedule A")
+        assert schedule.unit_format_overrides["Length"] == {
+            "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
+            "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
+            "accuracy": 0.125,
+        }
+
+        find_button(settings, "Schedule Override...").invoke()
+        root.update()
+        override_editor = find_window(settings, "Schedule Unit Format")
+        unit = next(widget for widget in descendants(override_editor)
+                    if isinstance(widget, ttk.Combobox) and "Use Project Default" in widget.cget("values"))
+        unit.set("Use Project Default")
+        unit.event_generate("<<ComboboxSelected>>")
+        accuracy = next(
+            widget for widget in descendants(override_editor)
+            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
+        )
+        accuracy.delete(0, tk.END)
+        find_button(override_editor, "Save").invoke()
+        assert schedule.unit_format_overrides == {}
+        assert schedule.unit_format_for_column("Length") == gui.catalog.get_param("Length").unit_format
+
+        find_button(settings, "Schedule Override...").invoke()
+        root.update()
+        override_editor = find_window(settings, "Schedule Unit Format")
+        project_default = next(
+            widget for widget in descendants(override_editor)
+            if isinstance(widget, ttk.Checkbutton)
+            and widget.cget("text") == "Ignore the parameter default and use Revit project settings"
+        )
+        project_default.invoke()
+        find_button(override_editor, "Save").invoke()
+        assert schedule.unit_format_overrides == {"Length": {"use_default": True}}
+
+        find_button(settings, "Schedule Override...").invoke()
+        root.update()
+        override_editor = find_window(settings, "Schedule Unit Format")
+        project_default = next(
+            widget for widget in descendants(override_editor)
+            if isinstance(widget, ttk.Checkbutton)
+            and widget.cget("text") == "Ignore the parameter default and use Revit project settings"
+        )
+        project_default.invoke()
+        find_button(override_editor, "Save").invoke()
+        assert schedule.unit_format_overrides == {}
+        assert gui._builder_session()["pending"]
     finally:
         root.destroy()
 
@@ -2126,7 +2308,7 @@ def test_family_window_lists_values_and_saves_fields(tmp_path, monkeypatch):
             if row.get("family") == fam.name and row.get("attribute") == "formula"
         )
         table._on_double_click(SimpleNamespace(
-            x=table.column_offsets[0] + 10, y=table.body_top + row_index * table.row_height + 5,
+            x=table.column_offsets[0] + 10, y=table._row_top(row_index) + 5,
         ))
         root.update()
         # A formula cell opens the Formula Builder, offering the family's parameters.
@@ -2477,7 +2659,7 @@ def test_schedule_window_selects_and_removes_families_and_parameters(tmp_path, m
         # Clicking a family's name on the left selects it; Ctrl-click adds another.
         def family_y(name):
             row = next(i for i, row in enumerate(table.rows) if row.get("family") == name)
-            return table.body_top + row * table.row_height + table.row_height // 2
+            return table._row_top(row) + table.row_heights[row] // 2
 
         first, second = schedule.fams[0].name, schedule.fams[1].name
         click(table, 20, family_y(first))
@@ -2487,7 +2669,7 @@ def test_schedule_window_selects_and_removes_families_and_parameters(tmp_path, m
         # Selecting a column clears the family selection; a Name cell selects its column too.
         name_row = next(i for i, row in enumerate(table.rows) if row.get("selects_column"))
         names = [param.name for param in schedule.params]
-        click(table, table.column_offsets[1] + 5, table.body_top + name_row * table.row_height + 5)
+        click(table, table.column_offsets[1] + 5, table._row_top(name_row) + 5)
         click(table, table.column_offsets[2] + 5, table.header_top + 5, state=0x0004)
         assert table.get_selected_parameter_names() == names[1:3]
         assert table.get_selected_family_names() == []
@@ -2606,13 +2788,32 @@ def test_schedule_window_adds_parameters_after_the_selected_column_and_adds_fami
         gui._open_detail_window("schedule", schedule.name)
         root.update()
         table, bar = schedule_window_parts(root, schedule)
-
-        # The parameter picker lists only parameters not yet columns; it adds after the selection.
+        assert table.wrap_body
+        # Existing columns stay visible but are disabled; a new parameter adds after the selection.
         click(table, table.column_offsets[0] + 5, table.header_top + 5)
         picker = bar.add_parameters()
         assert picker.title() == f"Add Parameters to {schedule.name}"
-        assert new_param in picker.listbox.get(0, "end")
-        assert not set(names) & set(picker.listbox.get(0, "end"))
+        options = list(picker.listbox.get(0, "end"))
+        assert new_param in options
+        existing = next(name for name in names if name in options)
+        assert existing in picker.disabled_names
+        existing_index = options.index(existing)
+        assert picker.listbox.itemcget(existing_index, "foreground") == "gray"
+        bounds = picker.listbox.bbox(existing_index)
+        assert bounds is not None
+        picker.listbox.event_generate("<ButtonPress-1>", x=5, y=bounds[1] + 1)
+        root.update()
+        assert existing_index not in picker.listbox.curselection()
+        showinfo = []
+        monkeypatch.setattr(
+            gui_module.messagebox, "showinfo",
+            lambda title, message, parent=None: showinfo.append((title, message)),
+        )
+        picker.listbox.selection_set(existing_index)
+        picker.add()
+        assert [param.name for param in schedule.params] == names
+        assert showinfo
+
         picker.search_var.set(new_param)
         picker.listbox.selection_set(list(picker.listbox.get(0, "end")).index(new_param))
         picker.add()
@@ -3209,7 +3410,7 @@ def test_override_table_keeps_label_columns_and_header_rows_in_place_when_scroll
         table._on_mouse_down(SimpleNamespace(x=table.left - 20, y=table.body_top + 5, state=0))
         assert len(clicked) == 1  # a row label isn't a cell
         table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.body_top + 5, state=0))
-        row = int((table.canvasy(table.body_top + 5) - table.body_top) // table.row_height)
+        row = table._row_index_at(table.canvasy(table.body_top + 5))
         assert clicked[-1] == (row, column)
     finally:
         root.destroy()
@@ -3369,7 +3570,9 @@ def test_schedule_builder_discard_puts_the_database_back(tmp_path, monkeypatch):
         # Adding a column reopens the window; the held edits (and the snapshot) carry over.
         _table, bar = schedule_window_parts(root, schedule)
         picker = bar.add_parameters()
-        picker.listbox.selection_set(0)
+        options = list(picker.listbox.get(0, "end"))
+        first_available = next(i for i, name in enumerate(options) if name not in picker.disabled_names)
+        picker.listbox.selection_set(first_available)
         picker.add()
         root.update()
         assert gui.catalog.to_dict() != before
@@ -3471,8 +3674,22 @@ def test_clicking_a_column_name_swaps_in_another_parameter(tmp_path, monkeypatch
         picker = table.on_cell_double_click(row, 0)
         assert picker.title() == f"Swap {old} for Another Parameter"
         assert str(picker.listbox.cget("selectmode")) == "browse"
-        assert old not in picker.listbox.get(0, "end") and second not in picker.listbox.get(0, "end")
-        picker.listbox.selection_set(list(picker.listbox.get(0, "end")).index(new))
+        options = list(picker.listbox.get(0, "end"))
+        assert old in options and second in options
+        assert {old, second} <= picker.disabled_names
+        assert picker.listbox.itemcget(options.index(old), "foreground") == "gray"
+        showinfo = []
+        monkeypatch.setattr(
+            gui_module.messagebox, "showinfo",
+            lambda title, message, parent=None: showinfo.append((title, message)),
+        )
+        original_names = [param.name for param in schedule.params]
+        picker.listbox.selection_set(options.index(old))
+        picker.add()
+        assert [param.name for param in schedule.params] == original_names
+        assert showinfo
+
+        picker.listbox.selection_set(options.index(new))
         picker.add()
         root.update()
 
@@ -3496,7 +3713,13 @@ def test_column_and_family_changes_redraw_the_builder_in_place(tmp_path, monkeyp
         table, bar = schedule_window_parts(root, schedule)
         root.geometry("600x400")
         form.geometry("700x600")
+        # Make the table wider than its window, so it can scroll. The window's minimum width depends
+        # on the platform's fonts, so widen the columns rather than relying on the window size.
+        for name in table.parameter_names:
+            schedule.override_param(name, grid_column_width=8)
+        table.set_grid_column_widths([8] * len(table.parameter_names))
         root.update()
+        assert table.winfo_width() < table.left + sum(table._base_column_widths), "the table must scroll"
         table.xview_moveto(0.3)
         root.update()
         view = table.canvasx(0)  # in pixels: a fraction changes as the table widens
@@ -3510,7 +3733,9 @@ def test_column_and_family_changes_redraw_the_builder_in_place(tmp_path, monkeyp
             assert table.rows == gui._schedule_table_rows(schedule)
 
         picker = bar.add_parameters()
-        picker.listbox.selection_set(0)
+        options = list(picker.listbox.get(0, "end"))
+        first_available = next(i for i, name in enumerate(options) if name not in picker.disabled_names)
+        picker.listbox.selection_set(first_available)
         picker.add()
         same_window()
         assert table.canvasx(0) == view  # the scroll position stays
@@ -3588,6 +3813,42 @@ def test_formula_builder_saves_only_valid_formulas(monkeypatch):
         window = gui.open_formula_builder("", saved.append, param_name="Label")
         window.text.insert("1.0", 'if(Height < Width, "ERROR: PHASE DEMO\'D", "NEW")')
         assert window.check() == []
+    finally:
+        root.destroy()
+
+
+def test_override_table_fills_available_width_and_tracks_window_resizing():
+    root = tk.Tk()
+    try:
+        root.geometry("900x400")
+        frame = ttk.Frame(root)
+        frame.pack(fill="both", expand=True)
+        table = DDMGUI._build_override_table(
+            None,
+            frame,
+            ["A", "B"],
+            [{"section": "Parameter", "label": "Name", "cells": [{"text": name} for name in ("A", "B")]}],
+            grid_column_widths=[1.0, 1.0],
+        )
+        root.update()
+
+        def right_edge():
+            return table.column_offsets[-1] + table.column_widths[-1]
+
+        wide_width = table.winfo_width()
+        wide_right = right_edge()
+        wide_last_column = table.column_widths[-1]
+        assert wide_right == wide_width
+
+        root.geometry("700x400")
+        root.update()
+        assert right_edge() == table.winfo_width()
+        assert table.column_widths[-1] < wide_last_column
+
+        root.geometry("400x400")
+        root.update()
+        assert table.column_widths[-1] == table.min_column_width
+        assert right_edge() > table.winfo_width()  # narrow views keep the existing horizontal scrolling
     finally:
         root.destroy()
 
@@ -3700,7 +3961,7 @@ def test_schedule_builder_copies_and_pastes_cells(tmp_path, monkeypatch):
         # Right-click offers Copy and Paste for that cell. (Showing a menu waits for a click on Windows.)
         monkeypatch.setattr(tk.Menu, "tk_popup", lambda *args, **kwargs: None)
         table._on_right_click(SimpleNamespace(
-            x=table.column_offsets[value_column] + 5, y=table.body_top + value_row * table.row_height + 5,
+            x=table.column_offsets[value_column] + 5, y=table._row_top(value_row) + 5,
             x_root=0, y_root=0,
         ))
         assert [table._context_menu.entrycget(i, "label") for i in range(2)] == ["Copy", "Paste"]

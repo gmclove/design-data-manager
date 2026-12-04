@@ -2,7 +2,33 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Linux machine setup, test fix, crash dump removed
+- Third machine (Linux) set up; full suite there: 505 passed, 3 skipped.
+- `test_column_and_family_changes_redraw_the_builder_in_place` no longer depends on the platform: the
+  Schedule Builder's minimum window width follows its fonts, so on Linux the table fitted and couldn't
+  scroll. The test now widens the columns to 8 in so the table always overflows. The schedule-popup test now checks the set column width rather than the on-screen width,
+  which the last-column stretch widens. `.0001.dmp` removed from git; `*.dmp` ignored.
+
+## Unreleased: Schedule column unit formatting
+- Parameters can have a Revit unit-format default; schedules can override it per column or explicitly
+  use Revit project defaults. With neither setting, the project format remains untouched.
+- Schedule Column Settings exposes supported units, symbols, accuracy/precision, zero suppression
+  and digit grouping. The Revit add-in applies and compares field formatting, exports it in snapshots,
+  and supports accepting Revit formatting changes through review sync.
+- Focused Python suites pass (291 tests); the Revit 2025 add-in builds, and an API probe verified
+  project-default and empty-symbol behavior. The attempted full suite stopped around 85% with
+  Windows exit code `1073807364`, so its result is unknown. Live formatting and sync validation in
+  Revit is still pending. Work was paused at the user's request on 2026-12-04.
+
+## 2026-12-04: Section Builder parameter editing considered
+- Recorded as a possible, undecided enhancement: make parameter properties editable in the Section Builder.
+  These settings have global effects across schedules and families; decide which properties to expose and how
+  to communicate that scope before implementation. See [plan.md](plan.md).
+
 ## Unreleased: Schedule Notes
+- Main Parameters, Families, Schedules, Schedule Sections and Combined Parameters tabs now use larger bold labels.
+- Shared Schedule/Family/Section tables now stretch the final column to fill available window width; main tab tables
+  use the same trailing-column behavior. Narrow windows keep horizontal scrolling.
 - Release builds now default to the demo CSV catalog and stage it as JSON; source development continues to use
   the configured `database_folder`, which may be the live catalog.
 - Revit's Design Data Manager command starts the GUI before sending its project snapshot. Snapshot lookup now

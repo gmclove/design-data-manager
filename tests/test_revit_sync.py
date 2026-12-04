@@ -17,6 +17,7 @@ from revit_sync import (
     NAME,
     SORTING,
     SYNC_FORMAT_VERSION,
+    UNIT_FORMAT,
     WIDTH,
     SyncFileError,
     apply_differences,
@@ -45,6 +46,7 @@ def sent_from(catalog, role="Finished", name=None):
             "heading": column["header"],
             "width_feet": column["width_feet"],
             "hidden": column["hidden"],
+            **({"format_options": column["format_options"]} if "format_options" in column else {}),
         }
         for column in spec["columns"]
     ]
@@ -107,6 +109,43 @@ def test_width_compares_in_inches_with_a_tolerance():
     column(sent, "DDM_Airflow")["width_feet"] = 2
     difference = schedule_differences(catalog, file_with(sent))[0]
     assert (difference.database_value, difference.revit_value) == ("18", "24")
+
+
+def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_overrides():
+    catalog = make_catalog()
+    sent = sent_from(catalog)
+    column(sent, "DDM_Airflow")["format_options"] = {
+        "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
+        "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
+        "accuracy": 0.125,
+    }
+
+    [difference] = schedule_differences(catalog, file_with(sent))
+    assert difference.kind == UNIT_FORMAT
+    assert difference.parameter == "DDM_Airflow"
+    assert difference.value == ("DDM_Airflow", column(sent, "DDM_Airflow")["format_options"])
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert applied == ["Mechanical: Unit Format: DDM_Airflow"]
+    assert problems == []
+    assert catalog.schedules[0].unit_format_overrides["DDM_Airflow"] == column(sent, "DDM_Airflow")["format_options"]
+
+
+def test_revit_project_default_can_override_a_parameter_format_default():
+    catalog = make_catalog()
+    catalog.get_param("DDM_Airflow").unit_format = {"accuracy": 0.01}
+    sent = sent_from(catalog)
+    column(sent, "DDM_Airflow")["format_options"] = {"use_default": True}
+
+    [difference] = schedule_differences(catalog, file_with(sent))
+    assert difference.kind == UNIT_FORMAT
+    assert difference.value == ("DDM_Airflow", {"use_default": True})
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert applied and problems == []
+    assert catalog.schedules[0].unit_format_overrides == {"DDM_Airflow": {"use_default": True}}
 
 
 def test_columns_added_removed_and_reordered_are_found():

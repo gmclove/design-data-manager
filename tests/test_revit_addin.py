@@ -137,6 +137,8 @@ def test_the_addin_builds_and_reads_the_schedules_file_save_writes(tmp_path):
     tables, header_groups = read_database_csv(DEMO_DATA_PATH)
     demo, _issues = catalog_from_tables(header_groups=header_groups, **tables)
     names = [param.name for param in demo.schedules[0].params]
+    demo.schedules[0].set_unit_format_override(names[0], {"use_default": True})
+    demo.schedules[0].set_unit_format_override(names[1], {"accuracy": 0.125})
     demo.add_combined_param("TAG", [names[0], {"parameter": names[1], "prefix": '"-', "separator": "/"}])
     demo.schedules[0].add_columns(["TAG"])
     demo.schedules[0].add_header_group('Group "A"', names[:2])

@@ -136,9 +136,9 @@ def test_columns_fit_when_a_database_loads_and_a_dragged_width_then_stays():
         root.destroy()
 
 
-def test_dragging_a_column_edge_leaves_the_other_columns_alone():
+def test_dragging_a_column_edge_leaves_other_fixed_columns_alone():
     root = tk.Tk()
-    root.geometry("600x300")
+    root.geometry("250x300")
     try:
         tree = ttk.Treeview(root, columns=("a", "b", "c"), show="headings")
         for column in ("a", "b", "c"):
@@ -164,7 +164,34 @@ def test_dragging_a_column_edge_leaves_the_other_columns_alone():
         tree.event_generate("<B1-Motion>", x=180, y=10)
         tree.event_generate("<ButtonRelease-1>", x=180, y=10)
         root.update()
-        assert [int(tree.column(column, "width")) for column in ("a", "b", "c")] == [180, 100, 100]
+        assert int(tree.column("a", "width")) == 180
+        assert int(tree.column("b", "width")) == 100
+        assert int(tree.column("c", "width")) >= DEFAULT_TABLE_VIEW.min_column_width
+    finally:
+        root.destroy()
+
+
+def test_last_resizable_table_column_fills_spare_window_width():
+    root = tk.Tk()
+    root.geometry("600x300")
+    try:
+        tree = ttk.Treeview(root, columns=("a", "b", "c"), show="headings")
+        for column in ("a", "b", "c"):
+            tree.heading(column, text=column)
+            tree.column(column, width=100)
+        tree.pack(fill="both", expand=True)
+        ColumnResizer(tree)
+        item = tree.insert("", "end", values=("a", "b", "c"))
+        root.update()
+
+        assert tree.column("a", "stretch") == 0
+        assert tree.column("c", "stretch") == 1
+        right_edge = tree.bbox(item, "c")[0] + tree.bbox(item, "c")[2]
+        root.geometry("700x300")
+        root.update()
+        resized_right_edge = tree.bbox(item, "c")[0] + tree.bbox(item, "c")[2]
+        assert resized_right_edge > right_edge
+        assert resized_right_edge == tree.winfo_width() - 1
     finally:
         root.destroy()
 

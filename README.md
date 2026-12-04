@@ -14,110 +14,35 @@ Revit parameters, families, and schedules.
 - Includes a Linker ID feature for connecting Revit elements that represent the same item. It is
   enabled in development and disabled in the public release until validated in Revit.
 
-## Setup: Choose One Path
+## Install DDM
 
-### Path 1: Install the desktop app (recommended for most users)
+These steps install the released Windows application. You do **not** need Git, Python, or the
+source code.
 
-If you only want to use DDM, you do **not** need Git, Python, or the source code. Follow
-[INSTALL.md](INSTALL.md) to download the app and connect it to the shared database. The installed
-app checks for published updates when it starts and prompts you to install one; you do not need
-GitHub Desktop to update it.
+1. Open the [latest DDM release](https://github.com/gmclove/design-data-manager/releases/latest).
+   Under **Assets**, download **DesignDataManager.exe**. You do not need a GitHub account; do not
+   download the source-code ZIP.
+2. Move the downloaded file from **Downloads** into a permanent folder, such as
+   `Documents\Design Data Manager`. Revit uses the program's location to find it later.
+3. Double-click **DesignDataManager.exe** to open DDM. If Windows shows **Windows protected your
+   PC**, choose **More info > Run anyway**. The first launch may take about 10 seconds.
+4. To use the team's catalog, click **Database Location...** in DDM and select the shared
+   `ddm-data` folder provided by your BIM lead. Until then, DDM uses its starter catalog.
+5. To add the **Design Data** tab to Revit, close Revit, click **Install Revit Add-in...** in DDM,
+   then reopen Revit and choose **Always Load** if asked.
 
-### Path 2: Download the source and run it (for developers)
+The app checks for published updates when it starts and prompts you to install them; GitHub Desktop
+is not needed. For the full OneDrive setup, detailed Revit steps, and troubleshooting, see
+[INSTALL.md](INSTALL.md).
 
-Follow these steps if you want to explore or change the code. This example is for Windows.
+## Developer setup
 
-#### 1. Install GitHub Desktop
-
-GitHub Desktop downloads the repository and keeps it connected to GitHub, so you can get later
-updates without downloading the files again.
-
-1. In your web browser, go to **https://desktop.github.com/** and download GitHub Desktop for
-   Windows.
-2. Open the downloaded installer and follow its instructions.
-3. Start GitHub Desktop. Sign in if prompted; the DDM repository is public.
-
-#### 2. Download (clone) this repository
-
-1. In GitHub Desktop, choose **File > Clone repository...**.
-2. Select the **URL** tab.
-3. Paste this address:
-
-   `https://github.com/gmclove/design-data-manager.git`
-
-4. Choose a folder on your computer that is not synchronized to the cloud. For example:
-   `C:\Projects`. GitHub Desktop will create a `design-data-manager` folder inside it.
-   - Do **not** put it in OneDrive, Dropbox, or another synchronized folder. Syncing the large
-     Python environment can break Tkinter.
-5. Click **Clone** and wait for the download to finish.
-6. In GitHub Desktop, click **Open in Visual Studio Code**. If you do not have Visual Studio Code,
-   install it from **https://code.visualstudio.com/** first, then reopen the repository.
-
-#### 3. Install Conda
-
-The project uses Conda to install Python and the packages it needs.
-
-1. In your browser, go to **https://github.com/conda-forge/miniforge**.
-2. Download and run the latest **Windows x86_64** Miniforge installer. Accept the default options.
-3. When installation finishes, close and reopen Visual Studio Code so it can find Conda.
-
-#### 4. Create the project environment
-
-1. In Visual Studio Code, choose **Terminal > New Terminal**. The terminal should open in the
-   `design-data-manager` folder.
-2. Copy and run this command:
-
-   ```powershell
-   conda env create -f environment.yml -p .conda
-   ```
-
-   Wait for Conda to finish; this can take several minutes. You only need to do this once.
-
-#### 5. Start DDM or run its tests
-
-In the same terminal, run either command:
-
-```powershell
-.\.conda\python.exe ddm_gui.py
-```
-
-To run the automated tests instead:
-
-```powershell
-.\.conda\python.exe -m pytest
-```
-
-If PowerShell says `conda` is not recognized, open **Miniforge Prompt** from the Windows Start
-menu. In that window, go to the repository folder (replace the example path if you chose a
-different location):
-
-```text
-cd /d "C:\Projects\design-data-manager"
-```
-
-Then run the environment-creation command there. You can also use this prompt to start DDM or run
-the tests with the commands above.
-
-#### 6. Get source-code updates
-
-This step is only for people running DDM from the source code. It does not update the installed
-desktop application; that app checks for published releases automatically when it starts.
-
-1. Open GitHub Desktop and select **design-data-manager**.
-2. Make sure the branch shown at the top is the one you want.
-   - **main** is the public-release version.
-   - **dev** has work-in-progress features and may be less stable.
-3. Click **Fetch origin**, then click **Pull origin** if GitHub Desktop offers it.
-
-The working database is not stored in this public repository. On first run, the source GUI opens
-its demo catalog; local saves go to `data\database.ddm.json`. To use the team's database, choose
-**Database Location...** in DDM or set `database_folder` in
-`%APPDATA%\DesignDataManager\settings.json`; see [INSTALL.md](INSTALL.md). Coordinate with your
-team before making changes to a shared live database.
+To clone the repository and run DDM from source, follow the
+[developer setup, build, and release guide](DEVELOPMENT.md).
 
 ## Documentation
 
 - [Installation and shared database setup](INSTALL.md)
 - [Detailed feature and navigation guide](USER_GUIDE.md)
-- [Standalone build and release instructions](DEVELOPMENT.md)
+- [Developer setup, build, and release guide](DEVELOPMENT.md)
 - [Model and validation overview](parameter_model_overview.md)

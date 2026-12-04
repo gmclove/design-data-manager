@@ -15,3 +15,6 @@ __pycache__/
 /revit-addin/**/obj/
 /revit-addin/bin/
 /revit-addin/obj/
+
+# Windows crash dumps
+*.dmp
