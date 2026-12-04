@@ -92,10 +92,11 @@ def sort_mark(current, column):
 
 
 class ColumnResizer:
-    """Dragging a column's edge changes that column only.
+    """Dragging an edge changes the requested column without taking width from its neighbors.
 
-    Tk's own drag takes the width from the neighbouring columns, so this replaces it. The table
-    scrolls sideways when its columns are wider than the window.
+    Tk's own drag takes the width from the neighbouring columns, so this replaces it. The last
+    column fills spare window width; the table scrolls sideways when its columns are wider.
+    Tk can adjust that stretch column as the viewport changes.
     """
 
     def __init__(self, tree, view=DEFAULT_TABLE_VIEW):
@@ -106,6 +107,8 @@ class ColumnResizer:
         self._start_width = 0
         for column in tree["columns"]:
             tree.column(column, stretch=False, minwidth=view.min_column_width)
+        if tree["columns"]:
+            tree.column(tree["columns"][-1], stretch=True)
         tree.bind("<Button-1>", self._on_press, add="+")
         tree.bind("<B1-Motion>", self._on_drag, add="+")
         tree.bind("<ButtonRelease-1>", self._on_release, add="+")

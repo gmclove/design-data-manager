@@ -1,6 +1,84 @@
-# Developer and Release Guide
+# Developer Setup, Build, and Release Guide
 
-Build and release notes for the standalone executable. For user installation and operation, see [INSTALL.md](INSTALL.md) and [USER_GUIDE.md](USER_GUIDE.md).
+For user installation and operation, see [INSTALL.md](INSTALL.md) and [USER_GUIDE.md](USER_GUIDE.md).
+
+## Get the source code and run it (Windows)
+
+Follow these steps if you want to explore or change the code. They are not needed to install the
+released DDM app.
+
+### 1. Install GitHub Desktop
+
+GitHub Desktop downloads the repository and keeps it connected to GitHub, so you can get later
+updates without downloading the files again.
+
+1. Go to **https://desktop.github.com/** and download GitHub Desktop for Windows.
+2. Open the installer and follow its instructions.
+3. Start GitHub Desktop. Sign in if prompted; the DDM repository is public.
+
+### 2. Clone this repository
+
+1. In GitHub Desktop, choose **File > Clone repository...**.
+2. Select the **URL** tab and enter:
+
+   `https://github.com/gmclove/design-data-manager.git`
+
+3. Choose a local folder outside OneDrive, Dropbox, or other synchronized folders. For example,
+   choose `C:\Projects`; GitHub Desktop creates `design-data-manager` inside it. Syncing the large
+   Python environment can disrupt Tkinter.
+4. Click **Clone**. When it finishes, click **Open in Visual Studio Code**. Install VS Code from
+   **https://code.visualstudio.com/** first if needed.
+
+### 3. Install Conda and create the environment
+
+1. Go to **https://github.com/conda-forge/miniforge** and install the latest **Windows x86_64**
+   Miniforge release using the default options.
+2. Close and reopen Visual Studio Code.
+3. In VS Code, choose **Terminal > New Terminal**. The terminal should open in the
+   `design-data-manager` folder.
+4. Create the project environment:
+
+   ```powershell
+   conda env create -f environment.yml -p .conda
+   ```
+
+   This can take several minutes and only needs to be done once.
+
+### 4. Run DDM or its tests
+
+In the VS Code terminal, run:
+
+```powershell
+.\.conda\python.exe ddm_gui.py
+```
+
+To run the tests instead:
+
+```powershell
+.\.conda\python.exe -m pytest
+```
+
+If PowerShell says `conda` is not recognized, open **Miniforge Prompt** from the Windows Start
+menu and go to the repository folder. For the example location above, run:
+
+```text
+cd /d "C:\Projects\design-data-manager"
+```
+
+Then run the environment-creation, app, or test command there.
+
+### 5. Get source-code updates
+
+1. Open GitHub Desktop and select **design-data-manager**.
+2. Choose the branch you need: **main** is the public-release version; **dev** has work-in-progress
+   features and may be less stable.
+3. Click **Fetch origin**, then **Pull origin** if GitHub Desktop offers it.
+
+This only updates the source-code copy. The released desktop app checks for published updates when
+it starts. The source GUI uses the demo catalog on first run; to use the team's database, choose
+**Database Location...** in DDM or set `database_folder` in
+`%APPDATA%\DesignDataManager\settings.json`. See [INSTALL.md](INSTALL.md) for shared-database
+instructions, and coordinate with your team before editing the live database.
 
 ## Standalone .exe (Beta)
 

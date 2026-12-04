@@ -7,6 +7,7 @@ import threading
 import tkinter.font as tkfont
 import urllib.parse
 import webbrowser
+from bisect import bisect_right
 from pathlib import Path
 from typing import List, Optional, Sequence
 
@@ -17,6 +18,7 @@ from tkinter import ttk, filedialog, messagebox
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_family_category_definitions import REVIT_FAMILY_CATEGORY_TABLE
 from config.revit_property_pallet_definitions import REVIT_PROPERTY_PALLET_TABLE
+from config.revit_unit_format_definitions import get_format_options_definition
 from config.app_paths import (
     APP_VERSION,
     DEFAULT_CHECKPOINT_PATH,
@@ -211,6 +213,7 @@ class OverrideTable(tk.Canvas):
 
     With ``edit_on_click`` one click on an editable cell edits it (``on_cell_double_click``
     is then called on that click). A cell with ``"bold": True`` is drawn in bold.
+    With ``wrap_body`` body text wraps to each cell's width and row heights grow as needed.
 
     A section's first row with ``"family_action": text`` gets a button with that text under
     the section label; clicking it calls ``on_family_action(family)``.
@@ -229,6 +232,7 @@ class OverrideTable(tk.Canvas):
     section_width = 150
     label_width = 170
     row_height = 24
+    wrapped_row_height = 32
     # The app-wide mouse-wheel handler scrolls it (ddm_clipboard).
     _ddm_scrollable = True
     # Screen pixels per inch of Revit grid column width, and the narrowest readable column.
@@ -239,7 +243,7 @@ class OverrideTable(tk.Canvas):
                  show_header=True, on_header_double_click=None, on_cell_double_click=None,
                  grid_column_widths=None, on_cell_action=None, hidden_names=None, on_hidden_toggle=None,
                  edit_on_click=False, on_family_action=None, width_cells=None, on_width_click=None,
-                 header_label="Schedule", on_group_click=None):
+                 header_label="Schedule", on_group_click=None, wrap_body=False):
         super().__init__(master, background="#ffffff", highlightthickness=0)
         # Called with a header group (its dict) when its caption is clicked.
         self.on_group_click = on_group_click
@@ -249,6 +253,11 @@ class OverrideTable(tk.Canvas):
         self.header_texts = dict(header_texts or {})
         self.show_header = show_header
         self.rows = list(rows or [])
+        self.wrap_body = wrap_body
+        self.row_height = max(type(self).row_height, type(self).wrapped_row_height) if wrap_body else type(self).row_height
+        self.row_offsets = []
+        self.row_heights = []
+        self.body_height = 0
         self.groups = []
         self.group_layout = []
         self.selected_indices = set()
@@ -268,7 +277,9 @@ class OverrideTable(tk.Canvas):
         self.on_width_click = on_width_click
         self.column_width = 170
         self.column_widths = []
+        self._base_column_widths = []
         self.column_offsets = []
+        self._last_viewport_width = None
         self.group_row_height = 30
         self.header_height = 58 if show_header else 0
         self.header_font = tkfont.Font(root=self, font=DEFAULT_TABLE_VIEW.heading_font)
@@ -290,6 +301,7 @@ class OverrideTable(tk.Canvas):
         for key in ("<Control-v>", "<Control-V>"):
             self.bind(key, lambda _event: self.paste() and "break")
         self.bind("<Button-3>", self._on_right_click)
+        self.bind("<Configure>", self._on_configure, add="+")
         self.set_grid_column_widths(grid_column_widths or [1.0] * len(self.parameter_names))
         self.set_groups(groups or [])
 
@@ -323,17 +335,34 @@ class OverrideTable(tk.Canvas):
 
     def _layout_columns(self, widths_in_inches):
         """Each column's width and left edge, from its width in inches (no drawing)."""
-        self.column_widths = [
+        self._base_column_widths = [
             max(self.min_column_width, int(float(width) * self.pixels_per_inch)) for width in widths_in_inches
         ]
-        if len(self.column_widths) != len(self.parameter_names):
-            self.column_widths = [self.column_width] * len(self.parameter_names)
+        if len(self._base_column_widths) != len(self.parameter_names):
+            self._base_column_widths = [self.column_width] * len(self.parameter_names)
+        self._fit_columns_to_viewport()
+
+    def _fit_columns_to_viewport(self):
+        """Stretch only the last column to fill spare viewport width."""
+        self.column_widths = list(self._base_column_widths)
+        spare_width = self.winfo_width() - self.left - sum(self.column_widths)
+        if self.column_widths and spare_width > 0:
+            self.column_widths[-1] += spare_width
         self.column_width = self.column_widths[0] if self.column_widths else 170
+        self._set_column_offsets()
+
+    def _set_column_offsets(self):
         self.column_offsets = []
         offset = self.left
         for width in self.column_widths:
             self.column_offsets.append(offset)
             offset += width
+
+    def _on_configure(self, event):
+        if event.width == self._last_viewport_width:
+            return
+        self._last_viewport_width = event.width
+        self._draw_grid()
 
     def _wrap_header_segment(self, text, max_width):
         return _wrap_text_segment(text, max_width, self.header_font)
@@ -491,8 +520,8 @@ class OverrideTable(tk.Canvas):
         canvas_y = self._cy(event)
         if self._cx(event) >= self.left or canvas_y < self.body_top:
             return None
-        row_index = int((canvas_y - self.body_top) // self.row_height)
-        return self.rows[row_index].get("family") if row_index < len(self.rows) else None
+        row_index = self._row_index_at(canvas_y)
+        return self.rows[row_index].get("family") if row_index is not None else None
 
     def _hidden_toggle_at(self, event):
         """The column whose Hidden Column checkbox is under the event, or ``None``."""
@@ -542,19 +571,28 @@ class OverrideTable(tk.Canvas):
         canvas_y = self._cy(event)
         if canvas_y < self.body_top:
             return None
-        row_index = int((canvas_y - self.body_top) // self.row_height)
+        row_index = self._row_index_at(canvas_y)
         column_index = self._column_at(self._cx(event))
-        if row_index >= len(self.rows) or column_index is None:
+        if row_index is None or column_index is None:
             return None
         return row_index, column_index
+
+    def _row_index_at(self, canvas_y):
+        relative_y = canvas_y - self.body_top
+        if relative_y < 0 or relative_y >= self.body_height:
+            return None
+        return bisect_right(self.row_offsets, relative_y) - 1
+
+    def _row_top(self, row_index):
+        return self.body_top + self.row_offsets[row_index]
 
     def cell_bbox(self, row_index: int, column_index: int):
         """``(left, top, width, height)`` of a body cell in canvas coordinates."""
         return (
             self.column_offsets[column_index],
-            self.body_top + row_index * self.row_height,
+            self._row_top(row_index),
             self.column_widths[column_index],
-            self.row_height,
+            self.row_heights[row_index],
         )
 
     def width_cell_bbox(self, column_index: int):
@@ -729,6 +767,8 @@ class OverrideTable(tk.Canvas):
         if not self.parameter_names:
             return
 
+        self._layout_rows()
+        self._fit_columns_to_viewport()
         if self.show_header:
             wrapped_headers = [
                 self._wrapped_header_text(name, max(1, self.column_widths[index] - 14))
@@ -741,13 +781,44 @@ class OverrideTable(tk.Canvas):
             self.header_height = 0
 
         right = self.column_offsets[-1] + self.column_widths[-1]
-        total_height = self.body_top + len(self.rows) * self.row_height
+        total_height = self.body_top + self.body_height
         self.configure(height=min(max(total_height, 1), 480), scrollregion=(0, 0, right, total_height))
 
         self._draw_body(right)
         if self.show_header:
             self._draw_header(wrapped_headers)
         self._freeze()
+
+    def _wrap_body_text(self, text, max_width, font):
+        return [
+            wrapped
+            for segment in ("" if text is None else str(text)).splitlines() or [""]
+            for wrapped in _wrap_text_segment(segment, max(1, max_width), font)
+        ]
+
+    def _layout_rows(self):
+        self.row_offsets = []
+        self.row_heights = []
+        offset = 0
+        for row in self.rows:
+            height = self.row_height
+            if self.wrap_body:
+                line_height = self.body_font.metrics("linespace")
+                line_count = len(self._wrap_body_text(
+                    row.get("label", ""), self.label_width - 12, self.label_font,
+                ))
+                for index, cell in enumerate(row["cells"]):
+                    if cell.get("action") or cell.get("state") == "none" or not cell.get("text"):
+                        continue
+                    font = self.body_bold_font if cell.get("bold") else self.body_font
+                    wrapped = self._wrap_body_text(cell["text"], self.column_widths[index] - 12, font)
+                    line_count = max(line_count, len(wrapped))
+                    line_height = max(line_height, font.metrics("linespace"))
+                height = max(height, line_count * line_height + 8)
+            self.row_offsets.append(offset)
+            self.row_heights.append(height)
+            offset += height
+        self.body_height = offset
 
     def _draw_header(self, wrapped_headers):
         lane_count = self.header_top // self.group_row_height
@@ -835,8 +906,8 @@ class OverrideTable(tk.Canvas):
             starts_section = row is None or (row_index > 0 and row.get("section"))
             if starts_section and row_index > section_start:
                 # The section label spans every row since the last section started.
-                top = self.body_top + section_start * self.row_height
-                height = (row_index - section_start) * self.row_height
+                top = self._row_top(section_start)
+                height = sum(self.row_heights[section_start:row_index])
                 first = self.rows[section_start]
                 if first.get("family_action"):
                     self._draw_family_section(first, top, height)
@@ -850,8 +921,11 @@ class OverrideTable(tk.Canvas):
             if row is None:
                 break
 
-            top = self.body_top + row_index * self.row_height
-            self._label_cell(self.section_width, top, self.label_width, self.row_height, row.get("label", ""),
+            top = self._row_top(row_index)
+            height = self.row_heights[row_index]
+            label = "\n".join(self._wrap_body_text(row.get("label", ""), self.label_width - 12, self.label_font)) \
+                if self.wrap_body else row.get("label", "")
+            self._label_cell(self.section_width, top, self.label_width, height, label,
                              fill=self._label_fill(row, "#f8faf9"))
             for index, cell in enumerate(row["cells"]):
                 left = self.column_offsets[index]
@@ -867,13 +941,16 @@ class OverrideTable(tk.Canvas):
                     fill = "#ffffff"
                 else:
                     fill = "#f8faf9"
-                self.create_rectangle(left, top, left + self.column_widths[index], top + self.row_height,
+                self.create_rectangle(left, top, left + self.column_widths[index], top + height,
                                       fill=fill, outline="#c8d2ce")
                 if cell.get("text") and state != "none":
                     font = self.body_bold_font if cell.get("bold") else self.body_font
+                    text = ("\n".join(self._wrap_body_text(cell["text"], self.column_widths[index] - 12, font))
+                            if self.wrap_body
+                            else self._fit_text(cell["text"], self.column_widths[index] - 12, font))
                     self.create_text(
-                        left + 6, top + self.row_height / 2,
-                        text=self._fit_text(cell["text"], self.column_widths[index] - 12, font), anchor="w",
+                        left + 6, top + height / 2,
+                        text=text, anchor="w",
                         font=font, fill="#9ca3af" if state == "inherited" else "#111827",
                     )
 
@@ -917,7 +994,7 @@ class OverrideTable(tk.Canvas):
         if first != row_index:
             return
         left, top, width, _height = self.cell_bbox(row_index, column_index)
-        height = count * self.row_height
+        height = sum(self.row_heights[first:first + count])
         self.create_rectangle(left, top, left + width, top + height, fill="#e5e9e7", outline="#c8d2ce")
         self.create_rectangle(
             left + 6, top + 6, left + width - 6, top + height - 6,
@@ -1168,6 +1245,7 @@ class DDMGUI(
         style.configure("Section.TLabel", font=("Segoe UI", 11, "bold"), foreground="#374151")
         style.configure("Action.TButton", font=("Segoe UI", 10, "bold"))
         style.configure("Status.TLabel", font=("Segoe UI", 10, "bold"))
+        style.configure("Main.TNotebook.Tab", font=("Segoe UI", 11, "bold"), padding=(12, 6))
         apply_table_style(self.root)
 
         self.catalog = Catalog()
@@ -1247,7 +1325,7 @@ class DDMGUI(
         ttk.Button(toolbar, text="Create GitHub Ticket", command=self.open_new_ticket).pack(side="right")
         ttk.Button(toolbar, text="Check for Updates...", command=self.check_for_updates).pack(side="right", padx=(0, 8))
 
-        self.notebook = ttk.Notebook(self.root)
+        self.notebook = ttk.Notebook(self.root, style="Main.TNotebook")
         self.notebook.grid(row=2, column=0, sticky="nsew", padx=12, pady=(0, 8))
 
         self.params_tab = ttk.Frame(self.notebook)
@@ -3503,6 +3581,185 @@ class DDMGUI(
             schedule.set_field_hidden(parameter_name, hidden)
         self.validate_all()
 
+    def _open_unit_format_editor(
+        self, parent, parameter, initial_options, title, on_save, allow_project_default=False,
+    ):
+        definition = get_format_options_definition(parameter.dtype)
+        default_label = "Use Project Default"
+        unit_choices = list((definition or {}).get("units", []))
+        units_by_label = {unit["label"]: unit for unit in unit_choices}
+        unit_labels = [default_label] + list(units_by_label)
+        current_unit = (initial_options or {}).get("unit_type_id")
+        if current_unit and current_unit not in {unit["unit_type_id"] for unit in unit_choices}:
+            unknown_label = "Unlisted unit ({})".format(current_unit)
+            unit_labels.append(unknown_label)
+            units_by_label[unknown_label] = {
+                "unit_type_id": current_unit, "symbols": [], "can_have_symbol": False,
+                "can_suppress_leading_zeros": False, "can_suppress_trailing_zeros": False,
+            }
+        selected_unit = next(
+            (label for label, unit in units_by_label.items() if unit["unit_type_id"] == current_unit),
+            default_label,
+        )
+
+        editor = tk.Toplevel(parent)
+        editor.title(title)
+        editor.transient(parent)
+        editor.grab_set()
+        editor.resizable(False, False)
+        body = ttk.Frame(editor, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text="No DDM format means Revit project units. Accuracy is a rounding increment in the selected unit.",
+            wraplength=480,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(body, text="Display Unit").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=4)
+        unit_var = tk.StringVar(value=selected_unit)
+        unit_combo = ttk.Combobox(body, textvariable=unit_var, values=unit_labels, state="readonly", width=42)
+        unit_combo.grid(row=1, column=1, sticky="ew", pady=4)
+        project_default_var = tk.BooleanVar(
+            value=allow_project_default and (initial_options or {}).get("use_default") is True
+        )
+        if allow_project_default:
+            ttk.Checkbutton(
+                body, text="Ignore the parameter default and use Revit project settings",
+                variable=project_default_var,
+            ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 6))
+
+        ttk.Label(body, text="Unit Symbol").grid(row=3, column=0, sticky="w", padx=(0, 12), pady=4)
+        symbol_var = tk.StringVar()
+        symbol_combo = ttk.Combobox(body, textvariable=symbol_var, state="readonly", width=42)
+        symbol_combo.grid(row=3, column=1, sticky="ew", pady=4)
+        symbol_ids = {}
+
+        def symbols_for_unit():
+            unit = units_by_label.get(unit_var.get())
+            symbols = [] if unit is None else list(unit.get("symbols", []))
+            counts = {}
+            for symbol in symbols:
+                counts[symbol["label"]] = counts.get(symbol["label"], 0) + 1
+            labels = [default_label]
+            symbol_ids.clear()
+            if unit is not None and unit.get("can_have_symbol"):
+                labels.append("No Symbol")
+                symbol_ids["No Symbol"] = ""
+            for symbol in symbols:
+                label = symbol["label"]
+                display = "{} [{}]".format(label, symbol["symbol_type_id"].rsplit(":", 1)[-1]) \
+                    if counts[label] > 1 else label
+                labels.append(display)
+                symbol_ids[display] = symbol["symbol_type_id"]
+            current_symbol = (initial_options or {}).get("symbol_type_id")
+            if unit is not None and unit.get("unit_type_id") == current_unit \
+                    and current_symbol and current_symbol not in symbol_ids.values():
+                display = "Unlisted symbol ({})".format(current_symbol)
+                labels.append(display)
+                symbol_ids[display] = current_symbol
+            symbol_var.set(next(
+                (label for label, symbol_id in symbol_ids.items() if symbol_id == current_symbol),
+                default_label,
+            ))
+            symbol_combo.configure(values=labels)
+            symbol_combo.state(["!disabled"] if unit and unit.get("can_have_symbol") else ["disabled"])
+
+        unit_combo.bind("<<ComboboxSelected>>", lambda _event: symbols_for_unit())
+        symbols_for_unit()
+
+        ttk.Label(body, text="Accuracy").grid(row=4, column=0, sticky="w", padx=(0, 12), pady=4)
+        accuracy_entry = ttk.Entry(body, width=44)
+        accuracy_entry.grid(row=4, column=1, sticky="ew", pady=4)
+        accuracy = (initial_options or {}).get("accuracy")
+        if accuracy is not None:
+            accuracy_entry.insert(0, str(accuracy))
+
+        flag_vars = {}
+        flag_specs = [
+            ("suppress_leading_zeros", "Suppress Leading Zeros", "can_suppress_leading_zeros"),
+            ("suppress_trailing_zeros", "Suppress Trailing Zeros", "can_suppress_trailing_zeros"),
+            ("use_digit_grouping", "Use Digit Grouping", None),
+        ]
+        flag_widgets = {}
+        for row, (key, label, capability) in enumerate(flag_specs, start=5):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
+            value = (initial_options or {}).get(key)
+            var = tk.StringVar(value=default_label if value is None else "On" if value else "Off")
+            widget = ttk.Combobox(
+                body, textvariable=var, values=[default_label, "On", "Off"], state="readonly", width=42
+            )
+            widget.grid(row=row, column=1, sticky="ew", pady=4)
+            flag_vars[key] = var
+            flag_widgets[key] = (widget, capability)
+
+        def update_capability_states(_event=None):
+            unit = units_by_label.get(unit_var.get())
+            for _key, (widget, capability) in flag_widgets.items():
+                supported = capability is None or unit is None or unit.get(capability, False)
+                enabled = supported and not project_default_var.get()
+                widget.state(["!disabled"] if enabled else ["disabled"])
+
+        def update_project_default_state():
+            using_default = project_default_var.get()
+            unit_combo.state(["disabled"] if using_default or not unit_choices else ["!disabled"])
+            symbol_combo.state(
+                ["disabled"] if using_default or not units_by_label.get(unit_var.get(), {}).get("can_have_symbol")
+                else ["!disabled"]
+            )
+            accuracy_entry.state(["disabled"] if using_default else ["!disabled"])
+            update_capability_states()
+
+        unit_combo.bind("<<ComboboxSelected>>", update_capability_states, add="+")
+        if allow_project_default:
+            for child in body.winfo_children():
+                if isinstance(child, ttk.Checkbutton):
+                    child.configure(command=update_project_default_state)
+        update_capability_states()
+        update_project_default_state()
+        if definition is None or not unit_choices:
+            ttk.Label(
+                body, text="No spec-specific unit list is available; Revit validates any format settings.",
+                foreground="#666666",
+            ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        def save():
+            if allow_project_default and project_default_var.get():
+                on_save({"use_default": True})
+                editor.destroy()
+                return
+            options = {}
+            unit = units_by_label.get(unit_var.get())
+            if unit is not None:
+                options["unit_type_id"] = unit["unit_type_id"]
+            symbol = symbol_ids.get(symbol_var.get())
+            if symbol is not None:
+                options["symbol_type_id"] = symbol
+            if accuracy_entry.get().strip():
+                try:
+                    options["accuracy"] = float(accuracy_entry.get().strip())
+                except ValueError:
+                    messagebox.showwarning("Invalid Accuracy", "Accuracy must be a positive number.", parent=editor)
+                    return
+            for key, var in flag_vars.items():
+                if var.get() == "On":
+                    options[key] = True
+                elif var.get() == "Off":
+                    options[key] = False
+            try:
+                normalized = Param._coerce_unit_format(options) if options else None
+                on_save(normalized)
+            except ValueError as exc:
+                messagebox.showwarning("Invalid Unit Format", str(exc), parent=editor)
+                return
+            editor.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Save", command=save, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
+        body.columnconfigure(1, weight=1)
+        editor.bind("<Escape>", lambda _event: editor.destroy())
+
     def _schedule_width_cells(self, schedule, parameter_names: Sequence[str]) -> List[dict]:
         """The Column Width row: each column's width here, in gray when it's the parameter's."""
         return [
@@ -4108,10 +4365,10 @@ class DDMGUI(
             columns = {param.name for param in schedule.params}
             choices = [
                 (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
-                for combined in self.catalog.combined_params if combined.name not in columns
+                for combined in self.catalog.combined_params
             ] + [
                 (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
-                for param in self.catalog.params if param.name not in columns
+                for param in self.catalog.params
             ]
             after = (selected("parameter") or [None])[-1]
 
@@ -4127,7 +4384,10 @@ class DDMGUI(
                 f"Added to the right of {after}." if after
                 else "Added at the right end (select a column first to add to its right)."
             )
-            return self._pick_names(bar.winfo_toplevel(), f"Add Parameters to {schedule.name}", choices, add, hint)
+            return self._pick_names(
+                bar.winfo_toplevel(), f"Add Parameters to {schedule.name}", choices, add, hint,
+                disabled_names=columns,
+            )
 
         def remove_parameters():
             names = selected("parameter")
@@ -4221,13 +4481,14 @@ class DDMGUI(
         return bar
 
     def _pick_names(self, parent, title: str, choices, on_pick, hint: str = "", single=False, action="Add",
-                    other_buttons=()):
+                    other_buttons=(), disabled_names=()):
         """A searchable, multi-select list of ``choices`` (``(name, search text)`` pairs).
 
         Add (``action``) calls ``on_pick(names)`` with the selected names; double-click adds one.
-        ``single`` allows only one. ``other_buttons``: ``(text, command)`` pairs on the left, which
-        close the list first.
+        Disabled names stay visible but cannot be selected. ``single`` allows only one.
+        ``other_buttons``: ``(text, command)`` pairs on the left, which close the list first.
         """
+        disabled_names = frozenset(disabled_names)
         picker = tk.Toplevel(parent)
         picker.title(title)
         picker.transient(parent)
@@ -4260,18 +4521,37 @@ class DDMGUI(
             words = search_var.get().casefold().split()
             shown[:] = [name for name, text in choices if all(word in text.casefold() for word in words)]
             listbox.delete(0, "end")
-            for name in shown:
+            for index, name in enumerate(shown):
                 listbox.insert("end", name)
+                if name in disabled_names:
+                    listbox.itemconfigure(index, foreground="gray")
+
+        def prevent_disabled_click(event):
+            index = listbox.nearest(event.y)
+            bounds = listbox.bbox(index)
+            if (0 <= index < len(shown) and bounds is not None
+                    and bounds[1] <= event.y < bounds[1] + bounds[3]
+                    and shown[index] in disabled_names):
+                return "break"
+
+        def clear_disabled_selection(_event=None):
+            for index in listbox.curselection():
+                if index < len(shown) and shown[index] in disabled_names:
+                    listbox.selection_clear(index)
 
         def add(_event=None):
-            names = [shown[index] for index in listbox.curselection()]
+            selected = list(listbox.curselection())
+            names = [shown[index] for index in selected if shown[index] not in disabled_names]
             if not names:
-                messagebox.showinfo(title, "Select one or more first.", parent=picker)
+                message = "Select one or more available items first." if selected else "Select one or more first."
+                messagebox.showinfo(title, message, parent=picker)
                 return
             picker.destroy()
             on_pick(names)
 
         search_var.trace_add("write", refresh)
+        listbox.bind("<ButtonPress-1>", prevent_disabled_click, add="+")
+        listbox.bind("<<ListboxSelect>>", clear_disabled_selection, add="+")
         listbox.bind("<Double-1>", add)
         refresh()
 
@@ -4285,6 +4565,7 @@ class DDMGUI(
             ).pack(side="left", padx=(0, 6))
         picker.search_var = search_var  # for tests
         picker.listbox = listbox
+        picker.disabled_names = disabled_names  # for tests
         picker.add = add
         return picker
 
@@ -4295,10 +4576,10 @@ class DDMGUI(
         columns = {param.name for param in schedule.params}
         choices = [
             (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
-            for combined in self.catalog.combined_params if combined.name not in columns
+            for combined in self.catalog.combined_params
         ] + [
             (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
-            for param in self.catalog.params if param.name not in columns
+            for param in self.catalog.params
         ]
         parent = table.winfo_toplevel()
 
@@ -4315,7 +4596,7 @@ class DDMGUI(
                 "hidden setting and width. Its header override and Schedule Default Values go.")
         return self._pick_names(
             parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
-            other_buttons=[("Rename Parameter Instead...", rename)],
+            other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
         )
 
     def _swap_schedule_column(self, schedule_name: str, old_name: str, new_name: str):
@@ -4854,7 +5135,7 @@ class DDMGUI(
             editor.title("Schedule Column Settings")
             editor.transient(form)
             editor.grab_set()
-            editor.geometry("420x250")
+            editor.geometry("520x390")
             ttk.Label(editor, text="Schedule Header Text", style="Section.TLabel").pack(
                 anchor="w", padx=10, pady=(10, 4)
             )
@@ -4869,6 +5150,61 @@ class DDMGUI(
             if current_width_override:
                 width_entry.insert(0, current_width_override)
             width_entry.pack(fill="x", padx=10, pady=4)
+            unit_format_box = ttk.LabelFrame(editor, text="Unit Formatting", padding=8)
+            unit_format_box.pack(fill="x", padx=10, pady=(8, 2))
+            parameter = default_param
+            is_combined = getattr(parameter, "is_combined", False)
+            catalog_parameter = self.catalog.get_param(parameter_name)
+            format_status = ttk.Label(unit_format_box, wraplength=460, justify="left")
+            format_status.pack(anchor="w", pady=(0, 6))
+
+            def update_format_status():
+                if parameter is None or is_combined:
+                    format_status.configure(text="Combined columns use Revit's combined-value formatting.")
+                elif parameter_name in schedule.unit_format_overrides:
+                    format_status.configure(text="This schedule uses its own format override.")
+                elif getattr(parameter, "unit_format", None) is not None:
+                    format_status.configure(text="This schedule inherits the parameter's unit format default.")
+                else:
+                    format_status.configure(text="This schedule uses Revit project unit settings.")
+
+            update_format_status()
+
+            def edit_schedule_unit_format():
+                def save_schedule_format(options):
+                    schedule.set_unit_format_override(parameter_name, options)
+                    self.validate_all()
+                    update_format_status()
+
+                self._open_unit_format_editor(
+                    editor, parameter, schedule.unit_format_overrides.get(parameter_name),
+                    "Schedule Unit Format",
+                    save_schedule_format,
+                    allow_project_default=True,
+                )
+
+            def edit_parameter_unit_format():
+                def save_parameter_format(options):
+                    catalog_parameter.unit_format = options
+                    self.validate_all()
+                    update_format_status()
+
+                self._open_unit_format_editor(
+                    editor, catalog_parameter, catalog_parameter.unit_format,
+                    "Parameter Unit Format",
+                    save_parameter_format,
+                )
+
+            format_buttons = ttk.Frame(unit_format_box)
+            format_buttons.pack(fill="x")
+            ttk.Button(
+                format_buttons, text="Schedule Override...", command=edit_schedule_unit_format,
+                state="disabled" if parameter is None or is_combined else "normal",
+            ).pack(side="left")
+            ttk.Button(
+                format_buttons, text="Parameter Default...", command=edit_parameter_unit_format,
+                state="disabled" if catalog_parameter is None or is_combined else "normal",
+            ).pack(side="left", padx=(6, 0))
             hidden_var = tk.BooleanVar(value=parameter_name in schedule.hidden_field_names)
             ttk.Checkbutton(
                 editor, text="Hidden Column (Shown Only in the Working Schedule)", variable=hidden_var,
@@ -4979,6 +5315,7 @@ class DDMGUI(
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
+            wrap_body=True,
         )
 
         if view:

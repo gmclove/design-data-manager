@@ -109,6 +109,14 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   takes its column settings and Schedule Default Values with it; a removed family takes its
   Schedule Default Values in that schedule.
 
+To set a column's Revit unit formatting, open **Schedule Column Settings** for a parameter column.
+**Schedule Override...** sets formatting for that column in this schedule. **Parameter Default...**
+sets the default used by schedules without an override. The editor offers units supported by Revit
+for measurable parameter types, plus accuracy, symbol, zero suppression and digit grouping where
+available. An unset schedule override inherits the parameter default; **Use Project Default** makes
+that column use the Revit project's unit settings instead. Formatting changes made in Revit can be
+reviewed with **Review Revit Changes**.
+
 Linking families doesn't change the Revit macro: Revit finds a schedule's elements by
 `IPS_GROUP_Schedule_Name`.
 

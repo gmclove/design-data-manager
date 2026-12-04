@@ -115,6 +115,28 @@ def test_columns_carry_headers_widths_in_feet_and_hidden_flags():
     assert "sorting" not in specs[0]
 
 
+def test_column_format_options_resolve_schedule_override_before_parameter_default():
+    catalog = Catalog()
+    catalog.add_param("Length", "Length", unit_format={
+        "unit_type_id": "autodesk.unit.unit:millimeters-1.0.1",
+        "accuracy": 1.0,
+    })
+    schedule = catalog.add_schedule("Schedule", field_names=["Length"])
+    assert schedule_specs(catalog)[0][0]["columns"][0]["format_options"] == {
+        "unit_type_id": "autodesk.unit.unit:millimeters-1.0.1",
+        "accuracy": 1.0,
+    }
+
+    schedule.set_unit_format_override("Length", {
+        "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
+        "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
+    })
+    assert schedule_specs(catalog)[0][0]["columns"][0]["format_options"] == {
+        "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
+        "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
+    }
+
+
 def test_sorting_goes_to_revit_on_the_schedules_columns():
     catalog = make_catalog()
     schedule = catalog.schedules[0]

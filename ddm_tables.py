@@ -25,7 +25,7 @@ from revit_shared_parameter_export import parameter_guid
 DEFAULT_GRID_COLUMN_WIDTH_IN = 1.0
 
 PARAM_COLUMNS = [
-    "name", "header_text", "grid_column_width", "dtype", "group_under", "formula",
+    "name", "header_text", "grid_column_width", "unit_format", "dtype", "group_under", "formula",
     "instance_param", "default_value", "status", "validation_message", "guid",
 ]
 # Recorded name terms; blank on parameters without them. Saved, but not columns of the main table.
@@ -44,15 +44,15 @@ LINK_OVERRIDE_COLUMNS = {
 }
 ENTRY_COLUMNS = [
     "family_name", "group_name", "parameter_name", "header_text_override",
-    "grid_column_width_override", "hidden", "override_entry", "schedule_filter", "itemize", "sorting",
+    "grid_column_width_override", "unit_format_override", "hidden", "override_entry", "schedule_filter", "itemize", "sorting",
     "view_template", "schedule_guid", "status", "validation_message",
 ]
 CSV_COLUMNS = [
-    "record_type", "name", "guid", "header_text", "grid_column_width", "dtype", "group_under",
+    "record_type",     "name", "guid", "header_text", "grid_column_width", "unit_format", "dtype", "group_under",
     "formula", "instance_param", "default_value", "status", "validation_message", "client", "client_code",
     "country", "country_code", "category", "category_code", "category_1", "category_1_code", "category_2",
     "category_2_code", "description", "family_name", "parameter_name", "group_name",
-    "header_text_override", "grid_column_width_override", "hidden", "override_entry",
+    "header_text_override", "grid_column_width_override", "unit_format_override", "hidden", "override_entry",
     "schedule_filter", "itemize", "sorting", "view_template", "schedule_guid", "caption",
     "parameter_names", "top_row", "bottom_row", "hidden_parameter_names", "parts", "header_groups",
     "linker_tag_set", "linker_role_setting",
@@ -111,6 +111,17 @@ def _rows(frame):
     if frame is None:
         return []
     return frame.to_dict(orient="records")
+
+
+def _read_unit_format(value, label, issues):
+    if not text(value):
+        return None
+    try:
+        options = json.loads(text(value))
+        return Param._coerce_unit_format(options)
+    except (ValueError, json.JSONDecodeError) as exc:
+        issues.append(f"{label}: unit format is invalid ({exc}); ignored.")
+        return None
 
 
 # --- tables -> catalog --------------------------------------------------------
@@ -230,6 +241,7 @@ def _load_params(catalog, rows, issues):
             width = DEFAULT_GRID_COLUMN_WIDTH_IN
         header_text = text(row.get("header_text"))
         value = text(row.get("default_value", row.get("value")))
+        unit_format = _read_unit_format(row.get("unit_format"), f"Parameter '{name}'", issues)
 
         param = catalog.add_param(
             name,
@@ -241,6 +253,7 @@ def _load_params(catalog, rows, issues):
             instance_param=instance_param,
             header_text=None if header_text == name else header_text or None,
             grid_column_width=width,
+            unit_format=unit_format,
         )
         param.load_name_terms({term: _raw_text(row[term]) for term in PARAM_TERM_COLUMNS if term in row})
 
@@ -335,7 +348,7 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
             continue
         entry = schedules.setdefault(schedule_name, {
             # Fields keep the order they first appear in: the schedule's column order.
-            "families": [], "fields": {}, "headers": {}, "widths": {}, "values": [], "hidden": set(),
+            "families": [], "fields": {}, "headers": {}, "widths": {}, "unit_formats": {}, "values": [], "hidden": set(),
             "filter": "", "itemize": True, "view_template": "", "guid": "", "sorting": None,
         })
         # Schedule-wide settings repeat on every row of the schedule; the first one given wins.
@@ -382,6 +395,11 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
                 entry["widths"].setdefault(param_name, Param._coerce_grid_column_width(width))
             except ValueError as exc:
                 issues.append(f"Schedule '{schedule_name}', '{param_name}': {exc} Override skipped.")
+        unit_format = _read_unit_format(
+            row.get("unit_format_override"), f"Schedule '{schedule_name}', '{param_name}'", issues
+        )
+        if unit_format is not None:
+            entry["unit_formats"].setdefault(param_name, unit_format)
         try:
             if text(row.get("hidden")) and parse_bool(row.get("hidden")):
                 entry["hidden"].add(param_name)
@@ -398,6 +416,7 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
             field_names=list(entry["fields"]),
             header_text_overrides=entry["headers"],
             grid_column_width_overrides=entry["widths"],
+            unit_format_overrides=entry["unit_formats"],
             hidden_field_names=entry["hidden"],
             filter_value=entry["filter"] or None,
             itemize=entry["itemize"],
@@ -458,6 +477,7 @@ def params_table(catalog):
                 "name": param.name,
                 "header_text": param.header_text,
                 "grid_column_width": param.grid_column_width,
+                "unit_format": "" if param.unit_format is None else json.dumps(param.unit_format, sort_keys=True),
                 "dtype": param.dtype,
                 "group_under": _blank(param.group_under),
                 "formula": _blank(param.formula),
@@ -533,6 +553,10 @@ def _schedule_rows(catalog, columns):
             "parameter_name": param_name,
             "header_text_override": schedule.header_text_overrides.get(param_name, ""),
             "grid_column_width_override": "" if width is None else width,
+            "unit_format_override": (
+                json.dumps(schedule.unit_format_overrides[param_name], sort_keys=True)
+                if param_name in schedule.unit_format_overrides else ""
+            ),
             "hidden": param_name in schedule.hidden_field_names,
             "schedule_filter": _blank(schedule.filter_value),
             "itemize": schedule.itemize,

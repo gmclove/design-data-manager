@@ -17,6 +17,23 @@ open items were copied below on 2026-11-05 and checked against the code.
 - [ ] Only after the audit and guard, pilot a specifically identified primary/linked pair. Preserve every
       existing Space ID used by the spreadsheet; do not choose **Renumber the Newer Ones** for those IDs.
 
+## Schedule column unit formatting (implemented; Revit test pending)
+- [x] Add parameter-level format defaults and optional schedule-column overrides. With no DDM
+      format, Revit's project settings remain in effect; an explicit schedule setting can use
+      project defaults even when the parameter has a default.
+- [x] Persist the settings in the catalog and CSV tables, expose them in Schedule Column Settings,
+      carry them through generated schedule data, and support Revit snapshot/review sync.
+- [x] Generate unit/symbol choices from the Revit 2025 API for 22 measurable DDM data types.
+      Accuracy specifies precision; Revit schedule fields use Revit's default rounding method.
+- [x] Focused Python suites pass (291 tests); Revit API probe confirms the empty-symbol and
+      project-default FormatOptions behavior; `build_addin.py 2025` succeeds.
+- [ ] Full Python suite: attempted, but stopped around 85% with Windows exit code `1073807364`.
+      Result is unknown, not passing; rerun `.conda\python.exe -m pytest -q`.
+- [ ] In Revit, verify a selected unit/precision/symbol, project-default behavior, snapshot export
+      and accepted Revit-to-DDM format changes. Use the add-in; MCP testing is not relied on.
+- [ ] Paused at the user's request on 2026-12-04. Do not continue implementation unless asked;
+      preserve the uncommitted worktree and hand off these remaining checks to Claude.
+
 ## Revit schedule macro validation (user, 2026-11-02)
 Goal: Save in the GUI, run `CreateSchedulesFromDatabase` in Revit, and get the schedules the
 database describes. The macro lives in the Revit 2025 application module `GLoveMacros`
@@ -83,6 +100,10 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [ ] Future development: **concurrent editing**. For now (user, 2026-11-20) one editor at a time, by agreement
       (INSTALL.md "One Person at a Time"). A first step: warn on Save when the file changed on disk since it was
       opened (someone else saved), offering to reload instead of overwriting; later, merging or a server.
+- [ ] Possible future development (user, 2026-12-04; not decided): consider making parameter properties editable
+      in the Section Builder. They are currently read-only there because these settings affect the parameter
+      globally, across schedules and families. Decide which properties belong in that UI and how to make the
+      global impact clear before implementing.
 - [ ] **Possible** future development (user, 2026-11-20; not decided): make the schedule name parameter `IPS_GROUP_Schedule_Name`
       **multi-line text**, presumably so one element can list several schedules, one per line. Each schedule filters
       on it (`SCHEDULE_FILTER_PARAM`; `DdmFilterParameter` in the add-in and macro). To settle first:

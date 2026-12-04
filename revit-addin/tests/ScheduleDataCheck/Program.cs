@@ -1,4 +1,5 @@
 using DesignDataManager.Schedules;
+using System.Collections.Generic;
 using System;
 using System.Globalization;
 using System.IO;
@@ -23,19 +24,27 @@ try
             filter_value = schedule.FilterValue,
             itemize = schedule.Itemize,
             view_template = schedule.ViewTemplate,
-            columns = schedule.Columns.Select(column => new
+            columns = schedule.Columns.Select(column =>
             {
-                parameter = column.Parameter,
-                header = column.Header,
-                width_feet = column.WidthFeet.ToString("R", CultureInfo.InvariantCulture),
-                hidden = column.Hidden,
-                parts = column.Parts.Select(part => new
+                var data = new Dictionary<string, object?>
                 {
-                    parameter = part.Parameter,
-                    prefix = part.Prefix,
-                    suffix = part.Suffix,
-                    separator = part.Separator,
-                }),
+                    ["parameter"] = column.Parameter,
+                    ["header"] = column.Header,
+                    ["width_feet"] = column.WidthFeet.ToString("R", CultureInfo.InvariantCulture),
+                    ["hidden"] = column.Hidden,
+                    ["parts"] = column.Parts.Select(part => new
+                    {
+                        parameter = part.Parameter,
+                        prefix = part.Prefix,
+                        suffix = part.Suffix,
+                        separator = part.Separator,
+                    }).ToArray(),
+                };
+                if (column.FormatOptions != null)
+                {
+                    data["format_options"] = DdmScheduleData.FormatOptionsJson(column.FormatOptions);
+                }
+                return data;
             }),
             header_groups = schedule.HeaderGroups.Select(group => new { caption = group.Caption, parameters = group.Parameters }),
             comments = schedule.Comments.Select(comment => new { id = comment.Id, text = comment.Text }),

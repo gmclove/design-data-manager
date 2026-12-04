@@ -39,7 +39,39 @@ one: stay away from project parameters, and add parameters to families instead.
   `NODE_EXTRA_CA_CERTS` pointing at the IPS root certificate.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
-## Latest state (2026-12-01)
+## Latest state (2026-12-04)
+- **Schedule unit formatting (paused at user request; uncommitted on `dev`):** implementation is
+  present across `revit_parameter_manager.py`, `ddm_tables.py`,
+  `config/revit_unit_format_definitions.py`, `ddm_gui.py`,
+  `revit_schedule_macro_generator.py`, `revit-addin/Shared/ScheduleData.cs`,
+  `revit-addin/Shared/ScheduleRoutine.cs`, `revit_sync.py`, and their focused tests. The
+  user-facing guide and this chat folder were updated. Do not continue implementation unless asked.
+  No commit was made.
+  - Format fields: `unit_type_id`, `symbol_type_id`, `accuracy`, `suppress_leading_zeros`,
+    `suppress_trailing_zeros`, `use_digit_grouping`; schedule override `use_default: true`
+    explicitly returns a column to Revit project defaults. No schedule override inherits the
+    parameter default; no parameter setting leaves Revit unchanged. Combined columns cannot have
+    format overrides.
+  - API findings: Revit 2025 probe produced 127 unit choices for 22 measurable DDM data types.
+    `FormatOptions.Accuracy` is precision; schedule fields use Revit's default rounding method.
+    An empty symbol ID means no symbol; a new `FormatOptions()` uses project defaults. The
+    temporary probe files were removed after verification.
+  - Verification: focused Python tests passed (291); `build_addin.py 2025` succeeded. The attempted
+    full Python suite did **not** finish successfully: it stopped around 85% with Windows exit code
+    `1073807364`; treat the full-suite result as unknown, not passing. Live Revit application,
+    snapshot and review-sync checks remain undone; use the add-in, not MCP.
+  - Resume by first reviewing the current diff and rerunning the full suite with
+    `.conda\python.exe -m pytest -q`; then, if it passes, validate format apply/project defaults/
+    snapshot export/accepted Revit edits in Revit. Update the status here and in [plan.md](plan.md).
+- The worktree also contains other uncommitted changes from earlier tasks and an untracked `.0001.dmp`;
+  preserve all of them. Do not clean/reset or commit as part of this handoff. Current branch: `dev`.
+- **2026-12-04 main tabs:** the five main notebook tabs use a dedicated larger bold font for prominence.
+- **2026-12-04 table layout:** all shared detail grids and main tab tables now extend their final column to the
+  available window edge and track resizing. When content exceeds a narrow viewport, horizontal scrolling remains.
+- **2026-12-04 Section Builder follow-up:** the user wants to consider making parameter properties editable in the
+  Section Builder. This is only a future possibility, not a decision or implementation; the settings affect
+  parameters globally across schedules and families. Define scope and communicate that effect before building it;
+  see [plan.md](plan.md).
 - The Schedule Notes and launch improvements were committed as `32e716a`, merged into `dev`, then merged
   into `main` as `3244836`; both branches are pushed. `main` retains `APP_VERSION = "0.2.0 Beta"` and
   Linker off; `dev` retains its development version and Linker on.

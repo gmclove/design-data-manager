@@ -279,7 +279,7 @@ def test_saved_file_is_readable_json(catalog, tmp_path):
 	build_sample(catalog)
 	path = catalog.save(tmp_path / 'catalog.json')
 	data = json.loads(path.read_text() if hasattr(path, 'read_text') else open(path).read())
-	assert data['version'] == 5
+	assert data['version'] == 6
 	assert [param['name'] for param in data['params']] == ['Width', 'Height', 'Area']
 	assert data['families'][0]['param_names'] == ['Width', 'Height', 'Area']
 	assert [param['name'] for param in data['families'][0]['custom_params']] == ['LocalOnly']
@@ -291,6 +291,44 @@ def test_loading_twice_does_not_collide(catalog, tmp_path):
 	first, _ = Catalog.load(path)
 	second, _ = Catalog.load(path)
 	assert first.get_schedule('S1') is not second.get_schedule('S1')
+
+
+def test_unit_format_defaults_and_schedule_overrides_round_trip(catalog, tmp_path):
+	from ddm_tables import catalog_from_tables, read_database_csv, write_database_csv
+
+	catalog.add_param('Length', 'Length', unit_format={
+		'unit_type_id': 'autodesk.unit.unit:millimeters-1.0.1',
+		'accuracy': 1.0,
+		'suppress_trailing_zeros': True,
+	})
+	schedule = catalog.add_schedule('Schedule', field_names=['Length'])
+	schedule.set_unit_format_override('Length', {
+		'unit_type_id': 'autodesk.unit.unit:feet-1.0.1',
+		'symbol_type_id': 'autodesk.unit.symbol:ft-1.0.1',
+	})
+	assert schedule.unit_format_for_column('Length') == {
+		'unit_type_id': 'autodesk.unit.unit:feet-1.0.1',
+		'symbol_type_id': 'autodesk.unit.symbol:ft-1.0.1',
+	}
+	schedule.set_unit_format_override('Length', None)
+	assert schedule.unit_format_for_column('Length') == catalog.get_param('Length').unit_format
+
+	loaded = Catalog.from_dict(catalog.to_dict())
+	assert loaded.get_param('Length').unit_format == catalog.get_param('Length').unit_format
+	assert loaded.get_schedule('Schedule').unit_format_overrides == {}
+
+	loaded_schedule = loaded.get_schedule('Schedule')
+	loaded_schedule.set_unit_format_override('Length', {'accuracy': 0.125})
+	path = tmp_path / 'catalog.csv'
+	write_database_csv(loaded, path)
+	tables, header_groups = read_database_csv(path)
+	from_csv, issues = catalog_from_tables(header_groups=header_groups, **tables)
+	assert issues == []
+	assert from_csv.get_param('Length').unit_format == catalog.get_param('Length').unit_format
+	assert from_csv.get_schedule('Schedule').unit_format_overrides == {'Length': {'accuracy': 0.125}}
+
+	with pytest.raises(ValueError, match='positive number'):
+		Param('Bad', 'Length', unit_format={'accuracy': 0})
 
 
 def test_unknown_format_version_rejected():

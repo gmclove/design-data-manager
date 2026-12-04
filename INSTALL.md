@@ -122,13 +122,32 @@ add-in always use the team database.
 **Step 1: Get the shared folder onto your computer.** The team database lives in a OneDrive folder
 called **ddm-data**, which your BIM lead shares with you.
 
-1. Open the link to **ddm-data** that your BIM lead sent you. It opens in your web browser.
-2. Near the top of the page, click **Add shortcut to My files**.
-   - If you don't see it, click the **...** (three dots) first.
-3. Wait a minute for OneDrive to sync it. Then open **File Explorer** (Windows key + E). In the left-hand
-   list, click **OneDrive - IPS**. The **ddm-data** folder is now there.
-4. Right-click **ddm-data** and choose **Always keep on this device**. This keeps the database on
-   your computer, not just online, so the program and Revit can always read it.
+1. Open the link to **ddm-data** from your BIM lead, or go to [OneDrive](https://onedrive.com/) in
+   your browser. Sign in with your IPS work account.
+2. In OneDrive's left navigation, select **Shared** and find **ddm-data**. It should show that you
+   can edit it. If you can't edit it or don't see it, ask your BIM lead to check the sharing
+   permissions.
+3. Select the circle on the folder's tile, then choose **Add shortcut to My files** from the toolbar.
+   You can also right-click the folder and choose **Add shortcut to My files**.
+   - Do not choose **Download**: that creates a separate copy that won't sync with the team's
+     folder.
+   - If you already access this folder through a synced SharePoint or Teams library, use that
+     existing synced folder instead of adding a second shortcut. Microsoft supports both shortcuts
+     and library sync; shortcuts are more portable across devices.
+4. Make sure the OneDrive app is running and signed in on your computer. Wait for the shortcut to
+   appear in File Explorer under **OneDrive - IPS** (the organization name may differ on your
+   computer).
+5. In File Explorer, right-click **ddm-data** and choose **Always keep on this device**. Wait for
+   OneDrive to finish downloading it; the folder should show a green checkmark. This keeps the
+   database available locally, including when you are offline.
+
+> **If the shortcut appears as a `.url` internet shortcut instead of a folder:** don't select it in
+> DDM. Microsoft notes that some shared-folder shortcuts can temporarily appear this way while a
+> OneDrive service issue is being resolved. You can still open the shared folder on OneDrive.com;
+> wait for the shortcut to become a folder, or ask your BIM lead or IT for help.
+
+For Microsoft's current instructions, see [add a shortcut to a shared OneDrive folder](https://support.microsoft.com/en-us/onedrive/add-shortcuts-to-shared-folders-in-onedrive)
+and [keep OneDrive files available on your device](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows).
 
 **Step 2: Point the program at it.**
 

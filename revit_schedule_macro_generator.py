@@ -88,6 +88,10 @@ def schedule_specs(catalog):
                 "hidden": param.name in schedule.hidden_field_names,
                 # A combined parameter's parts; none for a parameter.
                 "parts": [dict(part) for part in param.parts] if getattr(param, "is_combined", False) else [],
+                **(
+                    {"format_options": schedule.unit_format_for_column(param.name)}
+                    if schedule.unit_format_for_column(param.name) is not None else {}
+                ),
             }
             for param in schedule.params
             if schedule.field_names is not None or param.name not in COMMON_PARAM_NAMES

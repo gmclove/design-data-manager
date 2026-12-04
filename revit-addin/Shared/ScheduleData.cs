@@ -10,13 +10,16 @@ namespace DesignDataManager.Schedules
 {
     public sealed class DdmColumn
     {
-        public DdmColumn(string parameter, string header, double widthFeet, bool hidden, DdmPart[]? parts = null)
+        public DdmColumn(
+            string parameter, string header, double widthFeet, bool hidden, DdmPart[]? parts = null,
+            DdmFormatOptions? formatOptions = null)
         {
             Parameter = parameter;
             Header = header;
             WidthFeet = widthFeet;
             Hidden = hidden;
             Parts = parts ?? Array.Empty<DdmPart>();
+            FormatOptions = formatOptions;
         }
 
         // For a combined parameter, its name; otherwise the parameter scheduled.
@@ -26,6 +29,32 @@ namespace DesignDataManager.Schedules
         public bool Hidden { get; }
         // A combined parameter's parts, in order; empty for a parameter.
         public DdmPart[] Parts { get; }
+        public DdmFormatOptions? FormatOptions { get; }
+    }
+
+    public sealed class DdmFormatOptions
+    {
+        public DdmFormatOptions(
+            string? unitTypeId, string? symbolTypeId, double? accuracy,
+            bool? suppressLeadingZeros, bool? suppressTrailingZeros, bool? useDigitGrouping,
+            bool? useDefault = null)
+        {
+            UnitTypeId = unitTypeId;
+            SymbolTypeId = symbolTypeId;
+            Accuracy = accuracy;
+            SuppressLeadingZeros = suppressLeadingZeros;
+            SuppressTrailingZeros = suppressTrailingZeros;
+            UseDigitGrouping = useDigitGrouping;
+            UseDefault = useDefault;
+        }
+
+        public string? UnitTypeId { get; }
+        public string? SymbolTypeId { get; }
+        public double? Accuracy { get; }
+        public bool? SuppressLeadingZeros { get; }
+        public bool? SuppressTrailingZeros { get; }
+        public bool? UseDigitGrouping { get; }
+        public bool? UseDefault { get; }
     }
 
     public sealed class DdmPart
@@ -315,6 +344,42 @@ namespace DesignDataManager.Schedules
             grand_total_title = sorting.GrandTotalTitle,
         };
 
+        private static object ColumnJson(DdmColumn column)
+        {
+            var data = new Dictionary<string, object>
+            {
+                ["parameter"] = column.Parameter,
+                ["header"] = column.Header,
+                ["width_feet"] = column.WidthFeet,
+                ["hidden"] = column.Hidden,
+                ["parts"] = column.Parts.Select(part => new
+                {
+                    parameter = part.Parameter,
+                    prefix = part.Prefix,
+                    suffix = part.Suffix,
+                    separator = part.Separator,
+                }).ToArray(),
+            };
+            if (column.FormatOptions != null)
+            {
+                data["format_options"] = FormatOptionsJson(column.FormatOptions);
+            }
+            return data;
+        }
+
+        public static object FormatOptionsJson(DdmFormatOptions options)
+        {
+            var data = new Dictionary<string, object>();
+            if (options.UseDefault == true) data["use_default"] = true;
+            if (options.UnitTypeId != null) data["unit_type_id"] = options.UnitTypeId;
+            if (options.SymbolTypeId != null) data["symbol_type_id"] = options.SymbolTypeId;
+            if (options.Accuracy != null) data["accuracy"] = options.Accuracy.Value;
+            if (options.SuppressLeadingZeros != null) data["suppress_leading_zeros"] = options.SuppressLeadingZeros.Value;
+            if (options.SuppressTrailingZeros != null) data["suppress_trailing_zeros"] = options.SuppressTrailingZeros.Value;
+            if (options.UseDigitGrouping != null) data["use_digit_grouping"] = options.UseDigitGrouping.Value;
+            return data;
+        }
+
         private static object SpecBasics(DdmSchedule spec) => new
         {
             name = spec.Name,
@@ -322,20 +387,7 @@ namespace DesignDataManager.Schedules
             filter_value = spec.FilterValue,
             itemize = spec.Itemize,
             view_template = spec.ViewTemplate,
-            columns = spec.Columns.Select(column => new
-            {
-                parameter = column.Parameter,
-                header = column.Header,
-                width_feet = column.WidthFeet,
-                hidden = column.Hidden,
-                parts = column.Parts.Select(part => new
-                {
-                    parameter = part.Parameter,
-                    prefix = part.Prefix,
-                    suffix = part.Suffix,
-                    separator = part.Separator,
-                }),
-            }),
+            columns = spec.Columns.Select(ColumnJson),
             header_groups = spec.HeaderGroups.Select(group => new { caption = group.Caption, parameters = group.Parameters }),
         };
 
@@ -348,6 +400,87 @@ namespace DesignDataManager.Schedules
 
         private static string Text(JsonElement element, string name) =>
             element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+
+        private static DdmFormatOptions ReadFormatOptions(JsonElement options)
+        {
+            if (options.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException("A column's format_options must be an object.");
+            }
+            var allowed = new HashSet<string>
+            {
+                "use_default", "unit_type_id", "symbol_type_id", "accuracy",
+                "suppress_leading_zeros", "suppress_trailing_zeros", "use_digit_grouping",
+            };
+            string? unknown = options.EnumerateObject().Select(property => property.Name)
+                .FirstOrDefault(name => !allowed.Contains(name));
+            if (unknown != null)
+            {
+                throw new InvalidDataException($"A column's format_options contains unknown option '{unknown}'.");
+            }
+            string? unitTypeId = OptionalText(options, "unit_type_id");
+            string? symbolTypeId = OptionalText(options, "symbol_type_id", allowEmpty: true);
+            double? accuracy = OptionalNumber(options, "accuracy");
+            bool? useDefault = OptionalFlag(options, "use_default");
+            if (accuracy != null && (!double.IsFinite(accuracy.Value) || accuracy.Value <= 0))
+            {
+                throw new InvalidDataException("A column's format accuracy must be a positive finite number.");
+            }
+            var result = new DdmFormatOptions(
+                unitTypeId, symbolTypeId, accuracy,
+                OptionalFlag(options, "suppress_leading_zeros"),
+                OptionalFlag(options, "suppress_trailing_zeros"),
+                OptionalFlag(options, "use_digit_grouping"), useDefault);
+            if (useDefault == true && FormatOptionsJson(result) is Dictionary<string, object> values && values.Count != 1)
+            {
+                throw new InvalidDataException("Project-default formatting must be the only format option.");
+            }
+            if (FormatOptionsJson(result) is Dictionary<string, object> empty && empty.Count == 0)
+            {
+                throw new InvalidDataException("A column's format_options must set at least one option.");
+            }
+            return result;
+        }
+
+        private static string? OptionalText(JsonElement element, string name, bool allowEmpty = false)
+        {
+            if (!element.TryGetProperty(name, out JsonElement value))
+            {
+                return null;
+            }
+            if (value.ValueKind != JsonValueKind.String
+                || (!allowEmpty && string.IsNullOrWhiteSpace(value.GetString())))
+            {
+                throw new InvalidDataException($"A column's {name} must be a non-empty string.");
+            }
+            return value.GetString();
+        }
+
+        private static double? OptionalNumber(JsonElement element, string name)
+        {
+            if (!element.TryGetProperty(name, out JsonElement value))
+            {
+                return null;
+            }
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double number))
+            {
+                throw new InvalidDataException($"A column's {name} must be a number.");
+            }
+            return number;
+        }
+
+        private static bool? OptionalFlag(JsonElement element, string name)
+        {
+            if (!element.TryGetProperty(name, out JsonElement value))
+            {
+                return null;
+            }
+            if (value.ValueKind != JsonValueKind.True && value.ValueKind != JsonValueKind.False)
+            {
+                throw new InvalidDataException($"A column's {name} must be true or false.");
+            }
+            return value.GetBoolean();
+        }
 
         private static DdmLinkerData ReadLinker(JsonElement linker)
         {
@@ -372,7 +505,14 @@ namespace DesignDataManager.Schedules
                 column.TryGetProperty("parts", out JsonElement parts)
                     ? parts.EnumerateArray().Select(part => new DdmPart(
                         Text(part, "parameter"), Text(part, "prefix"), Text(part, "suffix"), Text(part, "separator"))).ToArray()
+                    : null,
+                column.TryGetProperty("format_options", out JsonElement formatOptions)
+                    ? ReadFormatOptions(formatOptions)
                     : null)).ToArray();
+            if (columns.Any(column => column.Parts.Length > 0 && column.FormatOptions != null))
+            {
+                throw new InvalidDataException("A combined column cannot set Revit format options.");
+            }
             DdmHeaderGroup[] groups = spec.GetProperty("header_groups").EnumerateArray().Select(group => new DdmHeaderGroup(
                 Text(group, "caption"),
                 group.GetProperty("parameters").EnumerateArray().Select(name => name.GetString() ?? "").ToArray())).ToArray();

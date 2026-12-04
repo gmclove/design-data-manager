@@ -2,7 +2,26 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## Unreleased: Schedule column unit formatting
+- Parameters can have a Revit unit-format default; schedules can override it per column or explicitly
+  use Revit project defaults. With neither setting, the project format remains untouched.
+- Schedule Column Settings exposes supported units, symbols, accuracy/precision, zero suppression
+  and digit grouping. The Revit add-in applies and compares field formatting, exports it in snapshots,
+  and supports accepting Revit formatting changes through review sync.
+- Focused Python suites pass (291 tests); the Revit 2025 add-in builds, and an API probe verified
+  project-default and empty-symbol behavior. The attempted full suite stopped around 85% with
+  Windows exit code `1073807364`, so its result is unknown. Live formatting and sync validation in
+  Revit is still pending. Work was paused at the user's request on 2026-12-04.
+
+## 2026-12-04: Section Builder parameter editing considered
+- Recorded as a possible, undecided enhancement: make parameter properties editable in the Section Builder.
+  These settings have global effects across schedules and families; decide which properties to expose and how
+  to communicate that scope before implementation. See [plan.md](plan.md).
+
 ## Unreleased: Schedule Notes
+- Main Parameters, Families, Schedules, Schedule Sections and Combined Parameters tabs now use larger bold labels.
+- Shared Schedule/Family/Section tables now stretch the final column to fill available window width; main tab tables
+  use the same trailing-column behavior. Narrow windows keep horizontal scrolling.
 - Release builds now default to the demo CSV catalog and stage it as JSON; source development continues to use
   the configured `database_folder`, which may be the live catalog.
 - Revit's Design Data Manager command starts the GUI before sending its project snapshot. Snapshot lookup now
