@@ -2621,7 +2621,8 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
         assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
-                          "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes"]
+                          "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes",
+                          "Sheet Parts", "Not Split"]
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
         # Itemize Every Instance moved into the Sorting/Grouping window, as in Revit.
         assert not [w for w in descendants(box) if isinstance(w, ttk.Checkbutton)]

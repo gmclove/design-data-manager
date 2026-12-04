@@ -2,6 +2,22 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Sheet parts for schedules too wide for a sheet
+- User: a wide schedule is split onto sheets in Revit by copying it and hiding, in each copy, the columns
+  of the other copies but the tag; keeping the copies in step with a master was the problem. DDM now
+  holds the master and builds the copies. Choices (user): breaks worked out from a sheet width, then
+  adjustable; repeated columns picked per schedule, the tag column by default; the full finished schedule
+  is still built; notes on the last part only.
+- Model: `Schedule.sheet_width`, `sheet_repeat_columns`, `sheet_part_breaks` (saved as `sheet_parts`),
+  `sheet_parts()`, `auto_sheet_part_breaks()`; renames/removals follow. Not in the readable CSV.
+- Schedules file: `sheet_parts: [{name, columns}]` per spec (`{name} - Part N`, clash-checked); the macro
+  source passes `DdmSheetPart`s too. Add-in: builds role `Part N` per part (other parts' columns hidden,
+  notes on the last), sends them for review, skips them in ExportScheduleWidths, and `CheckSaved` rebuilds
+  when a part is missing or shows the wrong columns (`DdmSheetPartsMatch`). Review Revit Changes compares
+  parts' headers, widths and formats, not what they hide.
+- Window: Schedule Builder > Schedule Settings > **Sheet Parts...** (`ddm_sheet_parts.py`).
+- C# not compiled on Linux: build the add-in on Windows and try it in Revit. Full suite on Linux: 525 passed, 3 skipped.
+
 ## 2026-12-04: Every table sorts by its headers
 - User: all tables should sort when a column header is clicked. The main tabs already did; the windows' tables
   didn't. `HeaderSort` in `table_view.py` sorts a table's rows in place (ascending, descending, own order, with

@@ -412,6 +412,23 @@ Each schedule in the database becomes three Revit schedules:
   - **View Template:** the name of a schedule view template in the Revit project. It's applied
     to all three schedules after they're built. If the template controls fields or filters, its
     settings win. A name the project doesn't have is listed as a problem.
+  - **Sheet Parts...:** for a schedule too wide for a sheet. Enter the sheet's usable width in
+    inches and the schedule is also built as parts, `{name} - Part 1`, `{name} - Part 2`, ... Each
+    part is a finished (Detail Items) schedule with every column, but the other parts' columns
+    hidden, so its sorting, grouping and filter, and so its rows, are the same as the others'.
+    - **Repeat on Every Part:** the columns every part shows, so its rows can be read: the tag
+      column (one with TAG in its name or header) by default. Click to change.
+    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
+      **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
+      the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
+      ones move with the widths. The summary lists each part's columns and width, and flags a part
+      wider than the sheet.
+    - **Keeping them in step:** every change to the schedule (columns, headers, widths, sorting,
+      notes) reaches the parts the next time you save and apply in Revit; there's nothing to edit
+      in each part. A header or width changed on a part in Revit comes back through Review Revit
+      Changes like one on the other schedules. The full `{name}` schedule is still built, and the
+      schedule notes go on the last part only.
+    - Fewer parts than before leaves the old last part in Revit, no longer updated: delete it.
 - **Columns:** every column takes its header text, width and header groups from the database. To
   hide a column, tick its box in the **Hidden Column** row under the column headers in the
   schedule window. The same checkbox is also in the column settings that open when you

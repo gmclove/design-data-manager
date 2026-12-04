@@ -53,6 +53,11 @@ def revit_schedule_names(name):
     return [MODEL_PREFIX + name, name + WORKING_SUFFIX, name]
 
 
+def sheet_part_name(name, number):
+    """The Revit schedule for sheet part ``number`` (from 1) of database schedule ``name``."""
+    return f"{name} - Part {number}"
+
+
 def _csharp_string(value) -> str:
     return json.dumps(str(value), ensure_ascii=True)
 
@@ -63,7 +68,8 @@ def schedule_specs(catalog):
     A spec is ``{"name", "guid", "filter_value", "itemize", "view_template",
     "columns": [{"parameter", "header", "width_feet", "hidden", "parts"}],
     "header_groups": [{"caption", "parameters"}]}``, plus ``"sorting"`` (``Schedule.sorting_dict``, its
-    levels only on these columns) when the schedule is sorted or has grand totals. Notes explain each database schedule
+    levels only on these columns) when the schedule is sorted or has grand totals, and ``"sheet_parts"``
+    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts. Notes explain each database schedule
     left out, and are shown in Revit when the macro runs.
     """
     specs = []
@@ -100,7 +106,18 @@ def schedule_specs(catalog):
             notes.append(f"{name}: no columns; skipped.")
             continue
 
-        for revit_name in revit_schedule_names(name):
+        # Sheet parts: extra finished schedules, each showing its own columns and the repeated ones.
+        sheet_parts = [
+            {"name": sheet_part_name(name, number), "columns": part["columns"]}
+            for number, part in enumerate(schedule.sheet_parts(
+                [(column["parameter"], column["width_feet"] * 12) for column in columns if not column["hidden"]]
+            ), 1)
+        ]
+        clash = next((taken[part["name"]] for part in sheet_parts if part["name"] in taken), None)
+        if clash is not None:
+            notes.append(f"{name}: its sheet part names clash with schedule '{clash}'; skipped.")
+            continue
+        for revit_name in revit_schedule_names(name) + [part["name"] for part in sheet_parts]:
             taken[revit_name] = name
         # Sort levels on the columns Revit gets (not on a combined parameter, which Revit can't sort by).
         sortable = {column["parameter"] for column in columns if not column["parts"]}
@@ -128,6 +145,8 @@ def schedule_specs(catalog):
         ]
         if comments:
             spec["comments"] = comments
+        if sheet_parts:
+            spec["sheet_parts"] = sheet_parts
         # Only a sorted schedule has "sorting", as the add-in writes it, so specs compare the same.
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting
@@ -201,16 +220,24 @@ def _sorting_source(spec) -> str:
 
 
 def _schedule_optional_source(spec) -> str:
-    """The optional DdmSchedule arguments after header groups: sorting and active comments."""
+    """The optional DdmSchedule arguments after header groups: sorting, active comments, sheet parts."""
     sorting = _sorting_source(spec)
     comments = spec.get("comments", [])
-    if not comments:
+    parts = spec.get("sheet_parts", [])
+    if not comments and not parts:
         return sorting
     comments_source = ", new[] { " + ", ".join(
         f"new DdmComment({_csharp_string(comment['id'])}, {_csharp_string(comment['text'])})"
         for comment in comments
+    ) + " }" if comments else ", Array.Empty<DdmComment>()"
+    if not parts:
+        return (sorting or ", DdmSorting.None") + comments_source
+    parts_source = ", new[] { " + ", ".join(
+        "new DdmSheetPart({}, new[] {{ {} }})".format(
+            _csharp_string(part["name"]), ", ".join(_csharp_string(name) for name in part["columns"]))
+        for part in parts
     ) + " }"
-    return (sorting or ", DdmSorting.None") + comments_source
+    return (sorting or ", DdmSorting.None") + comments_source + parts_source
 
 
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,

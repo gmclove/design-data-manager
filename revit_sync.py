@@ -5,7 +5,7 @@ and lists the differences; the user decides on each one, and the ones they accep
 the catalog. Nothing here changes the catalog until ``apply_differences``.
 
 Headers, widths and notes are compared on all three Revit schedules, since the database keeps one
-value for all of them and an edit can be made on any. Notes are one ordered list; differing variants
+value for all of them and an edit can be made on any; headers and widths on sheet parts too. Notes are one ordered list; differing variants
 are exclusive choices. The rest (name, which columns, their order, hidden columns, itemize) comes
 from the finished schedule ``{name}``; if the columns of the other two no longer match it, that is
 listed for information.
@@ -23,6 +23,18 @@ FINISHED_ROLE = "Finished"
 OTHER_ROLES = ("Model", "Working")
 # Finished last: if more than one value is accepted for a column, the last one applied wins.
 ALL_ROLES = OTHER_ROLES + (FINISHED_ROLE,)
+# Sheet parts ("Part 1", "Part 2", ...): extra finished schedules, each hiding the other parts'
+# columns. Their headers, widths and formats are compared like the others'; what they hide isn't.
+PART_ROLE_PREFIX = "Part "
+
+
+def _setting_roles(roles):
+    """The roles whose headers, widths and formats are compared, finished last."""
+    parts = sorted(
+        (role for role in roles if role.startswith(PART_ROLE_PREFIX) and role[len(PART_ROLE_PREFIX):].isdigit()),
+        key=lambda role: int(role[len(PART_ROLE_PREFIX):]),
+    )
+    return OTHER_ROLES + tuple(parts) + (FINISHED_ROLE,)
 # Revit stores widths as floating point feet; smaller differences than this aren't a change.
 WIDTH_TOLERANCE_INCHES = 0.01
 
@@ -214,7 +226,7 @@ def _setting_differences(spec, roles):
     # {(kind, parameter): {value: [Revit schedule names]}}, in the order the columns come.
     found = {}
     found_formats = {}
-    for role in ALL_ROLES:
+    for role in _setting_roles(roles):
         sent = roles.get(role)
         for column in (sent or {}).get("columns", ()):
             parameter = column["parameter"]

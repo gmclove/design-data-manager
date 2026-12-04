@@ -55,6 +55,7 @@ from ddm_formula import FormulaBuilderWindows
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_schedule_import import ScheduleImportWindows
+from ddm_sheet_parts import SheetPartsWindows
 from ddm_widths import WidthReviewWindows
 from formula import scan_references
 from ddm_sections import SectionWindows
@@ -1176,7 +1177,7 @@ class PlaceholderEntry(ttk.Entry):
 
 
 class DDMGUI(
-    SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows,
+    SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows, SheetPartsWindows,
     RevitSyncWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
@@ -3903,6 +3904,19 @@ class DDMGUI(
             ),
         ).pack(side="left")
         update_notes_count()
+
+        # A schedule too wide for a sheet: split into parts kept in step with it.
+        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=4, column=0, sticky="w")
+        parts_row = ttk.Frame(box)
+        parts_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        parts_label = ttk.Label(parts_row, text=schedule.sheet_parts_summary())
+        ttk.Button(
+            parts_row, text="Sheet Parts...",
+            command=lambda: self._open_sheet_parts_window(
+                box.winfo_toplevel(), schedule, lambda: parts_label.configure(text=schedule.sheet_parts_summary())),
+        ).pack(side="left")
+        parts_label.pack(side="left", padx=(8, 0))
+        box.parts_label = parts_label  # for tests
 
         def save(_event=None):
             current = (schedule.filter_value or "", schedule.view_template or "")

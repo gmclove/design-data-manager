@@ -141,6 +141,10 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
       Import From Revit... and build an imported schedule.
 - [ ] Needs the user, in Revit: check the save-check fix (changelog 2026-12-04): accept a width changed on a finished
       schedule, Save, apply when the add-in offers, reopen; the Review shouldn't offer it again.
+- [ ] Needs the user, in Revit: try sheet parts (build the add-in on Windows first; its C# wasn't compiled on
+      Linux). Set Sheet Parts on a wide schedule, Save, apply; check each part hides the right columns and the
+      rows line up; change a width in DDM, Save, apply, check every part follows.
+- [ ] Possible later: delete or flag a sheet part left over when a schedule needs fewer parts.
 
 ## Revit add-in (user, 2026-11-09), branch `revit-addin` off `dev`
 A compiled C# add-in with a Design Data ribbon tab, plus the existing desktop app (which the ribbon opens).

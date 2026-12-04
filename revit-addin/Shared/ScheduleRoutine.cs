@@ -38,6 +38,8 @@ namespace DesignDataManager.Schedules
         private const string DdmModelRole = "Model";
         private const string DdmWorkingRole = "Working";
         private const string DdmFinishedRole = "Finished";
+        // Sheet part N of a schedule too wide for a sheet: "Part 1", "Part 2", ...
+        private static string DdmPartRole(int number) => "Part " + number;
 
         // The database's schedules, and the notes on database schedules left out.
         private readonly DdmSchedule[] DdmSchedules;
@@ -93,6 +95,14 @@ namespace DesignDataManager.Schedules
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmModelRole, DdmModelPrefix + spec.Name, ElementId.InvalidElementId, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmWorkingRole, spec.Name + DdmWorkingSuffix, detailItems, spec, false, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmFinishedRole, spec.Name, detailItems, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
+                // Sheet parts: finished schedules that each hide the other parts' columns; the notes
+                // go on the last part only.
+                for (int index = 0; index < spec.SheetParts.Length; index++)
+                {
+                    DdmSheetPart part = spec.SheetParts[index];
+                    DdmBuildSchedule(doc, tracker, namePrompt, DdmPartRole(index + 1), part.Name, detailItems, spec, true, overrideExisting, created, updated, renamed, skipped, problems,
+                        new HashSet<string>(part.Columns), index == spec.SheetParts.Length - 1);
+                }
             }
 
             string message = $"Created {created.Count} schedule(s), updated {updated.Count}.";
@@ -269,6 +279,48 @@ namespace DesignDataManager.Schedules
                     }
                     if (field.ColumnHeading != column.Header
                         || Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 > 0.01
+                        || !DdmFormatMatches(doc, field, column.FormatOptions))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return DdmSheetPartsMatch(doc, tracker, spec);
+        }
+
+        /// <summary>
+        /// Whether every sheet part exists and shows its columns, with the database's header, width
+        /// and format, and hides the rest. A part missing or showing other columns (its breaks moved)
+        /// means the save has to be applied.
+        /// </summary>
+        private static bool DdmSheetPartsMatch(Document doc, DdmTracker tracker, DdmSchedule spec)
+        {
+            var wanted = spec.Columns.ToDictionary(column => column.Parameter);
+            for (int index = 0; index < spec.SheetParts.Length; index++)
+            {
+                DdmSheetPart part = spec.SheetParts[index];
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, DdmPartRole(index + 1)), part.Name);
+                if (schedule == null || schedule.Name != part.Name)
+                {
+                    return false;
+                }
+                var shown = new HashSet<string>(part.Columns);
+                ScheduleDefinition definition = schedule.Definition;
+                foreach (ScheduleFieldId id in definition.GetFieldOrder())
+                {
+                    ScheduleField field = definition.GetField(id);
+                    if (field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage)
+                    {
+                        continue;
+                    }
+                    string name = DdmFieldName(doc, field);
+                    if (!wanted.TryGetValue(name, out DdmColumn? column))
+                    {
+                        continue;
+                    }
+                    if (field.ColumnHeading != column.Header
+                        || Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 > 0.01
+                        || field.IsHidden != (column.Hidden || !shown.Contains(name))
                         || !DdmFormatMatches(doc, field, column.FormatOptions))
                     {
                         return false;
@@ -524,7 +576,7 @@ namespace DesignDataManager.Schedules
                     (Role: DdmModelRole, Name: DdmModelPrefix + spec.Name),
                     (Role: DdmWorkingRole, Name: spec.Name + DdmWorkingSuffix),
                     (Role: DdmFinishedRole, Name: spec.Name),
-                };
+                }.Concat(spec.SheetParts.Select((part, index) => (Role: DdmPartRole(index + 1), Name: part.Name)));
                 foreach (var (role, name) in roles)
                 {
                     ViewSchedule? schedule = DdmFindSchedule(
@@ -689,7 +741,8 @@ namespace DesignDataManager.Schedules
             var tracker = new DdmTracker(doc, DdmSchedules);
             HashSet<string> recorded = tracker.RecordedIds();
             var databaseNames = new HashSet<string>(DdmSchedules.SelectMany(
-                spec => new[] { DdmModelPrefix + spec.Name, spec.Name + DdmWorkingSuffix, spec.Name }));
+                spec => new[] { DdmModelPrefix + spec.Name, spec.Name + DdmWorkingSuffix, spec.Name }
+                    .Concat(spec.SheetParts.Select(part => part.Name))));
             var schedules = new List<object>();
             int skipped = 0;
             int columnCount = 0;
@@ -1030,7 +1083,8 @@ namespace DesignDataManager.Schedules
 
         private static void DdmBuildSchedule(
             Document doc, DdmTracker tracker, DdmNamePrompt namePrompt, string role, string viewName, ElementId categoryId, DdmSchedule spec, bool hideHiddenColumns,
-            bool overrideExisting, List<string> created, List<string> updated, List<string> renamed, List<string> skipped, List<string> problems)
+            bool overrideExisting, List<string> created, List<string> updated, List<string> renamed, List<string> skipped, List<string> problems,
+            ISet<string>? shownColumns = null, bool writeComments = true)
         {
             string key = DdmTracker.Key(spec, role);
             ViewSchedule? named = new FilteredElementCollector(doc)
@@ -1127,7 +1181,9 @@ namespace DesignDataManager.Schedules
                         }
                         field.ColumnHeading = column.Header;
                         field.GridColumnWidth = column.WidthFeet;
-                        field.IsHidden = hideHiddenColumns && column.Hidden;
+                        // A sheet part also hides the columns of the other parts.
+                        field.IsHidden = (hideHiddenColumns && column.Hidden)
+                            || (shownColumns != null && !shownColumns.Contains(column.Parameter));
                         DdmApplyFormatOptions(doc, field, column.FormatOptions);
                         try
                         {
@@ -1213,7 +1269,10 @@ namespace DesignDataManager.Schedules
                         }
                     }
 
-                    DdmWriteComments(doc, schedule, spec, viewName);
+                    if (writeComments)
+                    {
+                        DdmWriteComments(doc, schedule, spec, viewName);
+                    }
 
                     tracker.Record(key, schedule);
                     if (role == DdmFinishedRole)

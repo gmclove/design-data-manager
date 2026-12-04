@@ -346,3 +346,7 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   not in the database are left out and listed rather than added as parameters (the export can't tell a data type);
   the imported schedule keeps the `IPS_GROUP_Schedule_Name` filter, set to the elements' shared value when they
   have one. Revit filters aren't imported. Defaults chosen by Claude; the user only chose option 1.
+- **Wide schedules split into sheet parts built from the master** (user, 2026-12-04). Each part is a copy of the
+  finished schedule with the other parts' columns hidden (the user's Revit method), so rows line up; DDM keeps
+  the one master and rebuilds every part from it. Breaks are worked out from a sheet width and can be moved by
+  hand; repeated columns are per schedule (tag by default); the full schedule stays; notes on the last part.
