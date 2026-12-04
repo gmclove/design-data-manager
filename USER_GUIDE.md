@@ -6,6 +6,7 @@ Detailed instructions for using the Design Data Manager. For installation and se
 - [Main tabs and tables](#main-tabs-and-tables)
 - [Importing the Excel Master Workbook](#importing-the-excel-master-workbook)
 - [Column Widths From Revit](#column-widths-from-revit)
+- [Import Schedules From Revit](#import-schedules-from-revit)
 - [Revit Add-in](#revit-add-in)
 - [Linker ID](#linker-id)
 - [Revit Schedule Macro](#revit-schedule-macro)
@@ -143,6 +144,36 @@ Your own Revit schedules show how wide each column really needs to be. To take t
 4. Check **Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that
    already match), then **Accept Selected** and **Save**. Schedules without their own width follow the
    new default; a schedule's own width equal to it is cleared; other schedule widths stay.
+
+## Import Schedules From Revit
+
+Schedules a Revit project already has, made by hand rather than built from the database, can become
+database schedules:
+
+1. **Save** here, then in the Revit project run **ExportScheduleWidths** from the Macro Manager (the
+   same export as Column Widths From Revit; run it again if it was last run before this feature).
+2. On the Schedules tab, click **Import From Revit...**. Each Revit schedule is listed with how many of
+   its columns are in the database, its families and notes on what can't come across.
+3. Check the ones to import. To give one a different name, select it and type it in **Database Name**.
+   A name the database already has gets "(Imported)" added. Click **Import Checked**, then **Save**.
+
+Each import is a new database schedule with:
+
+- the columns that are in the database, matched by shared parameter GUID first, then by name. Columns
+  that aren't (calculated values, Revit's own parameters, parameters not in the database) are left out
+  and listed in the notes. Add them as parameters first and import again to keep them.
+- the families that are in the database, matched by name.
+- the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
+  they differ from the parameter's default; and its sorting/grouping and itemize setting.
+- its Schedule Filter: like every database schedule, it lists the elements whose
+  `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
+  value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
+  before the built schedule lists them.
+
+Revit's filters (such as Level equals L1) aren't imported; the notes list them. The Revit schedule itself
+stays as it was. Building the imported schedule makes its own three schedules; if the finished one has the
+same name as the old Revit schedule but a different category, the build leaves the old one alone and says
+so, so rename or delete the old one once the new one is right.
 
 ## Revit Add-in
 

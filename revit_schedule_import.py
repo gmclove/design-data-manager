@@ -1,0 +1,220 @@
+"""Import Schedules From Revit: make database schedules from a Revit project's own schedules.
+
+The schedules come from the files the macro's ``ExportScheduleWidths`` writes (see
+``revit_widths``; version 2 files add each schedule's sorting, itemize, families, filters and
+schedule-name values, and each column's format). Each Revit schedule chosen becomes a new database
+schedule (user, 2026-12-04: option 1, not adopting the Revit schedule in place):
+
+- Columns match catalog parameters by shared parameter GUID (a rename keeps it), then by name.
+  Columns with no match are listed and left out: a new parameter needs a data type and more that
+  the export can't tell.
+- Families match catalog families by name.
+- The schedule still filters on IPS_GROUP_Schedule_Name. When every element the Revit schedule
+  lists already has the same value, that value becomes the schedule's filter value, so the built
+  schedule lists the same elements.
+- Revit's filters (Level equals L1 and so on) aren't imported; they're listed for the person
+  importing.
+- A heading, width or format that differs from the parameter's default becomes the schedule's own.
+"""
+
+from revit_parameter_manager import Param
+from revit_widths import snap_width
+
+# How a column was matched to a catalog parameter.
+BY_GUID, BY_NAME = "GUID", "Name"
+
+
+def _key(project, name):
+    return f"{project}: {name}"
+
+
+def _match_column(catalog, column, by_guid):
+    """``(catalog column, how)`` for an exported column, or ``(None, None)``."""
+    guid = (column.get("guid") or "").lower()
+    if guid and guid in by_guid:
+        return by_guid[guid], BY_GUID
+    found = catalog.get_column(column.get("parameter") or "")
+    return (found, BY_NAME) if found is not None else (None, None)
+
+
+def _match_family(catalog, name):
+    found = catalog.get_family(name)
+    if found is not None:
+        return found
+    lowered = name.lower()
+    return next((fam for fam in catalog.families if (fam.name or "").lower() == lowered), None)
+
+
+def _width_inches(column):
+    try:
+        width = snap_width(float(column["width_feet"]) * 12)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return width if width > 0 else None
+
+
+def schedule_candidates(catalog, exports):
+    """One candidate per Revit schedule in ``exports`` (``[(path, data)]``, as
+    ``revit_widths.load_width_exports`` reads them), in project then schedule order::
+
+        {"key", "project", "name", "category", "taken", "columns", "unmatched", "families",
+         "unmatched_families", "filter_value", "itemize", "sorting", "dropped_sorts", "filters", "notes",
+         "importable"}
+
+    Each of ``columns`` is ``{"revit_name", "parameter", "matched_by", "heading", "width", "hidden",
+    "format_options"}``, ``parameter`` the catalog column's name or ``None``; ``unmatched`` lists the
+    Revit names of the columns left out. ``taken`` says a database schedule already has the name.
+    """
+    by_guid = {(param.guid or "").lower(): param for param in catalog.params if param.guid}
+    candidates = []
+    for path, data in exports:
+        project = data.get("project") or (path.stem if path is not None else "")
+        if project.endswith(".widths"):
+            project = project[: -len(".widths")]
+        for schedule in data.get("schedules", []):
+            name = (schedule.get("name") or "").strip()
+            if not name:
+                continue
+            columns, unmatched, used = [], [], set()
+            revit_to_catalog = {}
+            for column in schedule.get("columns", []):
+                revit_name = column.get("parameter") or ""
+                found, how = _match_column(catalog, column, by_guid)
+                if found is None:
+                    unmatched.append(revit_name)
+                    continue
+                if found.name in used:
+                    continue
+                used.add(found.name)
+                revit_to_catalog[revit_name] = found.name
+                columns.append({
+                    "revit_name": revit_name,
+                    "parameter": found.name,
+                    "matched_by": how,
+                    "heading": (column.get("heading") or "").strip(),
+                    "width": _width_inches(column),
+                    "hidden": bool(column.get("hidden")),
+                    "format_options": column.get("format_options"),
+                })
+
+            families, unmatched_families = [], []
+            for family_name in schedule.get("families") or []:
+                fam = _match_family(catalog, family_name)
+                if fam is None:
+                    unmatched_families.append(family_name)
+                elif fam.name not in families:
+                    families.append(fam.name)
+
+            sorting = dict(schedule.get("sorting") or {})
+            levels, dropped_sorts = [], []
+            combined = {combined.name for combined in catalog.combined_params}
+            for level in sorting.get("sort_group_fields") or []:
+                parameter = revit_to_catalog.get(level.get("parameter"))
+                if parameter is None or parameter in combined:
+                    dropped_sorts.append(level.get("parameter") or "")
+                    continue
+                levels.append(dict(level, parameter=parameter))
+            sorting["sort_group_fields"] = levels
+
+            values = [value for value in schedule.get("schedule_name_values") or [] if value]
+            filter_value = values[0] if len(values) == 1 else None
+
+            notes = []
+            if unmatched:
+                notes.append(f"{len(unmatched)} column(s) not in the database, left out: {', '.join(unmatched)}")
+            if unmatched_families:
+                notes.append(f"Families not in the database: {', '.join(unmatched_families)}")
+            if dropped_sorts:
+                notes.append(f"Sorting by left-out column(s) dropped: {', '.join(dropped_sorts)}")
+            if len(values) > 1:
+                notes.append(f"Its elements have {len(values)} different IPS_GROUP_Schedule_Name values "
+                             f"({', '.join(values)}); the schedule's name is used")
+            elif not values and schedule.get("families"):
+                notes.append("Its elements have no IPS_GROUP_Schedule_Name value yet; the schedule's name is used")
+            if schedule.get("filters"):
+                notes.append(f"Revit filters not imported: {'; '.join(schedule['filters'])}")
+            if "families" not in schedule:
+                notes.append("Exported by an older macro: no families, sorting or formats. Save the "
+                             "database and run ExportScheduleWidths again for those.")
+
+            candidates.append({
+                "key": _key(project, name),
+                "project": project,
+                "name": name,
+                "category": schedule.get("category") or "",
+                "taken": catalog.get_schedule(name) is not None,
+                "columns": columns,
+                "unmatched": unmatched,
+                "families": families,
+                "unmatched_families": unmatched_families,
+                "filter_value": filter_value,
+                "itemize": bool(schedule.get("itemize", True)),
+                "sorting": sorting,
+                "dropped_sorts": dropped_sorts,
+                "filters": list(schedule.get("filters") or []),
+                "notes": notes,
+                "importable": bool(columns),
+            })
+    return candidates
+
+
+def free_schedule_name(catalog, name):
+    """``name``, or ``name (Imported)``, ``name (Imported 2)``, ... if a schedule has it."""
+    if catalog.get_schedule(name) is None:
+        return name
+    candidate, number = f"{name} (Imported)", 2
+    while catalog.get_schedule(candidate) is not None:
+        candidate = f"{name} (Imported {number})"
+        number += 1
+    return candidate
+
+
+def import_schedule(catalog, candidate, name=None):
+    """Make a database schedule from ``candidate`` (one of ``schedule_candidates``) and return it.
+
+    ``name`` defaults to a free version of the Revit name. Columns, families, hidden columns,
+    sorting and itemize come across; a heading, width or format different from the parameter's
+    default becomes the schedule's own.
+    """
+    if not candidate["importable"]:
+        raise ValueError(f"'{candidate['name']}' has no columns that are in the database.")
+    name = (name or "").strip() or free_schedule_name(catalog, candidate["name"])
+    columns = candidate["columns"]
+    filter_value = candidate.get("filter_value")
+    schedule = catalog.add_schedule(
+        name,
+        family_names=candidate["families"],
+        field_names=[column["parameter"] for column in columns],
+        itemize=candidate.get("itemize", True),
+        filter_value=filter_value if filter_value and filter_value != name else None,
+    )
+    by_name = {param.name: param for param in schedule.params}
+    for column in columns:
+        param = by_name.get(column["parameter"])
+        if param is None:
+            continue
+        default = catalog.get_column(column["parameter"])
+        overrides = {}
+        if column["heading"] and column["heading"] != default.header_text:
+            overrides["header_text"] = column["heading"]
+        if column["width"] is not None and column["width"] != snap_width(default.grid_column_width):
+            overrides["grid_column_width"] = column["width"]
+        if overrides:
+            schedule.override_param(column["parameter"], **overrides)
+        if column["hidden"]:
+            schedule.set_field_hidden(column["parameter"], True)
+        options = column.get("format_options")
+        if options and not getattr(default, "is_combined", False):
+            options = Param._coerce_unit_format(options)
+            if options != getattr(default, "unit_format", None):
+                schedule.set_unit_format_override(column["parameter"], options)
+    sorting = candidate.get("sorting") or {}
+    schedule.set_sorting(
+        sorting.get("sort_group_fields") or [],
+        show_grand_total=sorting.get("show_grand_total", False),
+        show_grand_total_title=sorting.get("show_grand_total_title", True),
+        show_grand_total_count=sorting.get("show_grand_total_count", True),
+        grand_total_title=sorting.get("grand_total_title"),
+    )
+    schedule.validate()
+    return schedule

@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Import Schedules From Revit
+- Schedules tab: **Import From Revit...** makes database schedules from a project's own (unconnected) Revit
+  schedules (user chose option 1: import as new schedules, not adopt in place). `revit_schedule_import.py`
+  matches columns by shared parameter GUID then name, families by name; unmatched columns are left out and
+  listed. Headings, widths, hidden columns, formats, sorting and itemize come across; the filter value is the
+  elements' shared `IPS_GROUP_Schedule_Name` when they agree on one. Window: `ddm_schedule_import.py`.
+- `ExportScheduleWidths` (shared C# routine) writes version 2: per schedule itemize, sorting, families,
+  `schedule_name_values` and filters in words; per column `format_options`. Version 1 files still import
+  (columns only). The C# couldn't be compiled on Linux; build the add-in on Windows to check it.
+- Full suite on Linux: 515 passed, 3 skipped.
+
 ## 2026-12-04: Quickbase sync removed
 - Removed `quickbase_integration.py`, the toolbar's **Sync to Quickbase** button, `sync_to_quickbase`, its test,
   the USER_GUIDE note and the now-unused `requests` dependency (user). See [decisions.md](decisions.md).

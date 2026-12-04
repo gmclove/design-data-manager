@@ -4215,6 +4215,54 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
         root.destroy()
 
 
+def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_their_chosen_names(tmp_path):
+    import json
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        first, second = gui.catalog.params[0], gui.catalog.params[1]
+        fam = gui.catalog.families[0]
+        columns = [
+            {"parameter": first.name, "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": False},
+            {"parameter": second.name, "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": True},
+            {"parameter": "Not In Database", "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": False},
+        ]
+        schedules = [
+            {"name": "Revit A", "category": "Mechanical Equipment", "itemize": True, "sorting": {},
+             "families": [fam.name], "schedule_name_values": [], "filters": [], "columns": columns},
+            {"name": "Revit B", "category": "Mechanical Equipment", "itemize": True, "sorting": {},
+             "families": [], "schedule_name_values": [], "filters": [], "columns": columns},
+            {"name": "Nothing Known", "category": "Walls", "columns": [columns[2]]},
+        ]
+        (tmp_path / "Project.widths.json").write_text(json.dumps(
+            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        before = len(gui.catalog.schedules)
+
+        window = gui.open_schedule_import(tmp_path)
+
+        assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]
+        assert window.chosen == set()  # nothing starts checked
+        window.toggle("Project: Nothing Known")  # no database columns: can't be checked
+        window.toggle("Project: Revit A")
+        window.tree.selection_set("Project: Revit A")
+        root.update()
+        window.name_var.set("Fans From Revit")
+        window.rename()
+        assert window.names["Project: Revit A"] == "Fans From Revit"
+        assert window.do_import() == ["Fans From Revit"]
+
+        assert len(gui.catalog.schedules) == before + 1
+        made = gui.catalog.get_schedule("Fans From Revit")
+        assert [param.name for param in made.params] == [first.name, second.name]
+        assert made.fams == [fam] and made.hidden_field_names == {second.name}
+        assert not window.winfo_exists()
+    finally:
+        root.destroy()
+
+
 def test_schedule_builder_widths_are_entered_not_dragged(monkeypatch, tmp_path):
     # Dragging a column edge to set its width is parked (chat/parked/); widths are typed in the
     # Column Width row. A press and drag on a header edge only selects, and sets no width.

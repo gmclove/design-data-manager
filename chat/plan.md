@@ -134,6 +134,11 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
       `ExportScheduleWidths` (shared routine and macro wrapper, `WIDTHS_EXPORT_VERSION`, `widths_folder`),
       `revit_widths.py`, `ddm_widths.py`, the Parameters tab's Column Widths From Revit... button,
       `get_revit_widths_folder`, their tests and README section. Drag to resize stays.
+      Note (2026-12-04): Import Schedules From Revit also reads ExportScheduleWidths' files, so keep the export
+      (and `load_width_exports`) if only the widths review goes.
+- [ ] Needs the user, in Revit: build the add-in on Windows (the version-2 export's C# wasn't compiled on Linux),
+      Save, run ExportScheduleWidths in a project with hand-made schedules, then Schedules tab >
+      Import From Revit... and build an imported schedule.
 
 ## Revit add-in (user, 2026-11-09), branch `revit-addin` off `dev`
 A compiled C# add-in with a Design Data ribbon tab, plus the existing desktop app (which the ribbon opens).

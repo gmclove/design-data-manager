@@ -29,8 +29,10 @@ namespace DesignDataManager.Schedules
         // The version of the snapshot SendSchedules writes (read by revit_sync.py).
         private const int DdmSyncVersion = 1;
 
-        // The version of the files ExportScheduleWidths writes.
-        private const int DdmWidthsVersion = 1;
+        // The version of the files ExportScheduleWidths writes. 2 added each schedule's sorting,
+        // itemize, families, filters and schedule-name values, and each column's format, for Import
+        // Schedules From Revit; readers of version 1 ignore them.
+        private const int DdmWidthsVersion = 2;
 
         // Which of a database schedule's three Revit schedules this is, in the project's record.
         private const string DdmModelRole = "Model";
@@ -667,10 +669,16 @@ namespace DesignDataManager.Schedules
                     continue;
                 }
                 columnCount += columns.Count;
+                var elements = DdmScheduledElements(doc, view);
                 schedules.Add(new
                 {
                     name = view.Name,
                     category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
+                    itemize = view.Definition.IsItemized,
+                    sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
+                    families = elements.Families,
+                    schedule_name_values = elements.ScheduleNames,
+                    filters = DdmDescribeFilters(doc, view.Definition),
                     columns,
                 });
             }
@@ -702,10 +710,11 @@ namespace DesignDataManager.Schedules
             TaskDialog.Show(DdmTitle,
                 $"Exported the column widths of {schedules.Count} schedule(s), {columnCount} columns, to:\n{target}"
                 + $"\n\nLeft out {skipped} schedule(s) the Design Data Manager builds."
-                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab.");
+                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab, or "
+                + "Import From Revit on the Schedules tab to make database schedules of these.");
         }
 
-        /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden.</summary>
+        /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden, format.</summary>
         private static List<object> DdmDescribeWidths(Document doc, ScheduleDefinition definition)
         {
             var columns = new List<object>();
@@ -719,16 +728,114 @@ namespace DesignDataManager.Schedules
                     continue;
                 }
                 string? guid = (doc.GetElement(field.ParameterId) as SharedParameterElement)?.GuidValue.ToString();
-                columns.Add(new
+                var column = new Dictionary<string, object?>
                 {
-                    parameter = field.GetName(),
-                    guid,
-                    heading = field.ColumnHeading,
-                    width_feet = field.GridColumnWidth,
-                    hidden = field.IsHidden,
-                });
+                    ["parameter"] = field.GetName(),
+                    ["guid"] = guid,
+                    ["heading"] = field.ColumnHeading,
+                    ["width_feet"] = field.GridColumnWidth,
+                    ["hidden"] = field.IsHidden,
+                };
+                object? format = DdmReadFormatOptions(field);
+                if (format != null)
+                {
+                    column["format_options"] = format;
+                }
+                columns.Add(column);
             }
             return columns;
+        }
+
+        /// <summary>A column's own number format, or null when it uses the project's.</summary>
+        private static object? DdmReadFormatOptions(ScheduleField field)
+        {
+            try
+            {
+                FormatOptions actual = field.GetFormatOptions();
+                if (actual.UseDefault)
+                {
+                    return null;
+                }
+                ForgeTypeId? symbol = actual.GetSymbolTypeId();
+                return DdmScheduleData.FormatOptionsJson(new DdmFormatOptions(
+                    actual.GetUnitTypeId().TypeId, symbol?.TypeId, actual.Accuracy,
+                    actual.SuppressLeadingZeros, actual.SuppressTrailingZeros, actual.UseDigitGrouping));
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                // Text and other columns without units have no format to read.
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The family names of the elements a schedule lists, and their values of the schedule
+        /// filter parameter, each sorted and without repeats.
+        /// </summary>
+        private static (List<string> Families, List<string> ScheduleNames) DdmScheduledElements(Document doc, ViewSchedule view)
+        {
+            var families = new SortedSet<string>(StringComparer.Ordinal);
+            var scheduleNames = new SortedSet<string>(StringComparer.Ordinal);
+            IEnumerable<Element> elements;
+            try
+            {
+                elements = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElements();
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                // Some schedules (sheet lists, key schedules) can't list their elements this way.
+                return (new List<string>(), new List<string>());
+            }
+            foreach (Element element in elements)
+            {
+                string? family = element is FamilyInstance instance
+                    ? instance.Symbol?.FamilyName
+                    : (doc.GetElement(element.GetTypeId()) as ElementType)?.FamilyName;
+                if (!string.IsNullOrEmpty(family))
+                {
+                    families.Add(family!);
+                }
+                string? value = element.LookupParameter(DdmFilterParameter)?.AsString();
+                if (string.IsNullOrEmpty(value) && doc.GetElement(element.GetTypeId()) is ElementType type)
+                {
+                    value = type.LookupParameter(DdmFilterParameter)?.AsString();
+                }
+                if (!string.IsNullOrEmpty(value))
+                {
+                    scheduleNames.Add(value!);
+                }
+            }
+            return (families.ToList(), scheduleNames.ToList());
+        }
+
+        /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>
+        private static List<string> DdmDescribeFilters(Document doc, ScheduleDefinition definition)
+        {
+            var filters = new List<string>();
+            for (int index = 0; index < definition.GetFilterCount(); index++)
+            {
+                ScheduleFilter filter = definition.GetFilter(index);
+                ScheduleField field = definition.GetField(filter.FieldId);
+                string value = "";
+                if (filter.IsStringValue)
+                {
+                    value = filter.GetStringValue();
+                }
+                else if (filter.IsIntegerValue)
+                {
+                    value = filter.GetIntegerValue().ToString();
+                }
+                else if (filter.IsDoubleValue)
+                {
+                    value = filter.GetDoubleValue().ToString("G");
+                }
+                else if (filter.IsElementIdValue)
+                {
+                    value = doc.GetElement(filter.GetElementIdValue())?.Name ?? filter.GetElementIdValue().ToString();
+                }
+                filters.Add($"{field.GetName()} {filter.FilterType} {value}".TrimEnd());
+            }
+            return filters;
         }
 
         private static string DdmShortList(List<string> names)

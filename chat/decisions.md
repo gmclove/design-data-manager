@@ -341,3 +341,8 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   nothing was sent) and was the lowest priority. `quickbase_integration.py`, the **Sync to Quickbase** button,
   its test and the `requests` dependency are gone; recover them from git history (before the removal commit) if a
   Quickbase link is wanted again. Supersedes the "Lowest priority" Quickbase items in plan.md.
+- **Unconnected Revit schedules import as new database schedules** (user, 2026-12-04: option 1). Adopting the Revit
+  schedule in place was riskier: its category and filters don't fit the database's three-schedule design. Columns
+  not in the database are left out and listed rather than added as parameters (the export can't tell a data type);
+  the imported schedule keeps the `IPS_GROUP_Schedule_Name` filter, set to the elements' shared value when they
+  have one. Revit filters aren't imported. Defaults chosen by Claude; the user only chose option 1.

@@ -170,6 +170,9 @@ one: stay away from project parameters, and add parameters to families instead.
 - Rename All Families would now only rename 2 families: see Known issues in [plan.md](plan.md).
 - 2026-11-09: HUM fixed, Basis Of Design on all 92 schedules, family categories filled (live database; see
   [changelog.md](changelog.md)). Quickbase sync was removed on 2026-12-04 (user).
+- 2026-12-04 (dev only): Import Schedules From Revit (Schedules tab) turns hand-made Revit schedules into
+  database schedules from the ExportScheduleWidths file, now version 2. Its C# is untested: build the add-in on
+  Windows and try it in Revit (plan.md).
 - 253 tests; the heading wrap failure is fixed (the test was out of date, not the app). On this
   machine Tk sometimes fails to start in full runs, failing a random window test; rerun it alone.
   Moving off OneDrive didn't cure it (see [plan.md](plan.md)).

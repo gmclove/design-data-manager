@@ -54,6 +54,7 @@ from ddm_dropdown import SearchableCombobox
 from ddm_formula import FormulaBuilderWindows
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
+from ddm_schedule_import import ScheduleImportWindows
 from ddm_widths import WidthReviewWindows
 from formula import scan_references
 from ddm_sections import SectionWindows
@@ -1175,7 +1176,7 @@ class PlaceholderEntry(ttk.Entry):
 
 
 class DDMGUI(
-    SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows,
+    SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows,
     RevitSyncWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
@@ -2020,6 +2021,8 @@ class DDMGUI(
         elif table_name == "groups":
             ttk.Button(bar, text="Duplicate Schedule...", command=self._duplicate_selected_schedule).pack(side="right")
             ttk.Button(bar, text="Delete Schedules...", command=self._delete_selected_schedules).pack(
+                side="right", padx=(0, 6))
+            ttk.Button(bar, text="Import From Revit...", command=self.open_schedule_import).pack(
                 side="right", padx=(0, 6))
         self._search_vars[table_name] = search_var
         self._search_counts[table_name] = count

@@ -270,10 +270,12 @@ def generate_schedule_data(catalog, source_name="the database", saved_at=None):
             "notes": notes, "schedules": specs, "linker": linker_data(catalog)}
 
 
-# Shape of the files ExportScheduleWidths writes (read by revit_widths):
+# Shape of the files ExportScheduleWidths writes (read by revit_widths and revit_schedule_import):
 # {"version", "project", "exported_at", "skipped_database_schedules",
-#  "schedules": [{"name", "category", "columns": [{"parameter", "guid", "heading", "width_feet", "hidden"}]}]}
-WIDTHS_EXPORT_VERSION = 1
+#  "schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
+#                 "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}]}]}
+# Version 1 files have only name, category and columns, without format_options.
+WIDTHS_EXPORT_VERSION = 2
 
 
 # Header line that marks a file as generated, so an older copy can be found and replaced.
