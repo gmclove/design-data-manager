@@ -91,6 +91,50 @@ def sort_mark(current, column):
     return SORT_DESCENDING_MARK if current[1] else SORT_ASCENDING_MARK
 
 
+class HeaderSort:
+    """Click a header to sort a table's rows where they are: ascending, descending, then back to the
+    table's own order, with the sort mark on the heading. For tables a window fills itself (the main
+    tabs sort in ``DDMGUI._render_tree``). A window that refills its table calls ``refreshed()``
+    afterwards, so the sort stays. Rows ``pinned(item_id)`` says are pinned stay last, in their own order.
+    """
+
+    def __init__(self, tree, pinned=None):
+        self.tree = tree
+        self.sort = None
+        self.pinned = pinned or (lambda _item: False)
+        self.labels = {column: tree.heading(column, "text") for column in tree["columns"]}
+        self.own_order = list(tree.get_children())
+        for column in tree["columns"]:
+            tree.heading(column, command=lambda column=column: self.click(column))
+        tree.header_sort = self  # for tests
+
+    def click(self, column):
+        if self.sort is None:
+            self.own_order = list(self.tree.get_children())
+        self.sort = next_sort(self.sort, column)
+        self._arrange()
+
+    def refreshed(self, own_order=None):
+        """The table was refilled: its rows as inserted (or ``own_order``) are its own order now."""
+        self.own_order = list(self.tree.get_children() if own_order is None else own_order)
+        self._arrange()
+
+    def _arrange(self):
+        tree = self.tree
+        present = list(tree.get_children())
+        known = set(self.own_order)
+        order = [item for item in self.own_order if tree.exists(item)] + [item for item in present if item not in known]
+        rows = [item for item in order if not self.pinned(item)]
+        pinned = [item for item in order if self.pinned(item)]
+        if self.sort is not None:
+            column, descending = self.sort
+            rows = sorted_rows(rows, lambda item: tree.set(item, column), descending=descending)
+        for index, item in enumerate(rows + pinned):
+            tree.move(item, "", index)
+        for column, label in self.labels.items():
+            tree.heading(column, text=label + sort_mark(self.sort, column))
+
+
 class ColumnResizer:
     """Dragging an edge changes the requested column without taking width from its neighbors.
 

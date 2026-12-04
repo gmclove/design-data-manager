@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from config.app_paths import get_revit_widths_folder
 from revit_widths import apply_typical_widths, load_width_exports, typical_widths
+from table_view import HeaderSort
 
 CHECKED, UNCHECKED = "☑", "☐"
 
@@ -94,6 +95,8 @@ class WidthReviewWindows:
         scroll.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
 
+        sorter = HeaderSort(tree)
+
         def shown_rows():
             return [row for row in rows
                     if show_unchanged.get() or row["typical"] != row["current_default"]]
@@ -110,6 +113,7 @@ class WidthReviewWindows:
                     len(row["projects"]),
                     ", ".join(f"{_inches(width)} × {uses}" for width, uses in row["spread"][1:]),
                 ))
+            sorter.refreshed()
             count.configure(text=f"{len(accepted)} selected of {len(shown_rows())} shown")
             accept_button.configure(state="normal" if accepted else "disabled")
 

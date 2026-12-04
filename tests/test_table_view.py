@@ -8,6 +8,7 @@ from table_view import (
     SORT_ASCENDING_MARK,
     SORT_DESCENDING_MARK,
     ColumnResizer,
+    HeaderSort,
     fitted_width,
     next_sort,
     sorted_rows,
@@ -210,5 +211,42 @@ def test_the_edge_is_found_when_the_table_is_scrolled_sideways():
         root.update()
         scrolled = tree.xview()[0] * 600
         assert resizer.column_at_edge(400 - scrolled) == "b"
+    finally:
+        root.destroy()
+
+
+def test_header_sort_sorts_in_place_then_restores_and_keeps_pinned_rows_last():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        tree = ttk.Treeview(root, columns=("name", "size"), show="headings")
+        tree.heading("name", text="Name")
+        tree.heading("size", text="Size")
+        for item, values in (("a", ("Pump 10", "3")), ("b", ("pump 2", "")), ("c", ("Fan", "12")),
+                             ("info", ("For Information", ""))):
+            tree.insert("", "end", iid=item, values=values, tags=("information",) if item == "info" else ())
+        sorter = HeaderSort(tree, pinned=lambda item: bool(tree.item(item, "tags")))
+
+        sorter.click("name")
+        assert list(tree.get_children()) == ["c", "b", "a", "info"]
+        assert tree.heading("name", "text") == "Name" + SORT_ASCENDING_MARK
+        sorter.click("name")
+        assert list(tree.get_children()) == ["a", "b", "c", "info"]
+        assert tree.heading("name", "text") == "Name" + SORT_DESCENDING_MARK
+        sorter.click("name")
+        assert list(tree.get_children()) == ["a", "b", "c", "info"]  # the table's own order
+        assert tree.heading("name", "text") == "Name"
+
+        sorter.click("size")  # blanks last
+        assert list(tree.get_children()) == ["a", "c", "b", "info"]
+        # A refill keeps the sort, and its insertion order becomes the order to go back to.
+        tree.delete(*tree.get_children())
+        for item, values in (("x", ("X", "9")), ("y", ("Y", "1"))):
+            tree.insert("", "end", iid=item, values=values)
+        sorter.refreshed()
+        assert list(tree.get_children()) == ["y", "x"]
+        sorter.click("size")
+        sorter.click("size")
+        assert list(tree.get_children()) == ["x", "y"]
     finally:
         root.destroy()

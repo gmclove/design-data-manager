@@ -4207,6 +4207,10 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
 
         assert {row["parameter"] for row in window.rows} == {first.name, second.name}
         assert window.accepted == set()  # nothing starts selected
+        window.tree.header_sort.click("typical")
+        assert list(window.tree.get_children()) == [first.name, second.name]
+        window.tree.header_sort.click("typical")
+        assert list(window.tree.get_children()) == [second.name, first.name]
         window.toggle([second.name])
         window.accept()
         assert (first.grid_column_width, second.grid_column_width) == (1.0, 2.0)
@@ -4245,6 +4249,8 @@ def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_thei
 
         assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]
         assert window.chosen == set()  # nothing starts checked
+        window.tree.header_sort.click("revit")
+        assert list(window.tree.get_children()) == ["Project: Nothing Known", "Project: Revit A", "Project: Revit B"]
         window.toggle("Project: Nothing Known")  # no database columns: can't be checked
         window.toggle("Project: Revit A")
         window.tree.selection_set("Project: Revit A")
@@ -4325,3 +4331,27 @@ def test_database_location_opens_or_saves_the_team_database_and_remembers_it(tmp
     # Cancelling the folder picker changes nothing.
     monkeypatch.setattr(gui_module.filedialog, "askdirectory", lambda **_kw: "")
     assert other.choose_database_location() is False
+
+
+def test_schedule_notes_tables_sort_by_their_headers():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        schedule = gui.catalog.schedules[0]
+        for text in ("Bravo", "alpha", "Charlie"):
+            schedule.add_comment(text, actor="Tester", timestamp="2026-12-04T10:00:00")
+        window = gui._open_schedule_notes_window(root, schedule)
+        notes = window.notes_tree
+        texts = lambda: [notes.set(item, "note") for item in notes.get_children()]
+        assert texts() == ["Bravo", "alpha", "Charlie"]
+        notes.header_sort.click("note")
+        assert texts() == ["alpha", "Bravo", "Charlie"]
+        notes.header_sort.click("note")
+        notes.header_sort.click("note")
+        assert texts() == ["Bravo", "alpha", "Charlie"]
+        assert window.history_tree.header_sort is not None
+        window.destroy()
+    finally:
+        root.destroy()

@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from revit_schedule_import import free_schedule_name, import_schedule, schedule_candidates
 from revit_widths import load_width_exports
+from table_view import HeaderSort
 
 CHECKED, UNCHECKED = "☑", "☐"
 TITLE = "Import Schedules From Revit"
@@ -98,6 +99,7 @@ class ScheduleImportWindows:
         tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
+        sorter = HeaderSort(tree)
 
         def refresh():
             selected = tree.selection()
@@ -115,6 +117,7 @@ class ScheduleImportWindows:
                     len(candidate["families"]),
                     "; ".join(candidate["notes"]) if candidate["importable"] else "No columns in the database",
                 ))
+            sorter.refreshed()
             if selected and tree.exists(selected[0]):
                 tree.selection_set(selected[0])
             count.configure(text=f"{len(chosen)} checked of {len(candidates)}")

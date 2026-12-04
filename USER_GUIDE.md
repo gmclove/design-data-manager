@@ -27,7 +27,12 @@ every row again. Editing works the same on a filtered list.
 
 Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the main tabs:
 - **Click a column header to sort** by it: ascending, descending, then back to the table's own
-  order. Numbers sort by value, and blanks go last.
+  order. Numbers sort by value, and blanks go last. Every table works this way, in the windows too (Review Revit
+  Changes, Column Widths From Revit, Import Schedules From Revit, Schedule Notes, a combined
+  parameter's parts). Sorting only changes the view: a combined parameter's parts still join in
+  their own order, and Review Revit Changes keeps its For Information rows at the end. The Schedule
+  Builder's grid is the exception: a click on its header selects the column, and its order is the
+  Revit schedule's.
 - **Columns fit their longest entry,** up to a cap, when a database loads.
 - **Drag a column's edge to resize that column only;** the others keep their width, and the table
   scrolls sideways if needed.

@@ -180,6 +180,9 @@ def test_large_review_populates_in_batches_without_per_cell_widgets():
         assert not window.loading
         assert len(window.checks) == len(differences)
         assert len(window.diff_tree.get_children()) == len(differences)
+        window.diff_tree.header_sort.click("schedule")
+        window.diff_tree.header_sort.click("schedule")
+        assert window.diff_tree.set(window.diff_tree.get_children()[0], "schedule") == "Schedule 599"
         window.destroy()
     finally:
         root.destroy()

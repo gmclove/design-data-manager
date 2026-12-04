@@ -3,6 +3,8 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from table_view import HeaderSort
+
 
 class ScheduleNotesWindows:
     """Mixin for the Schedule Builder's ordered, history-backed schedule notes."""
@@ -40,6 +42,7 @@ class ScheduleNotesWindows:
         notes_tree.column("position", width=42, stretch=False, anchor="center")
         notes_tree.column("note", width=300)
         notes_tree.column("status", width=72, stretch=False, anchor="center")
+        notes_sorter = HeaderSort(notes_tree)
         notes_scroll = ttk.Scrollbar(notes_frame, orient="vertical", command=notes_tree.yview)
         notes_tree.configure(yscrollcommand=notes_scroll.set)
         notes_tree.grid(row=0, column=0, sticky="nsew")
@@ -58,6 +61,7 @@ class ScheduleNotesWindows:
         history_tree.column("when", width=145, stretch=False)
         history_tree.column("actor", width=110, stretch=False)
         history_tree.column("change", width=330)
+        history_sorter = HeaderSort(history_tree)
         history_scroll = ttk.Scrollbar(history_frame, orient="vertical", command=history_tree.yview)
         history_tree.configure(yscrollcommand=history_scroll.set)
         history_tree.grid(row=0, column=0, sticky="nsew")
@@ -111,6 +115,7 @@ class ScheduleNotesWindows:
                     "", "end", iid=comment["id"], values=(position, comment["text"], state),
                 )
 
+            notes_sorter.refreshed()
             if selected_id and notes_tree.exists(selected_id):
                 notes_tree.selection_set(selected_id)
                 notes_tree.focus(selected_id)
@@ -128,6 +133,7 @@ class ScheduleNotesWindows:
                         "", "end", iid=f"{comment['id']}:{index}",
                         values=(event.get("timestamp", ""), event.get("actor", ""), history_summary(event)),
                     )
+            history_sorter.refreshed()
             active = comment is not None and not comment["deleted"]
             state = "normal" if active else "disabled"
             for button in (edit_button, delete_button):

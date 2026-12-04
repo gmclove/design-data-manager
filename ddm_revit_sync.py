@@ -11,6 +11,7 @@ from tkinter import messagebox, ttk
 
 from config.app_paths import get_revit_sync_path
 from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
+from table_view import HeaderSort
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -99,6 +100,8 @@ class RevitSyncWindows:
         tree.tag_configure("information", foreground="#4b5563")
         tree.tag_configure("information_heading", background="#e5e7eb")
         tree.bind("<MouseWheel>", lambda event: tree.yview_scroll(-int(event.delta / 120), "units"))
+        # The For Information rows stay at the end, under their heading.
+        sorter = HeaderSort(tree, pinned=lambda item: bool(tree.item(item, "tags")))
 
         count_label = ttk.Label(top)
         accept_button = ttk.Button(bottom, style="Action.TButton")
@@ -233,6 +236,7 @@ class RevitSyncWindows:
                 window.after(5, populate)
                 return
 
+            sorter.refreshed([f"review-{index}" for index in range(len(render_rows))])
             state["loading"] = False
             state["bulk"] = False
             window.loading = False

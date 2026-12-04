@@ -184,6 +184,14 @@ def test_the_window_adds_one(app):
 	window.parts[:] = [dict(part, prefix=part.get('prefix', ''), suffix='', separator='') for part in TAG_PARTS]
 	window.render()
 	assert window.pattern_var.get() == 'Pattern: [Term1]-[Term2][Term3]-[Term4][Term5]'
+	# Sorting the parts by a header only changes the view: the pattern keeps their order.
+	window.tree.header_sort.click('parameter')
+	window.tree.header_sort.click('parameter')
+	assert window.tree.get_children()[0] == '4'
+	window.render()
+	assert window.tree.get_children()[0] == '4'
+	assert window.pattern_var.get() == 'Pattern: [Term1]-[Term2][Term3]-[Term4][Term5]'
+	window.tree.header_sort.click('parameter')
 	window.tree.selection_set(['4'])
 	window.update()
 	window.edit_vars['prefix'].set('.')

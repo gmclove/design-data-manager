@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Every table sorts by its headers
+- User: all tables should sort when a column header is clicked. The main tabs already did; the windows' tables
+  didn't. `HeaderSort` in `table_view.py` sorts a table's rows in place (ascending, descending, own order, with
+  the mark), and keeps the sort when the window refills it. Added to Review Revit Changes (For Information
+  rows stay last), Column Widths From Revit, Import Schedules From Revit, Schedule Notes and its history, and
+  the combined parameter window's parts (view only; the parts still combine in order).
+- Not changed: the Schedule Builder grid, where a header click selects the column (by design, table_view.py).
+- Full suite on Linux: 517 passed, 3 skipped.
+
 ## 2026-12-04: Accepted Revit widths no longer come back after a save
 - Bug (user): Review Revit Changes offered the same width changes on every open, though they'd been accepted and
   saved. Accepting a width changed on the finished schedule moved the database to it, but the `3D -` and
