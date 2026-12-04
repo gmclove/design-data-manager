@@ -40,6 +40,22 @@ one: stay away from project parameters, and add parameters to families instead.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
 ## Latest state (2026-12-04)
+- **Release 0.3.0 Beta: build and publish on Windows (user, 2026-12-04).** `dev` was merged into
+  `main` on the Linux machine and `APP_VERSION` raised to `"0.3.0 Beta"`; Linker stays off on `main`.
+  Full suite on merged `main` (Linux): 505 passed, 3 skipped. The `.exe` and add-in can't be built
+  on Linux, so on the Windows PC:
+  1. `git fetch`, `git checkout main`, `git pull`. Rerun `.conda\python.exe -m pytest -q` (the last
+     Windows full run stopped at ~85%).
+  2. Recommended first: a quick Revit check of unit formatting (see [plan.md](plan.md)), since this
+     release ships it to coworkers untested in Revit.
+  3. Build with the demo database (DEVELOPMENT.md): `& $env:LOCALAPPDATA\ddm-build\venv\Scripts\python build_exe.py`,
+     then smoke-test `dist\DesignDataManager.exe` with `$env:APPDATA` set to a scratch folder.
+  4. GitHub > Releases > Draft a new release: tag `v0.3.0` on `main`, title `Design Data Manager 0.3.0`,
+     attach `dist\DesignDataManager.exe` (exact name), keep "Set as the latest release", publish.
+     Suggested notes: "Schedule columns can now set Revit unit formatting (units, symbol, precision,
+     zero suppression, digit grouping) per parameter or per schedule column, and sync it with Revit.
+     Larger tab labels; tables stretch their last column to fill the window."
+  5. Then update this handoff and [changelog.md](changelog.md) to say 0.3.0 was released.
 - **Third machine (Linux, Claude Code):** repo at `~/code/design-data-manager`, SSH remote as gmclove,
   conda-forge env in `.conda` (`./.conda/bin/python -m pytest -q`). No Revit or Windows builds here:
   use it for Python/GUI work, tests and review; Revit checks and releases stay on Windows.
