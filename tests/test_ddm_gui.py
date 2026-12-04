@@ -2250,6 +2250,117 @@ def test_parameter_list_formula_opens_the_formula_builder_on_one_click_or_two(tm
         root.destroy()
 
 
+INCHES = {
+    "unit_type_id": "autodesk.unit.unit:inches-1.0.1",
+    "symbol_type_id": "autodesk.unit.symbol:in-1.0.1",
+    "accuracy": 0.01,
+    "suppress_trailing_zeros": True,
+}
+
+
+def test_describe_unit_format_summarizes_options():
+    from config.revit_unit_format_definitions import describe_unit_format
+
+    assert describe_unit_format("Length", None) == ""
+    assert describe_unit_format("Length", {"use_default": True}) == "Project Default"
+    assert describe_unit_format("Length", INCHES) == "Inches, in, 0.01, no trailing zeros"
+    assert describe_unit_format("Length", {"unit_type_id": "autodesk.unit.unit:inches-1.0.1", "symbol_type_id": "",
+                                           "use_digit_grouping": False}) == "Inches, no symbol, no digit grouping"
+    # A unit the list doesn't know still reads sensibly.
+    assert describe_unit_format("Text", {"unit_type_id": "autodesk.unit.unit:widgets-1.0.0"}) == "widgets"
+
+
+def test_parameter_list_unit_format_shows_a_summary_and_opens_its_editor(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.geometry("1200x800")
+    try:
+        gui = DDMGUI(root)
+        gui.notebook.select(gui.params_tab)
+        position, param = next((i, p) for i, p in enumerate(gui.catalog.params) if p.dtype == "Length")
+        param.unit_format = dict(INCHES)
+        gui.render_tables()
+        root.update()
+        tree = gui.param_tree
+        columns = gui._get_table_columns("params")
+        column = columns.index("unit_format")
+        assert " ".join(tree.heading(columns[column], "text").split()) == "Default Unit Format"  # headings wrap
+        row_id = str(position)
+        assert tree.item(row_id, "values")[column] == "Inches, in, 0.01, no trailing zeros"
+
+        tree.see(row_id)
+        root.update()
+        x, y, width, height = tree.bbox(row_id, f"#{column + 1}")
+        click = SimpleNamespace(x=x + width // 2, y=y + height // 2)
+        opened = []
+        monkeypatch.setattr(gui, "_open_param_unit_format_editor", lambda p: opened.append(p.name))
+        gui._on_tree_click(click, "params")
+        root.after(gui._single_click_delay_ms + 50, root.quit)
+        root.mainloop()
+        gui._on_tree_click(click, "params")
+        gui._on_tree_double_click(click, "params")
+        root.update()
+        assert opened == [param.name, param.name]
+        assert not [w for w in root.winfo_children()
+                    if isinstance(w, tk.Toplevel) and w.title() == "Edit Default Unit Format"]
+    finally:
+        root.destroy()
+
+
+def test_parameter_unit_format_editor_saves_the_parameter_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        param = next(p for p in gui.catalog.params if p.dtype == "Length")
+        gui._open_param_unit_format_editor(param)
+        root.update()
+        editor = find_window(root, "Parameter Unit Format")
+        combos = [w for w in descendants(editor) if isinstance(w, ttk.Combobox)]
+        combos[0].set("Inches")
+        combos[0].event_generate("<<ComboboxSelected>>")
+        root.update()
+        next(w for w in descendants(editor) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)).insert(0, "0.5")
+        find_button(editor, "Save").invoke()
+        root.update()
+        assert param.unit_format == {"unit_type_id": "autodesk.unit.unit:inches-1.0.1", "accuracy": 0.5}
+        row = gui.catalog.params.index(param)
+        column = gui._get_table_columns("params").index("unit_format")
+        assert gui.param_tree.item(str(row), "values")[column] == "Inches, 0.5"
+    finally:
+        root.destroy()
+
+
+def test_parameter_unit_format_pastes_from_a_same_type_parameter_or_clears(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        params = gui.catalog.params
+        source, target = [i for i, p in enumerate(params) if p.dtype == "Length"][:2]
+        other_type = next(i for i, p in enumerate(params) if p.dtype == "Area")
+        params[source].unit_format = dict(INCHES)
+        summary = "Inches, in, 0.01, no trailing zeros"
+
+        gui._apply_cell_value("params", target, "unit_format", summary)
+        assert params[target].unit_format == INCHES
+        assert params[target].unit_format is not params[source].unit_format
+
+        gui._apply_cell_value("params", target, "unit_format", "")
+        assert params[target].unit_format is None
+
+        gui._apply_cell_value("params", target, "unit_format", json.dumps({"use_default": True}))
+        assert params[target].unit_format == {"use_default": True}
+
+        with pytest.raises(ValueError, match="same data type"):
+            gui._apply_cell_value("params", other_type, "unit_format", summary)
+        assert params[other_type].unit_format is None
+    finally:
+        root.destroy()
+
+
 def test_override_windows_have_an_override_rules_button(tmp_path, monkeypatch):
     monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
     root = tk.Tk()

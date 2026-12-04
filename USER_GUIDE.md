@@ -111,7 +111,11 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 
 To set a column's Revit unit formatting, open **Schedule Column Settings** for a parameter column.
 **Schedule Override...** sets formatting for that column in this schedule. **Parameter Default...**
-sets the default used by schedules without an override. The editor offers units supported by Revit
+sets the default used by schedules without an override. The **Parameters** tab's **Default Unit
+Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
+click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
+into another parameter with the same data type to give it the same format. To clear a default, set
+every setting in the editor back to **Use Project Default** and clear Accuracy. The editor offers units supported by Revit
 for measurable parameter types, plus accuracy, symbol, zero suppression and digit grouping where
 available. An unset schedule override inherits the parameter default; **Use Project Default** makes
 that column use the Revit project's unit settings instead. Formatting changes made in Revit can be

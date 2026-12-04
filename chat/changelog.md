@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: Default Unit Format column on the Parameters tab
+- The Parameters tab's unit format column (was raw JSON, not editable) is now **Default Unit Format**: a short
+  summary such as `Inches, in, 0.01`, and one or two clicks open the Parameter Unit Format editor.
+- Pasting a copied summary takes the format from a parameter with the same data type; blank or the saved
+  JSON also paste. `describe_unit_format` in `config/revit_unit_format_definitions.py` makes the summary.
+- Full suite on Linux: 509 passed, 3 skipped.
+
 ## 2026-12-04: Linux machine setup, test fix, crash dump removed
 - Third machine (Linux) set up; full suite there: 505 passed, 3 skipped.
 - `test_column_and_family_changes_redraw_the_builder_in_place` no longer depends on the platform: the

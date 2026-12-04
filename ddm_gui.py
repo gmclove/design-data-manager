@@ -18,7 +18,7 @@ from tkinter import ttk, filedialog, messagebox
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_family_category_definitions import REVIT_FAMILY_CATEGORY_TABLE
 from config.revit_property_pallet_definitions import REVIT_PROPERTY_PALLET_TABLE
-from config.revit_unit_format_definitions import get_format_options_definition
+from config.revit_unit_format_definitions import describe_unit_format, get_format_options_definition
 from config.app_paths import (
     APP_VERSION,
     DEFAULT_CHECKPOINT_PATH,
@@ -1210,6 +1210,7 @@ class DDMGUI(
         "header_text_override": "Schedule Header Override",
         "grid_column_width": "Default Column Width (in)",
         "grid_column_width_override": "Schedule Width Override (in)",
+        "unit_format": "Default Unit Format",
         "dtype": "Data Type",
         "group_under": "Default Group Under",
         "formula": "Default Formula",
@@ -2135,8 +2136,9 @@ class DDMGUI(
             return
         if self._value_set_by_formula(table_name, row_id, field_name):
             return
-        if table_name == "params" and field_name == "formula":
-            # A formula is always entered in the Formula Builder, as on a single click.
+        if table_name == "params" and field_name in ("formula", "unit_format"):
+            # A formula is always entered in the Formula Builder, and a unit format in its editor,
+            # as on a single click.
             self._start_tree_cell_edit(tree, table_name, row_id, column_number)
             return
         dropdown_values = self._revit_dropdown_values(field_name)
@@ -2198,6 +2200,8 @@ class DDMGUI(
         params["instance_param"] = params["instance_param"].map(lambda value: self._attribute_text("instance_param", value))
         has_formula = params["formula"].fillna("").astype(str).str.strip() != ""
         params.loc[has_formula, "default_value"] = FORMULA_IN_USE
+        # A readable summary; click the cell for the Unit Format editor.
+        params["unit_format"] = [describe_unit_format(param.dtype, param.unit_format) for param in self.catalog.params]
         families = self.families_df
         on_schedules = {}
         for schedule in self.catalog.schedules:
@@ -2325,6 +2329,28 @@ class DDMGUI(
             param.header_text = None if value == param.name else value
         elif column_name == "grid_column_width":
             param.grid_column_width = parse_width(value)
+        elif column_name == "unit_format":
+            # Blank clears it. A copied cell pastes as its summary, so take the format from a parameter
+            # of the same data type that shows it; the saved form (JSON) also works.
+            copied = next(
+                (other.unit_format for other in self.catalog.params
+                 if other.unit_format is not None and other.dtype == param.dtype
+                 and describe_unit_format(other.dtype, other.unit_format) == value),
+                None,
+            )
+            if not value:
+                param.unit_format = None
+            elif copied is not None:
+                param.unit_format = dict(copied)
+            else:
+                try:
+                    options = json.loads(value)
+                except ValueError:
+                    raise ValueError(
+                        "Paste a unit format from a parameter with the same data type, or click the cell "
+                        "to set one in the Unit Format editor. A blank value clears it."
+                    ) from None
+                param.unit_format = Param._coerce_unit_format(options)
         elif column_name == "dtype":
             if value != param.dtype:
                 # Refuse a bad type before asking about the GUID.
@@ -3581,6 +3607,14 @@ class DDMGUI(
             schedule.set_field_hidden(parameter_name, hidden)
         self.validate_all()
 
+    def _open_param_unit_format_editor(self, param):
+        """The Unit Format editor for a parameter's default, used by schedules without an override."""
+        def save(options):
+            param.unit_format = options
+            self.validate_all()
+
+        self._open_unit_format_editor(self.root, param, param.unit_format, "Parameter Unit Format", save)
+
     def _open_unit_format_editor(
         self, parent, parameter, initial_options, title, on_save, allow_project_default=False,
     ):
@@ -4689,6 +4723,9 @@ class DDMGUI(
                 param.formula or "", save_formula, param_name=param.name,
                 context="Parameter Default Formula: used by every family and schedule unless they override it.",
             )
+            return
+        if table_name == "params" and field_name == "unit_format":
+            self._open_param_unit_format_editor(self.catalog.params[int(row_id)])
             return
         bbox = tree.bbox(row_id, f"#{column_number + 1}")
         if not bbox:
