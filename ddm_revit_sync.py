@@ -11,7 +11,7 @@ from tkinter import messagebox, ttk
 
 from config.app_paths import get_revit_sync_path
 from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
-from table_view import HeaderSort
+from table_view import CheckTable, check_mark
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -73,35 +73,17 @@ class RevitSyncWindows:
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=10, pady=(6, 10))
 
-        body = ttk.Frame(window)
-        body.pack(fill="both", expand=True, padx=10)
-        columns = ("accept", "schedule", "change", "database", "revit", "details")
-        tree = ttk.Treeview(body, columns=columns, show="headings", selectmode="browse")
-        headings = {
-            "accept": "Accept",
-            "schedule": "Schedule",
-            "change": "Change",
-            "database": "Database Value",
-            "revit": "Revit Value",
-            "details": "Details",
-        }
-        widths = {"accept": 64, "schedule": 190, "change": 190, "database": 200, "revit": 200, "details": 300}
-        for column in columns:
-            tree.heading(column, text=headings[column])
-            tree.column(column, width=widths[column], minwidth=60, stretch=column == "details")
-        vertical_scroll = ttk.Scrollbar(body, orient="vertical", command=tree.yview)
-        horizontal_scroll = ttk.Scrollbar(body, orient="horizontal", command=tree.xview)
-        tree.configure(yscrollcommand=vertical_scroll.set, xscrollcommand=horizontal_scroll.set)
-        tree.grid(row=0, column=0, sticky="nsew")
-        vertical_scroll.grid(row=0, column=1, sticky="ns")
-        horizontal_scroll.grid(row=1, column=0, sticky="ew")
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
+        # The For Information rows stay at the end, under their heading, however the table is sorted.
+        table = CheckTable(window, [
+            ("accept", "Accept", 64), ("schedule", "Schedule", 190), ("change", "Change", 190),
+            ("database", "Database Value", 200), ("revit", "Revit Value", 200), ("details", "Details", 300),
+        ], on_toggle=lambda items: toggle(items), selectmode="browse", horizontal=True, stretch="details",
+            pinned=lambda item: bool(table.tree.item(item, "tags")))
+        table.frame.pack(fill="both", expand=True, padx=10)
+        tree = table.tree
         tree.tag_configure("information", foreground="#4b5563")
         tree.tag_configure("information_heading", background="#e5e7eb")
         tree.bind("<MouseWheel>", lambda event: tree.yview_scroll(-int(event.delta / 120), "units"))
-        # The For Information rows stay at the end, under their heading.
-        sorter = HeaderSort(tree, pinned=lambda item: bool(tree.item(item, "tags")))
 
         count_label = ttk.Label(top)
         accept_button = ttk.Button(bottom, style="Action.TButton")
@@ -135,7 +117,7 @@ class RevitSyncWindows:
                 for other_var in exclusive_variables[current.exclusive_group]:
                     if other_var is not current_var:
                         other_var.set(False)
-            tree.set(item_id, "accept", "[x]" if current_var.get() else "[ ]")
+            table.set_mark(item_id, current_var.get())
             if not state["bulk"]:
                 update_count()
 
@@ -168,26 +150,12 @@ class RevitSyncWindows:
         ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
         count_label.configure(text=f"Loading 0 of {len(render_rows)} rows...")
 
-        def toggle_check(event):
+        def toggle(items):
             if state["loading"]:
-                return "break"
-            item_id = tree.identify_row(event.y)
-            if tree.identify_column(event.x) == "#1" and item_id in row_variables:
-                var = row_variables[item_id]
-                var.set(not var.get())
-                return "break"
-            return None
-
-        def toggle_focused(_event):
-            item_id = tree.focus()
-            if not state["loading"] and item_id in row_variables:
-                var = row_variables[item_id]
-                var.set(not var.get())
-                return "break"
-            return None
-
-        tree.bind("<Button-1>", toggle_check)
-        tree.bind("<space>", toggle_focused)
+                return
+            for item_id in items:
+                if item_id in row_variables:
+                    row_variables[item_id].set(not row_variables[item_id].get())
 
         def add_row(row, index):
             item_id = f"review-{index}"
@@ -206,7 +174,7 @@ class RevitSyncWindows:
                         ),
                 )
                 values = (
-                    "[ ]", difference.schedule_name, difference.change, difference.database_value,
+                    check_mark(False), difference.schedule_name, difference.change, difference.database_value,
                     difference.revit_value, difference.note,
                 )
                 tree.insert("", "end", iid=item_id, values=values)
@@ -236,7 +204,7 @@ class RevitSyncWindows:
                 window.after(5, populate)
                 return
 
-            sorter.refreshed([f"review-{index}" for index in range(len(render_rows))])
+            table.sorter.refreshed([f"review-{index}" for index in range(len(render_rows))])
             state["loading"] = False
             state["bulk"] = False
             window.loading = False

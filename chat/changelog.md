@@ -2,6 +2,26 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Digit grouping on by default
+- User: every number should use digit grouping by default. `column_format_options` (revit_schedule_macro_generator)
+  adds `use_digit_grouping: true` on the way to Revit for columns whose data type has Revit unit formats, unless
+  their format sets digit grouping or asks for the project's settings (`use_default`). The database is unchanged;
+  `DEFAULT_DIGIT_GROUPING` switches it. The unit format editor's unset choice for it reads "Default (On)".
+- Revit gets a format on every number column now (project units, digit grouping on). Projects built before show
+  these as database-side changes until the next save and apply.
+
+## 2026-12-07: Consolidation #2 and #3
+- #2 (add-in, C# not compiled on Linux): `DdmRoles(spec)` lists a schedule's Revit schedules (model, working,
+  finished, sheet parts) for the five places that listed them; `DdmIsCalculated(field)` for the six "skip
+  calculated columns" checks; `DdmColumnSettingsMatch` for the three header/width/format checks;
+  `DdmSnapshotFormatOptions` reuses `DdmReadFormatOptions`.
+- #3: `table_view.CheckTable` (table, scrollbars, header sorting, check column toggled by click or Space,
+  ☑/☐ marks) and `select_bar` (Select All, Deselect All, count). Column Widths From Revit, Import Schedules From
+  Revit and Review Revit Changes use them; Review now shows ☑ like the others instead of [x]. The section
+  pickers stay as they are (rich rows, not a table).
+- #4 (part): the export-folder prompt is `_choose_revit_exports`, shared by the two Revit-export windows.
+- Full suite on Linux (with digit grouping): 530 passed, 3 skipped.
+
 ## 2026-12-07: The macro reads the same schedules data as the add-in (consolidation #1)
 - Bug fixed: the macro got its own C# copy of the schedule specs (`_spec_source` and helpers, about 90 lines),
   which never passed unit formats, so macro-built schedules ignored them. Now `generate_schedule_macro_source`

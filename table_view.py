@@ -135,6 +135,77 @@ class HeaderSort:
             tree.heading(column, text=label + sort_mark(self.sort, column))
 
 
+CHECKED, UNCHECKED = "☑", "☐"
+
+
+def check_mark(checked):
+    return CHECKED if checked else UNCHECKED
+
+
+class CheckTable:
+    """A table whose first column is a check box, for windows that pick rows to act on (Column Widths
+    From Revit, Import Schedules From Revit, Review Revit Changes). It builds the table with its
+    scrollbars and header sorting (``HeaderSort``); a click on a row's check cell calls
+    ``on_toggle([item_id])``, and Space calls it with the selected rows. The window keeps what is checked and draws the mark with
+    ``set_mark``. ``columns`` is ``[(id, heading, width)]`` (or with an anchor after the width), the
+    check column first.
+    """
+
+    def __init__(self, parent, columns, on_toggle, selectmode="extended", horizontal=False, pinned=None,
+                 stretch=None):
+        self.frame = ttk.Frame(parent)
+        ids = tuple(column[0] for column in columns)
+        self.check_column = ids[0]
+        self.tree = ttk.Treeview(self.frame, columns=ids, show="headings", selectmode=selectmode)
+        for column, heading, width, *anchor in columns:
+            self.tree.heading(column, text=heading)
+            self.tree.column(column, width=width, minwidth=60,
+                             anchor=anchor[0] if anchor else ("center" if column == ids[0] else "w"),
+                             stretch=stretch is None or column == stretch)
+        vertical = ttk.Scrollbar(self.frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vertical.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        if horizontal:
+            across = ttk.Scrollbar(self.frame, orient="horizontal", command=self.tree.xview)
+            self.tree.configure(xscrollcommand=across.set)
+            across.grid(row=1, column=0, sticky="ew")
+        self.frame.rowconfigure(0, weight=1)
+        self.frame.columnconfigure(0, weight=1)
+        self.sorter = HeaderSort(self.tree, pinned=pinned)
+        self.on_toggle = on_toggle
+        self.tree.bind("<Button-1>", self._on_click)
+        self.tree.bind("<space>", self._on_space)
+
+    def set_mark(self, item, checked):
+        self.tree.set(item, self.check_column, check_mark(checked))
+
+    def _on_click(self, event):
+        if self.tree.identify_region(event.x, event.y) != "cell" or self.tree.identify_column(event.x) != "#1":
+            return None
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return None
+        self.on_toggle([item])
+        return "break"
+
+    def _on_space(self, _event):
+        items = list(self.tree.selection()) or ([self.tree.focus()] if self.tree.focus() else [])
+        if items:
+            self.on_toggle(items)
+        return "break"
+
+
+def select_bar(parent, select_all, deselect_all):
+    """Select All and Deselect All buttons with a count label after them; returns ``(frame, count)``."""
+    frame = ttk.Frame(parent)
+    ttk.Button(frame, text="Select All", command=select_all).pack(side="left")
+    ttk.Button(frame, text="Deselect All", command=deselect_all).pack(side="left", padx=(6, 0))
+    count = ttk.Label(frame, text="")
+    count.pack(side="left", padx=(12, 0))
+    return frame, count
+
+
 class ColumnResizer:
     """Dragging an edge changes the requested column without taking width from its neighbors.
 

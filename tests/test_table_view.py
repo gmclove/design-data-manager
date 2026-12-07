@@ -7,10 +7,14 @@ from table_view import (
     DEFAULT_TABLE_VIEW,
     SORT_ASCENDING_MARK,
     SORT_DESCENDING_MARK,
+    CHECKED,
+    UNCHECKED,
+    CheckTable,
     ColumnResizer,
     HeaderSort,
     fitted_width,
     next_sort,
+    select_bar,
     sorted_rows,
     tree_body_font,
 )
@@ -248,5 +252,35 @@ def test_header_sort_sorts_in_place_then_restores_and_keeps_pinned_rows_last():
         sorter.click("size")
         sorter.click("size")
         assert list(tree.get_children()) == ["x", "y"]
+    finally:
+        root.destroy()
+
+
+def test_check_table_toggles_by_space_on_the_selection_and_shares_the_select_bar():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        toggled = []
+        table = CheckTable(root, [("pick", "Pick", 60), ("name", "Name", 120), ("size", "Size", 60, "center")],
+                           on_toggle=toggled.append)
+        for item in ("a", "b", "c"):
+            table.tree.insert("", "end", iid=item, values=(UNCHECKED, item.upper(), ""))
+        assert str(table.tree.column("size", "anchor")) == "center" and str(table.tree.column("name", "anchor")) == "w"
+        table.tree.selection_set(["a", "c"])
+        table._on_space(None)
+        assert toggled == [["a", "c"]]
+        table.set_mark("a", True)
+        assert table.tree.set("a", "pick") == CHECKED
+        table.tree.header_sort.click("name")
+        table.tree.header_sort.click("name")
+        assert list(table.tree.get_children()) == ["c", "b", "a"]
+
+        calls = []
+        frame, count = select_bar(root, lambda: calls.append("all"), lambda: calls.append("none"))
+        buttons = [child for child in frame.winfo_children() if isinstance(child, ttk.Button)]
+        assert [button.cget("text") for button in buttons] == ["Select All", "Deselect All"]
+        for button in buttons:
+            button.invoke()
+        assert calls == ["all", "none"] and isinstance(count, ttk.Label)
     finally:
         root.destroy()

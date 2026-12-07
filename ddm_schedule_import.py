@@ -5,14 +5,10 @@ The schedules come from the files the macro's ``ExportScheduleWidths`` writes (s
 """
 
 import tkinter as tk
-from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
 from revit_schedule_import import free_schedule_name, import_schedule, schedule_candidates
-from revit_widths import load_width_exports
-from table_view import HeaderSort
-
-CHECKED, UNCHECKED = "☑", "☐"
+from table_view import CheckTable, check_mark, select_bar
 TITLE = "Import Schedules From Revit"
 
 
@@ -22,29 +18,10 @@ class ScheduleImportWindows:
     def open_schedule_import(self, folder=None):
         """Import From Revit...: read the exports in ``folder`` (by default the ``revit-widths``
         folder next to the database) and open the import window."""
-        parent = getattr(self, "root", None)
-        folder = Path(folder) if folder else self._revit_widths_folder()
-        if not folder.is_dir() or not any(folder.glob("*.widths.json")):
-            if not messagebox.askyesno(
-                TITLE,
-                f"No schedule exports in:\n{folder}\n\n"
-                "To make them: Save here (it installs the macro), then in each Revit project run "
-                "ExportScheduleWidths from the Macro Manager.\n\nChoose another folder?",
-                parent=parent,
-            ):
-                return None
-            chosen = filedialog.askdirectory(parent=parent, title="Folder With Schedule Exports")
-            if not chosen:
-                return None
-            folder = Path(chosen)
-        exports, problems = load_width_exports(folder)
-        if problems:
-            messagebox.showwarning(
-                TITLE, "Couldn't read:\n" + "\n".join(f"{path.name}: {error}" for path, error in problems),
-                parent=parent,
-            )
-        if not exports:
+        found = self._choose_revit_exports(TITLE, "schedule exports", folder)
+        if found is None:
             return None
+        exports, folder = found
         return self._schedule_import_window(exports, folder)
 
     def _schedule_import_window(self, exports, folder):
@@ -84,22 +61,14 @@ class ScheduleImportWindows:
 
         controls = ttk.Frame(window)
         controls.pack(fill="x", padx=12, pady=(4, 4))
-        count = ttk.Label(controls, text="")
 
-        box = ttk.Frame(window)
-        box.pack(fill="both", expand=True, padx=12)
-        columns = ("import", "project", "revit", "name", "category", "columns", "families", "notes")
-        headings = ("Import", "Project", "Revit Schedule", "Database Name", "Category", "Columns",
-                    "Families", "Notes")
-        tree = ttk.Treeview(box, columns=columns, show="headings", selectmode="browse")
-        for column, heading, width in zip(columns, headings, (60, 150, 220, 220, 150, 80, 70, 300)):
-            tree.heading(column, text=heading)
-            tree.column(column, width=width, anchor="center" if column in ("import", "columns", "families") else "w")
-        scroll = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-        sorter = HeaderSort(tree)
+        table = CheckTable(window, [
+            ("import", "Import", 60), ("project", "Project", 150), ("revit", "Revit Schedule", 220),
+            ("name", "Database Name", 220), ("category", "Category", 150), ("columns", "Columns", 80, "center"),
+            ("families", "Families", 70, "center"), ("notes", "Notes", 300),
+        ], on_toggle=lambda keys: [toggle(key) for key in keys], selectmode="browse")
+        table.frame.pack(fill="both", expand=True, padx=12)
+        tree = table.tree
 
         def refresh():
             selected = tree.selection()
@@ -108,7 +77,7 @@ class ScheduleImportWindows:
                 key = candidate["key"]
                 total = len(candidate["columns"]) + len(candidate["unmatched"])
                 tree.insert("", "end", iid=key, values=(
-                    (CHECKED if key in chosen else UNCHECKED) if candidate["importable"] else "",
+                    check_mark(key in chosen) if candidate["importable"] else "",
                     candidate["project"],
                     candidate["name"],
                     names[key],
@@ -117,7 +86,7 @@ class ScheduleImportWindows:
                     len(candidate["families"]),
                     "; ".join(candidate["notes"]) if candidate["importable"] else "No columns in the database",
                 ))
-            sorter.refreshed()
+            table.sorter.refreshed()
             if selected and tree.exists(selected[0]):
                 tree.selection_set(selected[0])
             count.configure(text=f"{len(chosen)} checked of {len(candidates)}")
@@ -128,14 +97,6 @@ class ScheduleImportWindows:
                 return
             chosen.symmetric_difference_update({key})
             refresh()
-
-        def on_click(event):
-            if tree.identify_region(event.x, event.y) == "cell" and tree.identify_column(event.x) == "#1":
-                row = tree.identify_row(event.y)
-                if row:
-                    toggle(row)
-                    return "break"
-            return None
 
         def on_select(_event=None):
             selection = tree.selection()
@@ -187,14 +148,11 @@ class ScheduleImportWindows:
             window.destroy()
             return made
 
-        tree.bind("<Button-1>", on_click)
         tree.bind("<<TreeviewSelect>>", on_select)
-        tree.bind("<space>", lambda _event: (toggle(tree.selection()[0]) if tree.selection() else None, "break")[1])
         name_entry.bind("<Return>", rename)
         name_entry.bind("<FocusOut>", rename)
-        ttk.Button(controls, text="Select All", command=select_all).pack(side="left")
-        ttk.Button(controls, text="Deselect All", command=deselect_all).pack(side="left", padx=(6, 0))
-        count.pack(side="left", padx=(12, 0))
+        picks, count = select_bar(controls, select_all, deselect_all)
+        picks.pack(side="left")
         import_button = ttk.Button(bottom, text="Import Checked", command=do_import, style="Action.TButton")
         import_button.pack(side="right")
         ttk.Button(bottom, text="Close", command=window.destroy).pack(side="right", padx=(0, 6))
