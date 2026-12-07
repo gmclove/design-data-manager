@@ -178,6 +178,8 @@ one: stay away from project parameters, and add parameters to families instead.
   Moving off OneDrive didn't cure it (see [plan.md](plan.md)).
 - Schedule tracking within a project added (uncommitted): see [changelog.md](changelog.md). The
   rename prompt's four options are my reading of the user's request; confirm them.
+- The Schedule Builder lives in `ddm_schedule_builder.py` (a mixin) and its grid in `ddm_override_table.py`
+  (2026-12-07); ddm_gui.py holds the main window, tables, files and the shared helpers.
 - Tables share `DEFAULT_TABLE_VIEW` in `table_view.py`. Storing a template is possible future work
   (see [plan.md](plan.md)).
 - Top priority is still the real Revit run of the schedule macro, which needs the user.

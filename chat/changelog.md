@@ -2,6 +2,16 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Schedule Builder moved out of ddm_gui.py (consolidation #6)
+- Pure move, no behaviour change. `ddm_override_table.py`: the grid (`OverrideTable`), `PlaceholderEntry`,
+  `_wrap_text_segment`, `PROJECT_UNITS`. `ddm_schedule_builder.py`: `ScheduleBuilderWindows` mixin with the
+  Schedule Builder window and its held edits (Apply/Discard), column/family/header-group editing, Schedule
+  Settings, Sorting/Grouping and the unit format editor (also used by the Parameters tab). ddm_gui.py went from
+  5,814 to 3,413 lines and re-exports `OverrideTable` and `PlaceholderEntry` for the tests.
+- Kept in ddm_gui: `_fit_window` and `_pick_names` (used everywhere), delete and duplicate flows, the main
+  tables, default value rows (shared with the family window), files and updates.
+- Full suite on Linux: 530 passed, 3 skipped.
+
 ## 2026-12-07: Digit grouping on by default
 - User: every number should use digit grouping by default. `column_format_options` (revit_schedule_macro_generator)
   adds `use_digit_grouping: true` on the way to Revit for columns whose data type has Revit unit formats, unless

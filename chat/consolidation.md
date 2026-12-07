@@ -1,7 +1,7 @@
 # Consolidation review (2026-12-04)
 
 A review of repeated code and chances to consolidate, saved for later (user, 2026-12-04). Items 1-3
-are done, 4 half; the rest isn't yet. Suggested order: 1, then 2 and 3, then 6; 5 needs the user's decision first. About 21,400 lines
+and 6 are done, 4 half; the rest isn't yet. Suggested order: 1, then 2 and 3, then 6; 5 needs the user's decision first. About 21,400 lines
 at the time (Python app and C# add-in).
 
 1. **Done 2026-12-07.** **The schedule data reaches Revit two ways, and the macro's copy has drifted (a bug).** The add-in reads
@@ -26,7 +26,7 @@ at the time (Python app and C# add-in).
    readable CSV (`ddm_tables.py`, 723 lines) is a second full copy of the format that can also be opened as a
    database, and it already lacks schedule notes and sheet parts. Needs the user: make the CSV export-only, or
    generate it from the JSON.
-6. **`ddm_gui.py` is 5,743 lines, 345 methods.** Largest: `OverrideTable` (~920 lines), `_open_schedule_window`
+6. **Done 2026-12-07** (ddm_gui.py 5,814 -> 3,413 lines). **`ddm_gui.py` is 5,743 lines, 345 methods.** Largest: `OverrideTable` (~920 lines), `_open_schedule_window`
    (387), `_open_unit_format_editor` (178), `_open_sorting_window` (155). Move the Schedule Builder into its own
    module (as the other windows' mixins are); a pure move, low risk.
 7. **Minor**: the three delete flows (parameters, families, schedules) share most of their steps; window setup
