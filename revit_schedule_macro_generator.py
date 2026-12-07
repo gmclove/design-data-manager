@@ -327,7 +327,7 @@ namespace /*NAMESPACE*/
             /*DATA*/
         };
 
-        private static readonly DdmScheduleData DdmData = DdmScheduleData.Parse(string.Join("\n", DdmDataLines));
+        private static readonly DdmScheduleData DdmData = DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
         private static string[] DdmGeneratorNotes => DdmData.Notes;
         private static DdmSchedule[] DdmSchedules => DdmData.Schedules;
 

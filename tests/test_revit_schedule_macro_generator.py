@@ -445,3 +445,17 @@ def test_number_columns_use_digit_grouping_unless_their_format_says_otherwise():
     assert formats()["Count"] == {"use_digit_grouping": True}
     # The database itself is unchanged: the default is applied on the way to Revit.
     assert catalog.get_param("Count").unit_format is None and schedule.unit_format_overrides == {}
+
+
+def test_no_string_in_the_generated_macro_runs_onto_the_next_line():
+    """C# strings can't span lines ("Newline in constant"): the template is a Python string, so a C# "\\n"
+    in it must be written "\\\\n" (2026-12-07: the macro's Join("\\n", ...) came out as a real line break)."""
+    import re
+
+    source = generate_schedule_macro_source(make_catalog(), source_name='C:\\db "x".ddm.json')
+    assert 'string.Join("\\n", DdmDataLines)' in source
+    for number, line in enumerate(source.split("\n"), 1):
+        code = re.sub(r"'(\\.|[^'\\])'", "", re.sub(r'\\.', "", line))  # escapes and char literals
+        if code.strip().startswith("//"):
+            continue
+        assert code.count('"') % 2 == 0, f"line {number} leaves a string open: {line!r}"

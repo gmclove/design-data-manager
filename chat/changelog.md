@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Fix: the generated macro didn't build ("Newline in constant")
+- Reported from George's GLoveMacros module (Revit 2025), via the Revit Helpers session: the macro template is an
+  ordinary Python string, so 69465cd's `string.Join("\n", DdmDataLines)` reached the .cs file as a real line
+  break inside a C# string. Now written `\\n` in the template. The compile-against-Revit test would have caught it
+  but is skipped on Linux; `test_no_string_in_the_generated_macro_runs_onto_the_next_line` now checks every
+  generated line for an open string. After updating, Save in DDM to rewrite the macro, then rebuild the module.
+
 ## 2026-12-07: Bigger check boxes in tables
 - User: the ☑/☐ marks in tables were barely readable. `CheckTable` now draws its boxes as 18 px images
   (`check_box_image`, `CHECK_BOX_SIZE`) in the table's tree column, with taller rows in those tables only
