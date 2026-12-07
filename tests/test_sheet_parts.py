@@ -138,7 +138,9 @@ def test_sheet_parts_window_moves_a_break_and_saves(catalog):
         assert window.state["width"] is None and "Not split" in window.summary.cget("text")
         window.width_var.set("7")
         window.refresh()
-        assert window.tree.set("C", "part") == "2" and window.tree.set("Equipment Tag", "part") == "All"
+        assert window.tree.set("C", "part") == "B" and window.tree.set("Equipment Tag", "part") == "All"
+        assert window.tree.set("C", "starts") == "Starts PART B" and window.tree.set("A", "starts") == ""
+        assert window.table.is_marked("Equipment Tag") and not window.table.is_marked("A")
         window.toggle_break("C")  # join C onto part 1
         assert window.state["breaks"] == ["E"]
         window.toggle_repeat("A")

@@ -7,8 +7,7 @@ from table_view import (
     DEFAULT_TABLE_VIEW,
     SORT_ASCENDING_MARK,
     SORT_DESCENDING_MARK,
-    CHECKED,
-    UNCHECKED,
+    CHECK_BOX_SIZE,
     CheckTable,
     ColumnResizer,
     HeaderSort,
@@ -264,13 +263,19 @@ def test_check_table_toggles_by_space_on_the_selection_and_shares_the_select_bar
         table = CheckTable(root, [("pick", "Pick", 60), ("name", "Name", 120), ("size", "Size", 60, "center")],
                            on_toggle=toggled.append)
         for item in ("a", "b", "c"):
-            table.tree.insert("", "end", iid=item, values=(UNCHECKED, item.upper(), ""))
+            table.insert(item, False, (item.upper(), ""))
+        table.insert("none", None, ("Z", ""))  # a row that can't be checked has no box
         assert str(table.tree.column("size", "anchor")) == "center" and str(table.tree.column("name", "anchor")) == "w"
+        # The box is an image big enough to read, in the table's first (tree) column.
+        assert table.tree.heading("#0", "text") == "Pick"
+        assert table.images[True].width() == table.images[True].height() == CHECK_BOX_SIZE >= 16
+        assert table.tree.item("none", "image") == ""
+        table.tree.delete("none")
         table.tree.selection_set(["a", "c"])
         table._on_space(None)
         assert toggled == [["a", "c"]]
         table.set_mark("a", True)
-        assert table.tree.set("a", "pick") == CHECKED
+        assert table.is_marked("a") and not table.is_marked("b")
         table.tree.header_sort.click("name")
         table.tree.header_sort.click("name")
         assert list(table.tree.get_children()) == ["c", "b", "a"]

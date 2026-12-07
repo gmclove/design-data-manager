@@ -9,9 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from revit_schedule_macro_generator import sheet_part_letter
-from table_view import HeaderSort
-
-CHECKED, UNCHECKED = "☑", "☐"
+from table_view import CheckTable
 TITLE = "Sheet Parts"
 
 
@@ -73,22 +71,16 @@ class SheetPartsWindows:
         summary = ttk.Label(window, text="", justify="left", wraplength=760)
         summary.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
 
-        box = ttk.Frame(window)
-        box.pack(fill="both", expand=True, padx=12)
-        tree_columns = ("repeat", "column", "width", "part", "starts")
-        headings = ("Repeat on Every Part", "Column", "Width (in)", "Part", "Starts a Part")
-        tree = ttk.Treeview(box, columns=tree_columns, show="headings", selectmode="browse")
-        for column, heading, width in zip(tree_columns, headings, (150, 280, 90, 60, 110)):
-            tree.heading(column, text=heading)
-            tree.column(column, width=width, anchor="w" if column == "column" else "center")
-        scroll = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-        sorter = HeaderSort(tree)
+        # Repeat on Every Part is the check box column; Starts a Part says which part a column starts.
+        table = CheckTable(window, [
+            ("repeat", "Repeat on Every Part", 150), ("column", "Column", 280), ("width", "Width (in)", 90, "center"),
+            ("part", "Part", 60, "center"), ("starts", "Starts a Part (Click)", 150, "center"),
+        ], on_toggle=lambda names: [toggle_repeat(name) for name in names], selectmode="browse", stretch="column")
+        table.frame.pack(fill="both", expand=True, padx=12)
+        tree, sorter = table.tree, table.sorter
         ttk.Label(window, foreground="#6b7280", text=(
-            "Click Repeat to show a column on every part; click Starts a Part to move a break "
-            "(Recalculate Breaks From Width undoes moves)."
+            "Tick Repeat to show a column on every part; click a column's Starts a Part cell to start a part "
+            "there, or click it again to undo (Recalculate Breaks From Width undoes all moves)."
         )).pack(anchor="w", padx=12, pady=(4, 0))
 
         def read_width():
@@ -117,12 +109,12 @@ class SheetPartsWindows:
             tree.delete(*tree.get_children())
             for name, column_width in columns:
                 repeated = name in state["repeat"]
-                tree.insert("", "end", iid=name, values=(
-                    CHECKED if repeated else UNCHECKED,
+                part = part_of.get(name, 1 if width is not None else None)
+                table.insert(name, repeated, (
                     name,
                     _inches(column_width),
-                    "All" if repeated and parts else part_of.get(name, 1 if width is not None else ""),
-                    "" if repeated or width is None else (CHECKED if name in breaks else UNCHECKED),
+                    "All" if repeated and parts else ("" if part is None else sheet_part_letter(part)),
+                    f"Starts PART {sheet_part_letter(part)}" if not repeated and name in breaks and part else "",
                 ))
             sorter.refreshed()
             if selected and tree.exists(selected[0]):
@@ -167,19 +159,14 @@ class SheetPartsWindows:
             refresh()
 
         def on_click(event):
-            if tree.identify_region(event.x, event.y) != "cell":
+            # The check box column is the table's (CheckTable); this handles Starts a Part.
+            if tree.identify_region(event.x, event.y) != "cell" or tree.identify_column(event.x) != "#4":
                 return None
             row = tree.identify_row(event.y)
-            column = tree.identify_column(event.x)
             if not row:
                 return None
-            if column == "#1":
-                toggle_repeat(row)
-                return "break"
-            if column == "#5":
-                toggle_break(row)
-                return "break"
-            return None
+            toggle_break(row)
+            return "break"
 
         def ok():
             width = read_width()
@@ -192,7 +179,7 @@ class SheetPartsWindows:
                 on_saved()
             return True
 
-        tree.bind("<Button-1>", on_click)
+        tree.bind("<Button-1>", on_click, add="+")
         width_entry.bind("<KeyRelease>", refresh)
         width_entry.bind("<FocusOut>", refresh)
         recalc_button.configure(command=recalculate)
@@ -203,7 +190,7 @@ class SheetPartsWindows:
         self._fit_window(window, bottom, "820x600", margin=24)
 
         # For tests.
-        window.tree, window.width_var, window.state, window.summary = tree, width_var, state, summary
+        window.tree, window.table, window.width_var, window.state, window.summary = tree, table, width_var, state, summary
         window.refresh, window.toggle_repeat, window.toggle_break = refresh, toggle_repeat, toggle_break
         window.recalculate, window.ok = recalculate, ok
         return window

@@ -11,7 +11,7 @@ from tkinter import messagebox, ttk
 
 from config.app_paths import get_revit_sync_path
 from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
-from table_view import CheckTable, check_mark
+from table_view import CheckTable
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -173,23 +173,15 @@ class RevitSyncWindows:
                             current=current, current_var=current_var, item_id=current_item,
                         ),
                 )
-                values = (
-                    check_mark(False), difference.schedule_name, difference.change, difference.database_value,
+                table.insert(item_id, False, (
+                    difference.schedule_name, difference.change, difference.database_value,
                     difference.revit_value, difference.note,
-                )
-                tree.insert("", "end", iid=item_id, values=values)
+                ))
             elif row[0] == "information_heading":
-                tree.insert(
-                    "", "end", iid=item_id, values=("", "", row[1], "", "", ""),
-                    tags=("information_heading",),
-                )
+                table.insert(item_id, None, ("", row[1], "", "", ""), tags=("information_heading",))
             else:
                 _, note, names = row
-                tree.insert(
-                    "", "end", iid=item_id,
-                    values=("", "For Information", note, "", "", names),
-                    tags=("information",),
-                )
+                table.insert(item_id, None, ("For Information", note, "", "", names), tags=("information",))
 
         def populate():
             if not window.winfo_exists():

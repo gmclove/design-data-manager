@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from revit_schedule_import import free_schedule_name, import_schedule, schedule_candidates
-from table_view import CheckTable, check_mark, select_bar
+from table_view import CheckTable, select_bar
 TITLE = "Import Schedules From Revit"
 
 
@@ -76,8 +76,7 @@ class ScheduleImportWindows:
             for candidate in candidates:
                 key = candidate["key"]
                 total = len(candidate["columns"]) + len(candidate["unmatched"])
-                tree.insert("", "end", iid=key, values=(
-                    check_mark(key in chosen) if candidate["importable"] else "",
+                table.insert(key, key in chosen if candidate["importable"] else None, (
                     candidate["project"],
                     candidate["name"],
                     names[key],

@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Bigger check boxes in tables
+- User: the ☑/☐ marks in tables were barely readable. `CheckTable` now draws its boxes as 18 px images
+  (`check_box_image`, `CHECK_BOX_SIZE`) in the table's tree column, with taller rows in those tables only
+  (`Check.Treeview` style); windows add rows with `CheckTable.insert(item, checked, values)` (`None`: no box).
+  Column Widths From Revit, Import Schedules From Revit, Review Revit Changes and Sheet Parts use it.
+- Sheet Parts: Repeat on Every Part is the box; Starts a Part shows "Starts PART B" (click to move a break);
+  the Part column shows letters, like the part names. Full suite on Linux: 536 passed, 3 skipped.
+
 ## 2026-12-07: Linker Table
 - User: a table with the Linker ID, the primary family and the linked families. In DDM (user's choice), fed by
   the add-in; with problem rows, element counts and a tag value check (user's choices).

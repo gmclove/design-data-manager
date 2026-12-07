@@ -8,6 +8,7 @@ order is the Revit schedule's, and its widths are the Revit schedule's.
 """
 
 import re
+import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import dataclass
 from tkinter import ttk
@@ -136,32 +137,65 @@ class HeaderSort:
 
 
 CHECKED, UNCHECKED = "☑", "☐"
+# Check boxes in tables are drawn as images this many pixels square: the ☑/☐ characters come out at the
+# table's text size and were hard to read (user, 2026-12-07).
+CHECK_BOX_SIZE = 18
 
 
 def check_mark(checked):
     return CHECKED if checked else UNCHECKED
 
 
+def check_box_image(master, checked, size=CHECK_BOX_SIZE):
+    """A check box drawn as a ``tk.PhotoImage``: a white square with a dark border, filled green with a
+    white tick when ``checked``. Keep a reference to it, or Tk drops the picture."""
+    image = tk.PhotoImage(master=master, width=size, height=size)
+    border, fill, tick = "#374151", ("#2f6f5e" if checked else "#ffffff"), "#ffffff"
+    image.put(border, to=(1, 1, size - 1, size - 1))
+    image.put(fill, to=(2, 2, size - 2, size - 2))
+    if checked:
+        # The tick: a short stroke down to the bottom left third, then a long one up to the right, 2 px thick.
+        low_x, low_y = round(size * 0.40), round(size * 0.72)
+        points = []
+        start_x, start_y = round(size * 0.22), round(size * 0.50)
+        for step in range(low_x - start_x + 1):
+            points.append((start_x + step, start_y + round(step * (low_y - start_y) / max(1, low_x - start_x))))
+        end_x, end_y = round(size * 0.78), round(size * 0.26)
+        for step in range(end_x - low_x + 1):
+            points.append((low_x + step, low_y - round(step * (low_y - end_y) / max(1, end_x - low_x))))
+        for x, y in points:
+            image.put(tick, to=(x, y - 1, x + 1, y + 1))
+    return image
+
+
 class CheckTable:
     """A table whose first column is a check box, for windows that pick rows to act on (Column Widths
     From Revit, Import Schedules From Revit, Review Revit Changes). It builds the table with its
-    scrollbars and header sorting (``HeaderSort``); a click on a row's check cell calls
-    ``on_toggle([item_id])``, and Space calls it with the selected rows. The window keeps what is checked and draws the mark with
-    ``set_mark``. ``columns`` is ``[(id, heading, width)]`` (or with an anchor after the width), the
-    check column first.
+    scrollbars and header sorting (``HeaderSort``); a click on a row's check box calls
+    ``on_toggle([item_id])``, and Space calls it with the selected rows. The window keeps what is checked
+    and shows it with ``set_mark``. ``columns`` is ``[(id, heading, width)]`` (or with an anchor after the
+    width), the check column first: it's the table's tree column, so its box can be an image.
+    Add rows with ``insert``.
     """
 
     def __init__(self, parent, columns, on_toggle, selectmode="extended", horizontal=False, pinned=None,
                  stretch=None):
         self.frame = ttk.Frame(parent)
-        ids = tuple(column[0] for column in columns)
-        self.check_column = ids[0]
-        self.tree = ttk.Treeview(self.frame, columns=ids, show="headings", selectmode=selectmode)
-        for column, heading, width, *anchor in columns:
+        check, *data = columns
+        ids = tuple(column[0] for column in data)
+        self.check_column = check[0]
+        self.tree = ttk.Treeview(self.frame, columns=ids, show="tree headings", selectmode=selectmode)
+        self.tree.heading("#0", text=check[1])
+        self.tree.column("#0", width=check[2], minwidth=48, stretch=False, anchor="center")
+        for column, heading, width, *anchor in data:
             self.tree.heading(column, text=heading)
-            self.tree.column(column, width=width, minwidth=60,
-                             anchor=anchor[0] if anchor else ("center" if column == ids[0] else "w"),
+            self.tree.column(column, width=width, minwidth=60, anchor=anchor[0] if anchor else "w",
                              stretch=stretch is None or column == stretch)
+        # Rows tall enough for the box, in these tables only.
+        style = ttk.Style(self.tree)
+        style.configure("Check.Treeview", rowheight=max(CHECK_BOX_SIZE + 6, int(style.lookup("Treeview", "rowheight") or 0)))
+        self.tree.configure(style="Check.Treeview")
+        self.images = {checked: check_box_image(self.tree, checked) for checked in (True, False)}
         vertical = ttk.Scrollbar(self.frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vertical.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -177,11 +211,21 @@ class CheckTable:
         self.tree.bind("<Button-1>", self._on_click)
         self.tree.bind("<space>", self._on_space)
 
+    def insert(self, item, checked, values, **options):
+        """Add a row; ``checked`` ``None`` gives it no box (a row that can't be checked)."""
+        image = () if checked is None else self.images[bool(checked)]
+        self.tree.insert("", "end", iid=item, values=values, image=image, **options)
+
+    def is_marked(self, item):
+        """Whether the row shows a ticked box (for tests)."""
+        image = self.tree.item(item, "image")
+        return bool(image) and str(image[0]) == str(self.images[True])
+
     def set_mark(self, item, checked):
-        self.tree.set(item, self.check_column, check_mark(checked))
+        self.tree.item(item, image=self.images[bool(checked)])
 
     def _on_click(self, event):
-        if self.tree.identify_region(event.x, event.y) != "cell" or self.tree.identify_column(event.x) != "#1":
+        if self.tree.identify_region(event.x, event.y) not in ("tree", "cell") or self.tree.identify_column(event.x) != "#0":
             return None
         item = self.tree.identify_row(event.y)
         if not item:

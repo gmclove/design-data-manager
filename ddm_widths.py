@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from config.app_paths import get_revit_widths_folder
 from revit_widths import apply_typical_widths, load_width_exports, typical_widths
-from table_view import CheckTable, check_mark, select_bar
+from table_view import CheckTable, select_bar
 
 
 def _inches(value):
@@ -101,8 +101,7 @@ class WidthReviewWindows:
         def refresh():
             tree.delete(*tree.get_children())
             for row in shown_rows():
-                tree.insert("", "end", iid=row["parameter"], values=(
-                    check_mark(row["parameter"] in accepted),
+                table.insert(row["parameter"], row["parameter"] in accepted, (
                     row["parameter"],
                     _inches(row["current_default"]),
                     _inches(row["typical"]),
