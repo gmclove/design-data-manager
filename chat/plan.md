@@ -8,6 +8,8 @@ This file is the plan. The original claude.ai doc
 open items were copied below on 2026-11-05 and checked against the code.
 
 ## Current top priority: safely pilot Linker with existing Space IDs (user, 2026-12-01)
+- [ ] Needs the user, in Revit (2026-12-07): build the add-in, click Linker Table on the live project (read-only) and
+      check the rows against what's known; it's the starting point for the audit below.
 - [ ] Follow the read-only audit in [USER_GUIDE.md](../USER_GUIDE.md#first-use-on-an-existing-project-read-only-audit) to inventory the
       existing `IPS_LINKER_ID` values used by the 2D Spaces family and external airflow spreadsheet. The user
       prefers not to make a detached test copy; do not run any Linker write command during this audit.

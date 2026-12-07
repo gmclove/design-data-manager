@@ -2,6 +2,18 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Linker Table
+- User: a table with the Linker ID, the primary family and the linked families. In DDM (user's choice), fed by
+  the add-in; with problem rows, element counts and a tag value check (user's choices).
+- Add-in (dev only, behind `LinkerEnabled`; C# not compiled on Linux): **Linker Table** button on the Linker panel
+  (`LinkerTableCommand`, read-only) writes `<database>.linker.json` (every linker element's family, role, ID and
+  tag values, plus `unknown`: elements of families with the parameter that the database doesn't list, which
+  `DdmLinker.Read` now records) and starts the app (`OpenAppCommand.StartApp`, shared with the DDM button).
+- App: `linker_table.py` groups by ID (ignoring case) into rows with counts and problems; `ddm_linker.py` shows
+  them (search, Only Rows With Problems, header sort, details of the selected row) and opens once per send
+  (polled with the review snapshot); **Linker Table...** on the Families tab when the Linker is on. Full suite on Linux:
+  536 passed, 3 skipped.
+
 ## 2026-12-07: Schedule Builder moved out of ddm_gui.py (consolidation #6)
 - Pure move, no behaviour change. `ddm_override_table.py`: the grid (`OverrideTable`), `PlaceholderEntry`,
   `_wrap_text_segment`, `PROJECT_UNITS`. `ddm_schedule_builder.py`: `ScheduleBuilderWindows` mixin with the

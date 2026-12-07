@@ -243,6 +243,8 @@ class RevitSyncWindows:
     def _poll_revit_snapshot(self):
         try:
             self.check_revit_review_request()
+            if hasattr(self, "check_linker_table_request"):
+                self.check_linker_table_request()
         finally:
             root = getattr(self, "root", None)
             if root is not None:

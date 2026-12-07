@@ -303,16 +303,29 @@ Linker data in the database is kept either way.
     and tag values; the primary gets an ID first if it has none.
   - **Sync Linked Elements:** copies each primary's tag values to its linked elements. It also lists
     linked elements whose primary can't be found, and offers to select them.
+  - **Linker Table:** shows the project's Linker IDs in the Design Data Manager (it opens the app if it
+    isn't open). Changes nothing in Revit.
 - **When a project opens,** Revit asks **Sync Now** or **Later** if any linked elements are out of
   date, or if any primaries have no ID yet.
+- **The Linker Table** (in the Design Data Manager; also **Linker Table...** on the Families tab, showing
+  what Revit sent last) has a row for each Linker ID:
+  - **Linker ID**, **Primary Family**, and **Linked Families** with how many elements of each, for example
+    `AHU 3D (1), PFD Distribution Box (2)`.
+  - **Problems:** primaries sharing an ID, an ID with no primary, a primary with nothing linked, an ID
+    on a family that isn't in the database, and tag values out of sync with the primary. Rows with
+    problems are red; **Only Rows With Problems** hides the rest, and **Search** filters by any text.
+  - **Elements without an ID** get a row per family at the end, marked **(No ID)**.
+  - **Select a row** to see which tag values differ from the primary's, and how many elements have each.
+  - Click a column header to sort. To refresh it, click **Linker Table** in Revit again.
 - **What the add-in never does:** it never adds parameters to the project. A family without
   `IPS_LINKER_ID` isn't linked. The add-in names any family that has the parameter but isn't in the
   database.
 
 ### First use on an existing project: read-only audit
 
-The Linker has no dedicated audit/preview command yet. This checklist is a manual, no-write first pass;
-it cannot inventory elements that aren't exposed by existing schedules or records. Do not use **Assign
+**Linker Table** (above) is a read-only overview to start from: it lists every Linker ID with its families
+and problems, including IDs on families the database doesn't know. The checklist below is still the
+manual, no-write first pass for matching them against the airflow spreadsheet. Do not use **Assign
 IDs**, **Link Elements**, **Sync Linked Elements**, or **Sync Now** during the audit. If Revit asks to sync
 when the project opens, choose **Later**.
 

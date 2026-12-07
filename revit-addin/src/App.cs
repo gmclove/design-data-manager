@@ -92,6 +92,15 @@ namespace DesignDataManager.Revit
                 LongDescription = "The tag values are the parameters in sections marked Linker Tag Set in the "
                     + "Design Data Manager. Also lists linked elements whose primary can't be found.",
             });
+            linker.AddItem(new PushButtonData(
+                "DdmLinkerTable", "Linker\nTable", assembly, typeof(LinkerTableCommand).FullName)
+            {
+                Image = RibbonIcons.LinkerId(16),
+                LargeImage = RibbonIcons.LinkerId(32),
+                ToolTip = "Show every Linker ID in the Design Data Manager: its primary, its linked families and any problems.",
+                LongDescription = "Sends this project's Linker elements to the Design Data Manager and opens its Linker "
+                    + "Table. Changes nothing in Revit.",
+            });
             _linker = new LinkerWatcher();
             _linker.Start(application);
         }

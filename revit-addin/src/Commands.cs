@@ -45,36 +45,43 @@ namespace DesignDataManager.Revit
     [Transaction(TransactionMode.Manual)]
     public sealed class OpenAppCommand : IExternalCommand
     {
+        /// <summary>
+        /// Start the app unless it's running. Returns what went wrong, or null; ``failure`` is the
+        /// result to return then. A running app notices what Revit sent and opens the right window.
+        /// </summary>
+        internal static string? StartApp(out Result failure)
+        {
+            failure = Result.Cancelled;
+            if (AddinSettings.AppIsRunning())
+            {
+                return null;
+            }
+            string[]? command = AddinSettings.AppCommand();
+            if (command == null || command.Length == 0 || !File.Exists(command[0]))
+            {
+                return "Revit doesn't know where the Design Data Manager is yet. Open it once yourself; after that, this button opens it.";
+            }
+            var start = new ProcessStartInfo(command[0]) { UseShellExecute = false };
+            foreach (string argument in command.Skip(1))
+            {
+                start.ArgumentList.Add(argument);
+            }
+            try
+            {
+                Process.Start(start);
+            }
+            catch (Win32Exception ex)
+            {
+                failure = Result.Failed;
+                return $"Couldn't start {command[0]}:\n{ex.Message}";
+            }
+            return null;
+        }
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIApplication application = commandData.Application;
-            string? launchError = null;
-            Result launchFailure = Result.Cancelled;
-            if (!AddinSettings.AppIsRunning())
-            {
-                string[]? command = AddinSettings.AppCommand();
-                if (command == null || command.Length == 0 || !File.Exists(command[0]))
-                {
-                    launchError = "Revit doesn't know where the Design Data Manager is yet. Open it once yourself; after that, this button opens it.";
-                }
-                else
-                {
-                    var start = new ProcessStartInfo(command[0]) { UseShellExecute = false };
-                    foreach (string argument in command.Skip(1))
-                    {
-                        start.ArgumentList.Add(argument);
-                    }
-                    try
-                    {
-                        Process.Start(start);
-                    }
-                    catch (Win32Exception ex)
-                    {
-                        launchError = $"Couldn't start {command[0]}:\n{ex.Message}";
-                        launchFailure = Result.Failed;
-                    }
-                }
-            }
+            string? launchError = StartApp(out Result launchFailure);
 
             Document? doc = application.ActiveUIDocument?.Document;
             string? syncPath = AddinSettings.RevitSyncPath();

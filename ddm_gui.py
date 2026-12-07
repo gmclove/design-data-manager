@@ -56,6 +56,7 @@ from ddm_formula import FormulaBuilderWindows
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
+from ddm_linker import LinkerWindows
 from ddm_schedule_builder import ScheduleBuilderWindows
 from ddm_schedule_import import ScheduleImportWindows
 from ddm_sheet_parts import SheetPartsWindows
@@ -160,6 +161,7 @@ OVERRIDE_RULES = (
 
 class DDMGUI(
     SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows, SheetPartsWindows, ScheduleBuilderWindows,
+    LinkerWindows,
     RevitSyncWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
@@ -997,6 +999,8 @@ class DDMGUI(
             ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(side="right")
             ttk.Button(bar, text="Remove Parameters From Family...",
                        command=self._remove_params_from_selected_family).pack(side="right", padx=(0, 6))
+            if FEATURES["linker"]:
+                ttk.Button(bar, text="Linker Table...", command=self.open_linker_table).pack(side="right", padx=(0, 6))
         elif table_name == "sections":
             ttk.Button(bar, text="Add Section...", command=self.open_section_window).pack(side="right")
         elif table_name == "combined":
