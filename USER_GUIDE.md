@@ -307,16 +307,30 @@ Linker data in the database is kept either way.
     isn't open). Changes nothing in Revit.
 - **When a project opens,** Revit asks **Sync Now** or **Later** if any linked elements are out of
   date, or if any primaries have no ID yet.
-- **The Linker Table** (in the Design Data Manager; also **Linker Table...** on the Families tab, showing
-  what Revit sent last) has a row for each Linker ID:
+- **The Linker tab** (after Families in the Design Data Manager) shows what Revit's **Linker Table** button sent
+  last, and comes forward when you click it. It has a row for each Linker ID:
   - **Linker ID**, **Primary Family**, and **Linked Families** with how many elements of each, for example
-    `AHU 3D (1), PFD Distribution Box (2)`.
+    `AHU 3D (1), PFD Distribution Box (2)`. Click the arrow by an ID to see its elements: each one's family,
+    role (Primary, Linked, or Not in Database), Revit element ID and tag values, and whether it's out of sync.
   - **Problems:** primaries sharing an ID, an ID with no primary, a primary with nothing linked, an ID
     on a family that isn't in the database, and tag values out of sync with the primary. Rows with
-    problems are red; **Only Rows With Problems** hides the rest, and **Search** filters by any text.
-  - **Elements without an ID** get a row per family at the end, marked **(No ID)**.
+    problems are red; **Only Rows With Problems** hides the rest, and **Search** filters by any text,
+    families included. Elements without an ID get a row per family at the end, marked **(No ID)**.
   - **Select a row** to see which tag values differ from the primary's, and how many elements have each.
-  - Click a column header to sort. To refresh it, click **Linker Table** in Revit again.
+- **Fixing problems and editing links from the Linker tab:** the IDs live in the Revit model, so these
+  buttons queue changes. **Send to Revit** hands them over: Revit asks **Apply**, **Later** or **Discard** in
+  the project they were made for, makes them as one undo step, and sends the Linker table back, which
+  refreshes the tab. **Clear Changes** drops what's queued.
+  - **Assign Missing IDs:** every primary without an ID gets its next one (as Revit's Assign IDs).
+  - **Renumber Duplicate Primaries:** for the selected IDs (or all), the oldest primary keeps the ID and the
+    others get new ones.
+  - **Sync Tag Values:** for the selected IDs (or all that are out of sync), linked elements copy their
+    primary's tag values.
+  - **Set Linker ID...:** gives the selected elements (or every element of a selected ID) an ID picked from
+    the list or typed: this moves a linked element to another primary.
+  - **Unlink:** clears the Linker ID of the selected linked elements. Primaries can't be unlinked; give one a
+    new ID with Set Linker ID instead.
+  - **Select in Revit:** selects the elements in Revit when the changes are applied.
 - **What the add-in never does:** it never adds parameters to the project. A family without
   `IPS_LINKER_ID` isn't linked. The add-in names any family that has the parameter but isn't in the
   database.

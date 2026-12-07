@@ -316,6 +316,9 @@ class DDMGUI(
 
         self.notebook.add(self.params_tab, text="Parameters")
         self.notebook.add(self.family_tab, text="Families")
+        if FEATURES["linker"]:
+            # Linker IDs live in the Revit project; the add-in sends them here (ddm_linker).
+            self.notebook.add(self._build_linker_tab(self.notebook), text="Linker")
         self.notebook.add(self.schedules_tab, text="Schedules")
         self.notebook.add(self.sections_tab, text="Schedule Sections")
         self.notebook.add(self.combined_tab, text="Combined Parameters")
@@ -999,8 +1002,6 @@ class DDMGUI(
             ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(side="right")
             ttk.Button(bar, text="Remove Parameters From Family...",
                        command=self._remove_params_from_selected_family).pack(side="right", padx=(0, 6))
-            if FEATURES["linker"]:
-                ttk.Button(bar, text="Linker Table...", command=self.open_linker_table).pack(side="right", padx=(0, 6))
         elif table_name == "sections":
             ttk.Button(bar, text="Add Section...", command=self.open_section_window).pack(side="right")
         elif table_name == "combined":

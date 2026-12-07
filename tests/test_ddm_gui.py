@@ -1702,7 +1702,9 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
     try:
         gui = DDMGUI(root)
         tab_texts = [gui.notebook.tab(tab_id, "text") for tab_id in gui.notebook.tabs()]
-        assert tab_texts == ["Parameters", "Families", "Schedules", "Schedule Sections", "Combined Parameters"]
+        # The Linker tab follows Families while the Linker is switched on (dev).
+        linker = ["Linker"] if gui_module.FEATURES["linker"] else []
+        assert tab_texts == ["Parameters", "Families", *linker, "Schedules", "Schedule Sections", "Combined Parameters"]
         assert gui.notebook.cget("style") == "Main.TNotebook"
         tab_font = tkfont.Font(root=root, font=ttk.Style(root).lookup("Main.TNotebook.Tab", "font"))
         assert tab_font.actual("size") == 11 and tab_font.actual("weight") == "bold"

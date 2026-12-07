@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Linker tab with actions
+- User: the Linker table is now a main tab after Families (`LinkerPanel` in `ddm_linker.py`, while the Linker is on),
+  replacing the window and the Families button. ID rows open to their elements. It reloads when Revit sends and
+  comes forward on the Linker Table button (`"show"`).
+- User: buttons to fix problems and edit links: Assign Missing IDs, Renumber Duplicate Primaries, Sync Tag Values,
+  Set Linker ID..., Unlink, Select in Revit. They queue changes (`linker_table` `*_action`); **Send to Revit** writes
+  `<database>.linker-actions.json` (`write_linker_actions`). Add-in (C# not compiled on Linux):
+  `LinkerActionWatcher` notices it, asks Apply/Later/Discard in the project it was made for, applies in one
+  transaction (moves, then renumbering, assigning, syncing), selects, removes the file and sends the table back
+  (`DdmLinker.WriteTable`, shared with the Linker Table button). Full suite on Linux: 540 passed, 3 skipped.
+
 ## 2026-12-07: Fix: the generated macro didn't build ("Newline in constant")
 - Reported from George's GLoveMacros module (Revit 2025), via the Revit Helpers session: the macro template is an
   ordinary Python string, so 69465cd's `string.Join("\n", DdmDataLines)` reached the .cs file as a real line

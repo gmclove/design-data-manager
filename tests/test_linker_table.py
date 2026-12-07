@@ -73,40 +73,124 @@ def test_reading_refuses_a_missing_or_wrong_version_file(tmp_path):
     assert app_paths.get_linker_table_path(tmp_path / "db.ddm.json").name == "db.linker.json"
 
 
-def test_the_window_filters_and_explains_the_selected_row(tmp_path):
-    from test_ddm_gui import make_test_gui
+def make_panel(root, tmp_path, data=SENT):
+    from ddm_linker import LinkerPanel
 
+    table = tmp_path / "db.linker.json"
+    if data is not None:
+        table.write_text(json.dumps(data), encoding="utf-8")
+    messages = []
+    panel = LinkerPanel(root, table_path=lambda: table, actions_path=lambda: tmp_path / "db.linker-actions.json",
+                        message=messages.append)
+    panel.messages = messages
+    return panel
+
+
+def test_the_tab_lists_ids_with_their_elements_and_explains_the_selected_row(tmp_path):
     root = tk.Tk()
     root.withdraw()
     try:
-        gui = make_test_gui()
-        gui.root = root
-        path = tmp_path / "db.linker.json"
-        path.write_text(json.dumps(SENT), encoding="utf-8")
-        window = gui.open_linker_table(path)
-        tree = window.tree
-        assert len(tree.get_children()) == len(window.rows) == 6
-        window.search_var.set("pump")
-        assert [tree.set(item, "linker_id") for item in tree.get_children()] == ["PUMP-0001", "PUMP-0002"]
-        window.search_var.set("")
-        window.problems_only.set(True)
-        assert len(tree.get_children()) == 6  # every row has a problem in this project
+        panel = make_panel(root, tmp_path)
+        tree = panel.tree
+        assert len(tree.get_children()) == len(panel.rows) == 6
+        assert "Plant, sent 2026-12-07 10:00:00" in panel.source_label.cget("text")
         first = tree.get_children()[0]
-        tree.selection_set(first)
+        assert tree.item(first, "text") == "AHU-0001"
+        # Each ID opens to its elements: the primary first, then the linked ones.
+        children = tree.get_children(first)
+        assert [tree.set(child, "primary") or tree.set(child, "linked") for child in children] == [
+            "AHU 2D", "AHU 3D", "Box", "Box"]
+        assert "out of sync: TAG" in tree.set(children[1], "problems")
+        panel.search_var.set("pump")
+        assert [tree.item(item, "text") for item in tree.get_children()] == ["PUMP-0001", "PUMP-0002"]
+        panel.search_var.set("")
+        panel.problems_only.set(True)
+        assert len(tree.get_children()) == 6  # every row has a problem in this project
+        tree.selection_set(tree.get_children()[0])
         root.update()
-        assert "TAG: primary 'AHU-1', linked 'AHU-01' (1)" in window.details.cget("text")
-        window.destroy()
+        assert "TAG: primary 'AHU-1', linked 'AHU-01' (1)" in panel.details.cget("text")
     finally:
         root.destroy()
 
 
-def test_revit_sending_a_linker_table_opens_it_once(tmp_path, monkeypatch):
+def test_nothing_sent_says_where_the_revit_button_is(tmp_path):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        panel = make_panel(root, tmp_path, data=None)
+        text = panel.source_label.cget("text")
+        assert "Nothing has been sent" in text and "Linker panel" in text and "latest version" in text
+        assert str(panel.send_button.cget("state")) == "disabled"
+    finally:
+        root.destroy()
+
+
+def test_buttons_queue_changes_and_send_writes_them_for_revit(tmp_path):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        panel = make_panel(root, tmp_path)
+        tree = panel.tree
+        rows = {tree.item(item, "text"): item for item in tree.get_children()}
+        assert str(panel.buttons["assign"].cget("state")) == "normal"  # an AHU 2D primary has no ID
+        panel.queue_assign()
+
+        tree.selection_set(rows["PUMP-0001"])
+        root.update()
+        panel.queue_renumber()
+        tree.selection_set(rows["AHU-0001"])
+        root.update()
+        panel.queue_sync()
+
+        # Move the out-of-sync AHU 3D element to another ID, and unlink a Box.
+        tree.selection_set("element:2")
+        root.update()
+        dialog = panel.ask_set_id()
+        assert "PUMP-0002" in dialog.choice.cget("values")
+        dialog.choice.set("AHU-0009")
+        dialog.ok()
+        tree.selection_set("element:3")
+        root.update()
+        assert str(panel.buttons["unlink"].cget("state")) == "normal"
+        panel.queue_unlink()
+        panel.queue_select()
+        assert "6 change(s) waiting" in panel.pending_label.cget("text")
+
+        sent = panel.send()
+        assert [action["type"] for action in sent["actions"]] == ["assign", "renumber", "sync", "set_id", "set_id", "select"]
+        assert sent["actions"][1] == {"type": "renumber", "linker_id": "PUMP-0001"}
+        assert sent["actions"][2] == {"type": "sync", "linker_ids": ["AHU-0001"]}
+        assert sent["actions"][3] == {"type": "set_id", "elements": [2], "linker_id": "AHU-0009"}
+        assert sent["actions"][4] == {"type": "set_id", "elements": [3], "linker_id": ""}
+        written = json.loads((tmp_path / "db.linker-actions.json").read_text(encoding="utf-8"))
+        assert written["project"] == "Plant" and written["actions"] == sent["actions"]
+        assert panel.pending == [] and "No changes waiting" in panel.pending_label.cget("text")
+        assert "Sent 6 Linker change(s) to Revit" in panel.messages[-1]
+    finally:
+        root.destroy()
+
+
+def test_a_primary_cant_be_unlinked(tmp_path):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        panel = make_panel(root, tmp_path)
+        panel.tree.selection_set("element:1")  # AHU 2D, the primary
+        root.update()
+        assert str(panel.buttons["unlink"].cget("state")) == "disabled"
+        assert str(panel.buttons["set_id"].cget("state")) == "normal"
+    finally:
+        root.destroy()
+
+
+def test_revit_sending_a_linker_table_refreshes_the_tab_and_shows_it_once(tmp_path):
     from test_ddm_gui import make_test_gui
 
     gui = make_test_gui()
     gui.checkpoint_path = tmp_path / "database.ddm.json"
-    opened = []
-    monkeypatch.setattr(gui, "_linker_table_window", lambda data: opened.append(data["sent_at"]))
+    loads, shown = [], []
+    gui.linker_tab = type("Tab", (), {"load": lambda self: loads.append(True)})()
+    gui.notebook = type("Notebook", (), {"select": lambda self, tab: shown.append(tab)})()
     gui.root = None
     path = app_paths.get_linker_table_path(gui.checkpoint_path)
 
@@ -120,5 +204,5 @@ def test_revit_sending_a_linker_table_opens_it_once(tmp_path, monkeypatch):
     send("09:00")
     assert gui.check_linker_table_request() is False  # already shown, even after a restart
     send("09:05", show=False)
-    assert gui.check_linker_table_request() is False
-    assert opened == ["09:00"]
+    assert gui.check_linker_table_request() is False  # sent back after changes: refreshed, not brought forward
+    assert len(shown) == 1 and len(loads) == 4

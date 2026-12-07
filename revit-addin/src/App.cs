@@ -20,6 +20,7 @@ namespace DesignDataManager.Revit
         private SyncWatcher? _sync;
         // Offers to sync linked elements when a project opens.
         private LinkerWatcher? _linker;
+        private LinkerActionWatcher? _linkerActions;
 
         public Result OnStartup(UIControlledApplication application)
         {
@@ -103,11 +104,14 @@ namespace DesignDataManager.Revit
             });
             _linker = new LinkerWatcher();
             _linker.Start(application);
+            _linkerActions = new LinkerActionWatcher();
+            _linkerActions.Start(application);
         }
 
         public Result OnShutdown(UIControlledApplication application)
         {
             _sync?.Dispose();
+            _linkerActions?.Dispose();
             System.GC.KeepAlive(_linker);  // its external event lives as long as the add-in
             return Result.Succeeded;
         }

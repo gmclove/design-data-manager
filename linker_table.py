@@ -7,6 +7,7 @@ grouped by Linker ID (ignoring case, as the add-in does) into rows with their pr
 """
 
 import json
+import os
 from collections import Counter
 
 LINKER_TABLE_VERSION = 1
@@ -45,7 +46,7 @@ def linker_rows(data):
 
         {"linker_id", "primary", "primary_count", "linked", "linked_count", "problems", "mismatches"}
 
-    ``primary`` is the primary family (with a count when several primaries share the ID), ``linked``
+    ``elements`` are the row's elements as sent (primaries first). ``primary`` is the primary family (with a count when several primaries share the ID), ``linked``
     the linked families with how many elements each (``"AHU 3D (1), Box (2)"``). ``problems`` lists
     what's wrong, in words; ``mismatches`` the tag values a linked element doesn't share with its
     primary: ``[{"parameter", "primary", "linked": {value: count}}]``.
@@ -87,6 +88,7 @@ def linker_rows(data):
                 problems.append("Tag values out of sync: " + ", ".join(item["parameter"] for item in mismatches))
         primary_families = sorted({element["family"] for element in primaries})
         rows.append({
+            "elements": primaries + linked + unknown,
             "linker_id": names[key],
             "primary": ", ".join(primary_families) + (f" (×{len(primaries)})" if len(primaries) > 1 else ""),
             "primary_count": len(primaries),
@@ -105,6 +107,7 @@ def linker_rows(data):
                 LINKED: "Linked elements without an ID (Link Elements links them)",
                 UNKNOWN: "Elements without an ID, on a family not in the database"}[role]
         rows.append({
+            "elements": members,
             "linker_id": NO_ID,
             "primary": family if role == PRIMARY else "",
             "primary_count": len(members) if role == PRIMARY else 0,
@@ -121,3 +124,64 @@ def linker_summary(rows):
     ids = [row for row in rows if row["linker_id"] != NO_ID]
     with_problems = sum(1 for row in rows if row["problems"])
     return f"{len(ids)} Linker ID(s); {with_problems} row(s) with problems."
+
+
+# --- changes for Revit: the Linker tab queues them, Send to Revit writes them, the add-in applies them ---
+
+LINKER_ACTIONS_VERSION = 1
+
+
+def assign_action():
+    """Give every primary without a Linker ID its next one (Revit's Assign IDs)."""
+    return {"type": "assign"}
+
+
+def renumber_action(linker_id):
+    """Primaries sharing ``linker_id``: the oldest keeps it, the others get new ones."""
+    return {"type": "renumber", "linker_id": linker_id}
+
+
+def sync_action(linker_ids):
+    """Copy the primary's tag values to the linked elements of these IDs (Sync Linked Elements)."""
+    return {"type": "sync", "linker_ids": sorted(set(linker_ids))}
+
+
+def set_id_action(element_ids, linker_id):
+    """Give these elements ``linker_id`` (linking them to its primary); blank unlinks them."""
+    return {"type": "set_id", "elements": sorted(set(element_ids)), "linker_id": (linker_id or "").strip()}
+
+
+def select_action(element_ids):
+    """Select these elements in Revit."""
+    return {"type": "select", "elements": sorted(set(element_ids))}
+
+
+def describe_action(action):
+    kind = action["type"]
+    if kind == "assign":
+        return "Assign IDs to primaries without one"
+    if kind == "renumber":
+        return f"Renumber the newer primaries sharing {action['linker_id']}"
+    if kind == "sync":
+        return f"Sync tag values for {', '.join(action['linker_ids'])}"
+    if kind == "set_id":
+        count = len(action["elements"])
+        if not action["linker_id"]:
+            return f"Unlink {count} element(s) (clear their Linker ID)"
+        return f"Set the Linker ID of {count} element(s) to {action['linker_id']}"
+    if kind == "select":
+        return f"Select {len(action['elements'])} element(s) in Revit"
+    raise ValueError(f"Unknown Linker change: {kind}")
+
+
+def write_linker_actions(path, project, actions, sent_at, sent_by=""):
+    """Write the queued changes for the add-in, which applies them in ``project`` after asking."""
+    for action in actions:
+        describe_action(action)  # refuses an unknown kind
+    data = {"version": LINKER_ACTIONS_VERSION, "project": project, "sent_at": sent_at, "sent_by": sent_by,
+            "actions": list(actions)}
+    temporary = str(path) + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=1)
+    os.replace(temporary, path)
+    return data

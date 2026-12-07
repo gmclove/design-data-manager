@@ -221,6 +221,52 @@ namespace DesignDataManager.Revit
             }
         }
 
+        // The version of the Linker table file (read by linker_table.py).
+        private const int TableVersion = 1;
+
+        /// <summary>
+        /// Write every Linker element in the project (family, role, Linker ID, tag values), and the elements
+        /// of families with the Linker ID parameter that aren't in the database, for the app's Linker tab.
+        /// With <paramref name="show"/> the app brings the tab forward. Returns what went wrong, or null.
+        /// </summary>
+        public static string? WriteTable(Document doc, DdmLinkerData data, string path, bool show)
+        {
+            var linker = new DdmLinker(doc, data);
+            List<DdmLinkerElement> read = linker.Read();
+            object Describe(DdmLinkerElement element, string role) => new
+            {
+                id = element.Id,
+                family = element.Family,
+                role,
+                linker_id = element.LinkerId,
+                values = element.Values,
+            };
+            try
+            {
+                string json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    version = TableVersion,
+                    project = doc.Title,
+                    sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    sent_by = Environment.UserName,
+                    show,
+                    parameter = data.Parameter.Name,
+                    elements = read.Select(element => Describe(
+                        element, data.Families[element.Family].IsPrimary ? DdmLinkerFamily.PrimaryRole : DdmLinkerFamily.LinkedRole)),
+                    unknown = linker.UnknownElements.Select(element => Describe(element, "unknown")),
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                // Through a temporary file, so the app never reads a half-written one.
+                string temporary = path + ".tmp";
+                File.WriteAllText(temporary, json);
+                File.Move(temporary, path, true);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't write {path}:\n{ex.Message}";
+            }
+        }
+
         /// <summary>The database's linker data for a command; null (after saying why) if there is none.</summary>
         public static DdmLinkerData? LoadData(UIApplication application)
         {
@@ -480,9 +526,6 @@ namespace DesignDataManager.Revit
     [Transaction(TransactionMode.ReadOnly)]
     public sealed class LinkerTableCommand : IExternalCommand
     {
-        // The version of the file this writes (read by linker_table.py).
-        private const int Version = 1;
-
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIApplication application = commandData.Application;
@@ -498,38 +541,10 @@ namespace DesignDataManager.Revit
                 TaskDialog.Show(DdmLinker.Title, "This doesn't know where the database is. Open the Design Data Manager and save the database first.");
                 return Result.Cancelled;
             }
-            var linker = new DdmLinker(doc, data);
-            List<DdmLinkerElement> read = linker.Read();
-            object Describe(DdmLinkerElement element, string role) => new
+            string? error = DdmLinker.WriteTable(doc, data, path, show: true);
+            if (error != null)
             {
-                id = element.Id,
-                family = element.Family,
-                role,
-                linker_id = element.LinkerId,
-                values = element.Values,
-            };
-            try
-            {
-                string json = System.Text.Json.JsonSerializer.Serialize(new
-                {
-                    version = Version,
-                    project = doc.Title,
-                    sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                    sent_by = Environment.UserName,
-                    show = true,
-                    parameter = data.Parameter.Name,
-                    elements = read.Select(element => Describe(
-                        element, data.Families[element.Family].IsPrimary ? DdmLinkerFamily.PrimaryRole : DdmLinkerFamily.LinkedRole)),
-                    unknown = linker.UnknownElements.Select(element => Describe(element, "unknown")),
-                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                // Through a temporary file, so the app never reads a half-written one.
-                string temporary = path + ".tmp";
-                File.WriteAllText(temporary, json);
-                File.Move(temporary, path, true);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                TaskDialog.Show(DdmLinker.Title, $"Couldn't write {path}:\n{ex.Message}");
+                TaskDialog.Show(DdmLinker.Title, error);
                 return Result.Failed;
             }
             string? launchError = OpenAppCommand.StartApp(out Result launchFailure);

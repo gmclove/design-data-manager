@@ -122,6 +122,13 @@ namespace DesignDataManager.Revit
                 : Path.ChangeExtension(sync, ".linker.json");
         }
 
+        /// <summary>Where the app's Linker tab sends changes to make (Send to Revit): next to the Linker table.</summary>
+        public static string? LinkerActionsPath()
+        {
+            string? table = LinkerTablePath();
+            return table == null ? null : table.Substring(0, table.Length - ".linker.json".Length) + ".linker-actions.json";
+        }
+
         /// <summary>Whether the app is running now (it records its process ID when it starts).</summary>
         public static bool AppIsRunning()
         {
