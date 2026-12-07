@@ -15,6 +15,8 @@ import pandas as pd
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
+from ddm_windows import grab
+
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_family_category_definitions import REVIT_FAMILY_CATEGORY_TABLE
 from config.revit_property_pallet_definitions import REVIT_PROPERTY_PALLET_TABLE
@@ -192,6 +194,10 @@ OVERRIDE_RULES = (
 )
 
 
+# Shown for a column with no unit format of its own: Revit uses the project's units.
+PROJECT_UNITS = "Project Units"
+
+
 class OverrideTable(tk.Canvas):
     """A grid of default values: header rows, then labelled rows of cells.
 
@@ -201,7 +207,9 @@ class OverrideTable(tk.Canvas):
     With ``hidden_names`` (a set) a Hidden Column row of checkboxes follows the
     column headers; clicking one calls ``on_hidden_toggle(parameter_name)``.
     With ``width_cells`` (one cell per column) a Column Width row follows that;
-    clicking one calls ``on_width_click(column_index)``.
+    clicking one calls ``on_width_click(column_index)``. ``format_rows``
+    (``[{"label", "cells"}]``, one cell per column) adds rows under it, such as the unit formats;
+    clicking a cell calls ``on_format_click(row_index, column_index)``.
 
     Clicking a column header, or a cell in a row with ``"selects_column"``, selects
     that column; clicking a family's labels selects the family. Ctrl adds to the
@@ -240,7 +248,8 @@ class OverrideTable(tk.Canvas):
                  show_header=True, on_header_double_click=None, on_cell_double_click=None,
                  grid_column_widths=None, on_cell_action=None, hidden_names=None, on_hidden_toggle=None,
                  edit_on_click=False, on_family_action=None, width_cells=None, on_width_click=None,
-                 header_label="Schedule", on_group_click=None, wrap_body=False):
+                 header_label="Schedule", on_group_click=None, wrap_body=False, format_rows=None,
+                 on_format_click=None, on_header_click=None):
         super().__init__(master, background="#ffffff", highlightthickness=0)
         # Called with a header group (its dict) when its caption is clicked.
         self.on_group_click = on_group_click
@@ -272,6 +281,12 @@ class OverrideTable(tk.Canvas):
         self.on_hidden_toggle = on_hidden_toggle
         self.width_cells = None if width_cells is None else list(width_cells)
         self.on_width_click = on_width_click
+        self.format_rows = list(format_rows or [])
+        self.on_format_click = on_format_click
+        # One plain click on a column header (selecting it, no drag) calls on_header_click(name) when
+        # the button is let go, so the Schedule Builder edits the header text in place (user, 2026-12-04).
+        self.on_header_click = on_header_click
+        self._header_press = None
         self.column_width = 170
         self.column_widths = []
         self._base_column_widths = []
@@ -292,6 +307,7 @@ class OverrideTable(tk.Canvas):
         self.bind("<Button-1>", self._on_mouse_down)
         self.bind("<B1-Motion>", self._on_mouse_drag)
         self.bind("<Double-Button-1>", self._on_double_click)
+        self.bind("<ButtonRelease-1>", self._on_mouse_up, add="+")
         self.bind("<Motion>", self._on_motion)
         for key in ("<Control-c>", "<Control-C>"):
             self.bind(key, lambda _event: self.copy() and "break")
@@ -323,8 +339,23 @@ class OverrideTable(tk.Canvas):
         return self.row_height if self.show_header and self.width_cells is not None else 0
 
     @property
-    def body_top(self):
+    def frozen_bottom(self):
+        """Where the frozen header rows end: the header groups and column headers stay in view
+        while the table scrolls; the rows under them (Hidden Column, Column Width, the unit formats)
+        scroll away with the body (user, 2026-12-04)."""
+        return self.hidden_row_top if self.show_header else 0
+
+    @property
+    def format_rows_top(self):
         return self.width_row_top + self.width_row_height
+
+    @property
+    def format_rows_height(self):
+        return self.row_height * len(self.format_rows) if self.show_header else 0
+
+    @property
+    def body_top(self):
+        return self.format_rows_top + self.format_rows_height
 
     def set_grid_column_widths(self, widths_in_inches):
         self._layout_columns(widths_in_inches)
@@ -399,7 +430,7 @@ class OverrideTable(tk.Canvas):
             self.header_top = 0
 
     def set_columns(self, parameter_names, rows, header_texts=None, groups=(), hidden_names=None,
-                    width_cells=None, grid_column_widths=None, selected_names=()):
+                    width_cells=None, grid_column_widths=None, selected_names=(), format_rows=None):
         """Show another set of columns (and rows) in place, drawn once: the window, its scroll
         position and the selected columns (by name) stay, so nothing flashes."""
         self.finish_cell_edit(commit=False)
@@ -410,6 +441,8 @@ class OverrideTable(tk.Canvas):
             self.hidden_names = set(hidden_names)
         if self.width_cells is not None and width_cells is not None:
             self.width_cells = list(width_cells)
+        if format_rows is not None:
+            self.format_rows = list(format_rows)
         selected = set(selected_names)
         self.selected_indices = {index for index, name in enumerate(self.parameter_names) if name in selected}
         self.selected_families &= set(self._family_names())
@@ -435,6 +468,10 @@ class OverrideTable(tk.Canvas):
         self.width_cells = list(width_cells)
         self._draw_grid()
 
+    def set_format_rows(self, format_rows):
+        self.format_rows = list(format_rows)
+        self._draw_grid()
+
     def get_selected_parameter_names(self):
         return [
             self.parameter_names[index]
@@ -455,7 +492,7 @@ class OverrideTable(tk.Canvas):
 
     def _cy(self, event):
         """The canvas y under the event; the frozen header rows don't scroll."""
-        return event.y if event.y < self.body_top else self.canvasy(event.y)
+        return event.y if event.y < self.frozen_bottom else self.canvasy(event.y)
 
     def on_view_changed(self):
         """After a scroll: move the frozen columns and rows back into view."""
@@ -474,7 +511,7 @@ class OverrideTable(tk.Canvas):
                 continue
             coords = self.coords(item)
             in_columns = max(coords[0::2]) <= self.left
-            in_rows = self.show_header and max(coords[1::2]) <= self.body_top
+            in_rows = self.show_header and max(coords[1::2]) <= self.frozen_bottom
             if in_rows:
                 self.addtag_withtag("frozen_y", item)
             if in_columns:
@@ -532,9 +569,21 @@ class OverrideTable(tk.Canvas):
         """The column whose Column Width cell is under the event, or ``None``."""
         if not self.width_row_height:
             return None
-        if not self.width_row_top <= self._cy(event) < self.body_top:
+        if not self.width_row_top <= self._cy(event) < self.format_rows_top:
             return None
         return self._column_at(self._cx(event))
+
+    def _format_cell_at(self, event):
+        """``(row_index, column_index)`` of the format row cell under the event, or ``None``."""
+        if not self.format_rows_height:
+            return None
+        canvas_y = self._cy(event)
+        if not self.format_rows_top <= canvas_y < self.body_top:
+            return None
+        column = self._column_at(self._cx(event))
+        if column is None:
+            return None
+        return int((canvas_y - self.format_rows_top) // self.row_height), column
 
     def _group_at(self, event):
         """The header group whose caption box is under the event, or ``None``."""
@@ -592,12 +641,23 @@ class OverrideTable(tk.Canvas):
             self.row_heights[row_index],
         )
 
-    def width_cell_bbox(self, column_index: int):
-        """``(left, top, width, height)`` of a Column Width cell in canvas coordinates, where it
-        shows now (the header rows are frozen)."""
+    def header_cell_bbox(self, column_index: int):
+        """``(left, top, width, height)`` of a box for editing a column's header text in place: across
+        the header's middle, where it shows now (the header rows are frozen)."""
+        height = min(self.header_height, 28)
         return (
             self.column_offsets[column_index],
-            self.width_row_top + self._frozen_offset[1],
+            self.header_top + (self.header_height - height) / 2 + self._frozen_offset[1],
+            self.column_widths[column_index],
+            height,
+        )
+
+    def width_cell_bbox(self, column_index: int):
+        """``(left, top, width, height)`` of a Column Width cell in canvas coordinates (the row
+        scrolls with the body)."""
+        return (
+            self.column_offsets[column_index],
+            self.width_row_top,
             self.column_widths[column_index],
             self.width_row_height,
         )
@@ -625,7 +685,7 @@ class OverrideTable(tk.Canvas):
             # A drop-down list takes focus while open, so only a text box commits on focus loss.
             editor.bind("<FocusOut>", lambda _event: finish(True), add="+")
         # Over a frozen header row, the box moves with it.
-        tags = ("frozen_y",) if self.show_header and top - self._frozen_offset[1] < self.body_top else ()
+        tags = ("frozen_y",) if self.show_header and top - self._frozen_offset[1] < self.frozen_bottom else ()
         window = self.create_window(left, top, window=editor, anchor="nw", width=width, height=height, tags=tags)
         done = False
 
@@ -682,6 +742,13 @@ class OverrideTable(tk.Canvas):
             if self.on_width_click is not None:
                 self.on_width_click(width_cell)
             return
+        format_cell = self._format_cell_at(event)
+        if format_cell is not None:
+            row_index, column_index = format_cell
+            cell = self.format_rows[row_index]["cells"][column_index]
+            if self.on_format_click is not None and cell.get("editable", True) and cell.get("state") != "none":
+                self.on_format_click(row_index, column_index)
+            return
         group = self._group_at(event)
         if group is not None:
             if self.on_group_click is not None:
@@ -692,6 +759,8 @@ class OverrideTable(tk.Canvas):
             self._select_family(family, event.state)
             return
         index = self._selectable_column_at(event)
+        header_index = self._parameter_index_at(event)
+        self._header_press = header_index if header_index is not None and not event.state & 0x0005 else None
         if index is not None:
             self.selected_families = set()
             if event.state & 0x0004:
@@ -730,6 +799,8 @@ class OverrideTable(tk.Canvas):
 
     def _on_mouse_drag(self, event):
         index = self._selectable_column_at(event)
+        if index != self._header_press:
+            self._header_press = None  # a drag across headers only selects
         if index is None or self.selection_anchor is None:
             return
         self._select_range(self.selection_anchor, index)
@@ -739,9 +810,16 @@ class OverrideTable(tk.Canvas):
         first_index, last_index = sorted((start_index, end_index))
         self.selected_indices = set(range(first_index, last_index + 1))
 
+    def _on_mouse_up(self, event):
+        index, self._header_press = self._header_press, None
+        if index is not None and self.on_header_click is not None and index == self._parameter_index_at(event):
+            self.on_header_click(self.parameter_names[index])
+
     def _on_double_click(self, event):
         index = self._parameter_index_at(event)
         if index is not None:
+            if self.on_header_click is not None:
+                return  # the click already started the edit
             if self.on_header_double_click is not None:
                 self.on_header_double_click(self.parameter_names[index])
             return
@@ -819,7 +897,10 @@ class OverrideTable(tk.Canvas):
 
     def _draw_header(self, wrapped_headers):
         lane_count = self.header_top // self.group_row_height
-        self._label_cell(0, 0, self.section_width, self.body_top, self.header_label)
+        self._label_cell(0, 0, self.section_width, self.frozen_bottom, self.header_label)
+        if self.body_top > self.frozen_bottom:
+            # The column settings rows under the headers scroll with the body; their own section label.
+            self._label_cell(0, self.frozen_bottom, self.section_width, self.body_top - self.frozen_bottom, "Column Settings")
         for lane in range(lane_count):
             top = lane * self.group_row_height
             self._label_cell(self.section_width, top, self.label_width, self.group_row_height,
@@ -847,7 +928,7 @@ class OverrideTable(tk.Canvas):
             right = left + self.column_widths[index]
             selected = index in self.selected_indices
             self.create_rectangle(
-                left, self.header_top, right, self.body_top,
+                left, self.header_top, right, self.frozen_bottom,
                 fill="#dcefe7" if selected else "#ffffff",
                 outline="#7a9187" if selected else "#c8d2ce",
                 width=2 if selected else 1,
@@ -862,6 +943,25 @@ class OverrideTable(tk.Canvas):
             self._draw_hidden_row()
         if self.width_row_height:
             self._draw_width_row()
+        if self.format_rows_height:
+            self._draw_format_rows()
+
+    def _draw_format_rows(self):
+        for row_index, row in enumerate(self.format_rows):
+            top = self.format_rows_top + row_index * self.row_height
+            height = self.row_height
+            self._label_cell(self.section_width, top, self.label_width, height, row["label"])
+            for index, cell in enumerate(row["cells"]):
+                left = self.column_offsets[index]
+                state = cell.get("state", "set")
+                self.create_rectangle(left, top, left + self.column_widths[index], top + height,
+                                      fill="#e5e9e7" if state == "none" else "#ffffff", outline="#c8d2ce")
+                if cell.get("text") and state != "none":
+                    self.create_text(
+                        left + 6, top + height / 2, anchor="w", font=self.body_font,
+                        text=self._fit_text(cell["text"], self.column_widths[index] - 12, self.body_font),
+                        fill="#9ca3af" if state == "inherited" else "#111827",
+                    )
 
     def _draw_width_row(self):
         top = self.width_row_top
@@ -1684,7 +1784,7 @@ class DDMGUI(
         ttk.Button(buttons, text="Use This Module", command=use).pack(side="right")
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(0, 6))
         dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
-        dialog.grab_set()
+        grab(dialog)
         dialog.wait_window()
         if result["module"] is not None:
             self._append_message(f"The schedule macro will be installed in {result['module'].label}.")
@@ -2144,7 +2244,7 @@ class DDMGUI(
         popup = tk.Toplevel(self.root)
         popup.title(f"Edit {self._humanize_column_name(field_name)}")
         popup.transient(self.root)
-        popup.grab_set()
+        grab(popup)
         popup.geometry("360x110")
 
         ttk.Label(popup, text=f"{self._humanize_column_name(field_name)}:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
@@ -2483,7 +2583,7 @@ class DDMGUI(
         def close():
             dialog.destroy()
             if previous_grab is not None and previous_grab.winfo_exists():
-                previous_grab.grab_set()
+                grab(previous_grab)
 
         def add():
             name = name_entry.get().strip()
@@ -2505,7 +2605,7 @@ class DDMGUI(
         dialog.bind("<Return>", lambda _event: add())
         dialog.bind("<Escape>", lambda _event: close())
         dialog.protocol("WM_DELETE_WINDOW", close)
-        dialog.grab_set()
+        grab(dialog)
         dialog.wait_window()
         return result["name"]
 
@@ -2571,7 +2671,7 @@ class DDMGUI(
         window = tk.Toplevel(self.root)
         window.title("Family Name Builder")
         window.transient(self.root)
-        window.grab_set()
+        grab(window)
         window.geometry("720x480")
 
         ttk.Label(window, text=f"Family: {fam.name}", style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 2))
@@ -2687,7 +2787,7 @@ class DDMGUI(
         window = tk.Toplevel(self.root)
         window.title("Parameter Name Builder")
         window.transient(self.root)
-        window.grab_set()
+        grab(window)
         window.geometry("720x480" if param is None else "720x400")
 
         heading = "New Parameter" if param is None else f"Parameter: {param.name}"
@@ -2989,7 +3089,7 @@ class DDMGUI(
         dialog = tk.Toplevel(self.root)
         dialog.title("Override Default Value")
         dialog.transient(self.root)
-        dialog.grab_set()
+        grab(dialog)
         dialog.geometry("480x420" if connected else "480x220")
 
         ttk.Label(dialog, text=heading, wraplength=450, justify="left", style="Section.TLabel").pack(
@@ -3064,11 +3164,11 @@ class DDMGUI(
         def close():
             info.destroy()
             if previous_grab is not None and previous_grab.winfo_exists():
-                previous_grab.grab_set()
+                grab(previous_grab)
 
         ttk.Button(info, text="Close", command=close).pack(side="right", padx=10, pady=8)
         info.protocol("WM_DELETE_WINDOW", close)
-        info.grab_set()
+        grab(info)
         return info
 
     # --- default value tables -----------------------------------------------------
@@ -3641,7 +3741,7 @@ class DDMGUI(
         editor = tk.Toplevel(parent)
         editor.title(title)
         editor.transient(parent)
-        editor.grab_set()
+        grab(editor)
         editor.resizable(False, False)
         body = ttk.Frame(editor, padding=12)
         body.pack(fill="both", expand=True)
@@ -3795,6 +3895,27 @@ class DDMGUI(
         ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
         body.columnconfigure(1, weight=1)
         editor.bind("<Escape>", lambda _event: editor.destroy())
+
+    def _schedule_format_rows(self, schedule, parameter_names: Sequence[str], column_parameter) -> List[dict]:
+        """The Unit Format rows under the Schedule Builder's headers: the format this schedule uses
+        (its own, or in gray the parameter's or Revit's project units it follows), then the
+        parameter's default. Combined columns have no unit format: shaded."""
+        own, defaults = [], []
+        for name in parameter_names:
+            parameter = column_parameter(name)
+            if parameter is None or getattr(parameter, "is_combined", False):
+                own.append(self._table_cell("", "none"))
+                defaults.append(self._table_cell("", "none"))
+                continue
+            default = getattr(parameter, "unit_format", None)
+            default_text = describe_unit_format(parameter.dtype, default) or PROJECT_UNITS
+            override = schedule.unit_format_overrides.get(name)
+            if override is not None:
+                own.append(self._table_cell(describe_unit_format(parameter.dtype, override), "set", True))
+            else:
+                own.append(self._table_cell(default_text, "inherited", True))
+            defaults.append(self._table_cell(default_text, "set" if default is not None else "inherited", True))
+        return [{"label": "Unit Format", "cells": own}, {"label": "Default Unit Format", "cells": defaults}]
 
     def _schedule_width_cells(self, schedule, parameter_names: Sequence[str]) -> List[dict]:
         """The Column Width row: each column's width here, in gray when it's the parameter's."""
@@ -3961,7 +4082,7 @@ class DDMGUI(
         window = tk.Toplevel(parent)
         window.title("Sorting/Grouping")
         window.transient(parent)
-        window.grab_set()
+        grab(window)
         window.resizable(False, False)
         body = ttk.Frame(window, padding=(12, 12, 12, 0))
         body.pack(fill="both", expand=True)
@@ -4286,7 +4407,7 @@ class DDMGUI(
         dialog = tk.Toplevel(parent)
         dialog.title("Duplicate Schedule")
         dialog.transient(parent)
-        dialog.grab_set()
+        grab(dialog)
         dialog.geometry("420x150")
         ttk.Label(dialog, text=f"Copy of: {schedule_name}").pack(anchor="w", padx=10, pady=(10, 2))
         ttk.Label(dialog, text="New Schedule Name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(4, 4))
@@ -4541,7 +4662,7 @@ class DDMGUI(
         picker = tk.Toplevel(parent)
         picker.title(title)
         picker.transient(parent)
-        picker.grab_set()
+        grab(picker)
         picker.geometry("560x520")
 
         search_bar = ttk.Frame(picker)
@@ -4840,7 +4961,7 @@ class DDMGUI(
         form = tk.Toplevel(self.root)
         form.title(title)
         form.transient(self.root)
-        form.grab_set()
+        grab(form)
         form.geometry("960x760")
         title_bar = ttk.Frame(form)
         title_bar.pack(fill="x", padx=12, pady=(10, 4))
@@ -4968,7 +5089,7 @@ class DDMGUI(
         dialog = tk.Toplevel(parent)
         dialog.title("Unapplied Changes")
         dialog.transient(parent)
-        dialog.grab_set()
+        grab(dialog)
         dialog.resizable(False, False)
         ttk.Label(
             dialog, text="Apply Your Schedule Builder Changes Before Closing?", style="Section.TLabel",
@@ -5029,7 +5150,7 @@ class DDMGUI(
             if session["pending"]:
                 choice = self._ask_builder_close(form)
                 if choice is None:
-                    form.grab_set()  # the prompt took the grab; keep editing in the Builder
+                    grab(form)  # the prompt took the grab; keep editing in the Builder
                     return
             session["form"] = None
             form.destroy()
@@ -5071,7 +5192,7 @@ class DDMGUI(
         form = tk.Toplevel(self.root)
         form.title(f"Schedule Builder: {selected_name}")
         form.transient(self.root)
-        form.grab_set()
+        grab(form)
         geometry = view["geometry"] if view else "1040x840"
         form.geometry(geometry)
 
@@ -5118,6 +5239,7 @@ class DDMGUI(
                 width_cells=self._schedule_width_cells(schedule, parameter_names),
                 grid_column_widths=[self._get_schedule_grid_column_width(schedule, name) for name in parameter_names],
                 selected_names=selected_parameters,
+                format_rows=format_rows(),
             )
             edit_buttons.refresh_sections()
 
@@ -5133,13 +5255,13 @@ class DDMGUI(
             it is one of the Builder's held edits (Apply or Discard Changes covers it)."""
             window = self.open_section_window(None, on_saved=lambda _section: reopen())
             window.transient(form)
-            window.grab_set()
+            grab(window)
             window.name_var.set(schedule.name)
             window.use_schedule([schedule.name])
 
             def give_back(event):
                 if event.widget is window and form.winfo_exists():
-                    form.grab_set()
+                    grab(form)
 
             window.bind("<Destroy>", give_back, add="+")
             return window
@@ -5171,117 +5293,60 @@ class DDMGUI(
             self._fit_window(form, edit_buttons, geometry, margin=24)
             return
 
-        def edit_schedule_header(parameter_name):
-            current_override = schedule.header_text_overrides.get(parameter_name, "")
-            width_override = schedule.grid_column_width_overrides.get(parameter_name)
-            current_width_override = "" if width_override is None else f"{width_override:g}"
+        def column_parameter(parameter_name):
             # The column's default: its family's version, or the catalog's when no family has it.
-            default_param = next(
+            return next(
                 (param for fam in schedule.fams for param in fam.resolved_params() if param.name == parameter_name),
                 None,
             ) or self.catalog.get_column(parameter_name)
-            default_header = default_param.header_text
-            default_width = default_param.grid_column_width
 
-            editor = tk.Toplevel(form)
-            editor.title("Schedule Column Settings")
-            editor.transient(form)
-            editor.grab_set()
-            editor.geometry("520x390")
-            ttk.Label(editor, text="Schedule Header Text", style="Section.TLabel").pack(
-                anchor="w", padx=10, pady=(10, 4)
-            )
-            header_entry = PlaceholderEntry(editor, placeholder=default_header)
-            if current_override:
-                header_entry.insert(0, current_override)
-            header_entry.pack(fill="x", padx=10, pady=4)
-            ttk.Label(editor, text="Schedule Column Width (in)", style="Section.TLabel").pack(
-                anchor="w", padx=10, pady=(8, 4)
-            )
-            width_entry = PlaceholderEntry(editor, placeholder=f"{default_width:g}")
-            if current_width_override:
-                width_entry.insert(0, current_width_override)
-            width_entry.pack(fill="x", padx=10, pady=4)
-            unit_format_box = ttk.LabelFrame(editor, text="Unit Formatting", padding=8)
-            unit_format_box.pack(fill="x", padx=10, pady=(8, 2))
-            parameter = default_param
-            is_combined = getattr(parameter, "is_combined", False)
-            catalog_parameter = self.catalog.get_param(parameter_name)
-            format_status = ttk.Label(unit_format_box, wraplength=460, justify="left")
-            format_status.pack(anchor="w", pady=(0, 6))
+        def edit_schedule_header(parameter_name):
+            # One click on a column header edits its text in this schedule in place (user, 2026-12-04:
+            # no Schedule Column Settings window). Blank goes back to the parameter's Default Header.
+            index = parameter_names.index(parameter_name)
+            current = schedule.header_text_overrides.get(parameter_name, "")
+            width_override = schedule.grid_column_width_overrides.get(parameter_name)
 
-            def update_format_status():
-                if parameter is None or is_combined:
-                    format_status.configure(text="Combined columns use Revit's combined-value formatting.")
-                elif parameter_name in schedule.unit_format_overrides:
-                    format_status.configure(text="This schedule uses its own format override.")
-                elif getattr(parameter, "unit_format", None) is not None:
-                    format_status.configure(text="This schedule inherits the parameter's unit format default.")
-                else:
-                    format_status.configure(text="This schedule uses Revit project unit settings.")
+            def commit(text):
+                if cell_text(text) == current:
+                    return
+                self._set_schedule_column(
+                    selected_name, parameter_name, text, "" if width_override is None else f"{width_override:g}")
+                table.set_header_texts(header_texts())
 
-            update_format_status()
+            table.start_cell_edit(-1, index, current, commit, placeholder=column_parameter(parameter_name).header_text,
+                                  bbox=table.header_cell_bbox(index))
 
-            def edit_schedule_unit_format():
-                def save_schedule_format(options):
+        def format_rows():
+            return self._schedule_format_rows(schedule, parameter_names, column_parameter)
+
+        def edit_unit_format(row_index, column_index):
+            # The Unit Format rows under the headers: this schedule's own, then the parameter's default.
+            parameter_name = parameter_names[column_index]
+            parameter = column_parameter(parameter_name)
+            if row_index == 0:
+                def save(options):
                     schedule.set_unit_format_override(parameter_name, options)
                     self.validate_all()
-                    update_format_status()
+                    table.set_format_rows(format_rows())
 
                 self._open_unit_format_editor(
-                    editor, parameter, schedule.unit_format_overrides.get(parameter_name),
-                    "Schedule Unit Format",
-                    save_schedule_format,
-                    allow_project_default=True,
+                    form, parameter, schedule.unit_format_overrides.get(parameter_name),
+                    "Schedule Unit Format", save, allow_project_default=True,
                 )
+            else:
+                catalog_parameter = self.catalog.get_param(parameter_name)
+                if catalog_parameter is None:
+                    return
 
-            def edit_parameter_unit_format():
-                def save_parameter_format(options):
+                def save(options):
                     catalog_parameter.unit_format = options
                     self.validate_all()
-                    update_format_status()
+                    table.set_format_rows(format_rows())
 
                 self._open_unit_format_editor(
-                    editor, catalog_parameter, catalog_parameter.unit_format,
-                    "Parameter Unit Format",
-                    save_parameter_format,
+                    form, catalog_parameter, catalog_parameter.unit_format, "Parameter Unit Format", save,
                 )
-
-            format_buttons = ttk.Frame(unit_format_box)
-            format_buttons.pack(fill="x")
-            ttk.Button(
-                format_buttons, text="Schedule Override...", command=edit_schedule_unit_format,
-                state="disabled" if parameter is None or is_combined else "normal",
-            ).pack(side="left")
-            ttk.Button(
-                format_buttons, text="Parameter Default...", command=edit_parameter_unit_format,
-                state="disabled" if catalog_parameter is None or is_combined else "normal",
-            ).pack(side="left", padx=(6, 0))
-            hidden_var = tk.BooleanVar(value=parameter_name in schedule.hidden_field_names)
-            ttk.Checkbutton(
-                editor, text="Hidden Column (Shown Only in the Working Schedule)", variable=hidden_var,
-            ).pack(anchor="w", padx=10, pady=(6, 0))
-            header_entry.focus_set()
-
-            def save_header_override():
-                try:
-                    self._set_schedule_column(
-                        selected_name, parameter_name, header_entry.get(), width_entry.get(), hidden_var.get()
-                    )
-                except ValueError as exc:
-                    messagebox.showwarning("Invalid width", str(exc), parent=editor)
-                    return
-                table.set_header_texts(header_texts())
-                table.set_hidden_names(schedule.hidden_field_names)
-                refresh_widths()
-                editor.destroy()
-
-            buttons = ttk.Frame(editor)
-            buttons.pack(fill="x", padx=10, pady=(4, 8))
-            ttk.Button(buttons, text="Save", command=save_header_override).pack(side="right")
-            ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
-            header_entry.bind("<Return>", lambda _event: save_header_override())
-            width_entry.bind("<Return>", lambda _event: save_header_override())
 
         def header_texts():
             return {name: self._get_schedule_header_text(schedule, name) for name in parameter_names}
@@ -5349,12 +5414,14 @@ class DDMGUI(
             rows_builder(),
             header_texts=header_texts(),
             groups=schedule.header_groups,
-            on_header_double_click=edit_schedule_header,
+            on_header_click=edit_schedule_header,
             on_group_click=rename_header_group,
             hidden_names=schedule.hidden_field_names,
             on_hidden_toggle=toggle_hidden,
             width_cells=self._schedule_width_cells(schedule, parameter_names),
             on_width_click=lambda column_index: self._edit_schedule_width(table, schedule, column_index, refresh_widths),
+            format_rows=format_rows(),
+            on_format_click=edit_unit_format,
             edit_on_click=True,
             on_cell_double_click=lambda row_index, column_index: self._edit_table_cell(
                 table, rows_builder, selected_name, row_index, column_index,
@@ -5400,7 +5467,7 @@ class DDMGUI(
             editor = tk.Toplevel(form)
             editor.title("Name Header Group")
             editor.transient(form)
-            editor.grab_set()
+            grab(editor)
             editor.geometry("360x130")
             ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(
                 anchor="w", padx=10, pady=(10, 4)
@@ -5589,7 +5656,7 @@ class DDMGUI(
         dialog.bind("<Escape>", lambda _event: choose(None))
         dialog.protocol("WM_DELETE_WINDOW", lambda: choose(None))
         save.focus_set()
-        dialog.grab_set()
+        grab(dialog)
         dialog.wait_window()
         return result["choice"]
 

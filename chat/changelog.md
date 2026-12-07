@@ -2,6 +2,19 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-04: No column header pop-up; unit format rows; only headers frozen
+- User: the Schedule Column Settings window (double-click a column header) is gone; it was hard to get up in
+  Revit. Its header text is now edited in place with one click on the header (it also selects the column;
+  a drag only selects: `OverrideTable.on_header_click`, `header_cell_bbox`); width and
+  Hidden Column already had rows; its two unit format buttons are now rows under the headers, **Unit Format**
+  (this schedule's, gray when following the default) and **Default Unit Format** (the parameter's), each cell
+  opening the editor (`OverrideTable.format_rows`, `DDMGUI._schedule_format_rows`).
+- User: only the header groups and column headers stay frozen (`OverrideTable.frozen_bottom`); Hidden Column,
+  Column Width and the unit format rows scroll away with the body, under a "Column Settings" section label.
+- Fix: on Linux the Schedule Builder (and any modal window) could fail to open with "grab failed: window not
+  viewable"; `ddm_windows.grab` retries the grab until the window is on screen, without blocking. Full suite on Linux:
+  528 passed, 3 skipped.
+
 ## 2026-12-04: Formula rows don't grow to fit
 - User: in the Schedule Builder, wrapped values make rows taller; formulas are now the exception. Default
   Formula rows (Parameter, family and All Families sections) carry `"wrap": False`; `OverrideTable` keeps such

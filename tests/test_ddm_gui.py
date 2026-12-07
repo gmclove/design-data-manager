@@ -1719,18 +1719,30 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         table = next(widget for widget in descendants(schedule_popup) if isinstance(widget, OverrideTable))
         assert table.parameter_names == ["Length", "Width"]
 
+        # No Schedule Column Settings window: one click on a header selects it and edits its text in place.
         header_y = table.header_top + 10
-        table._on_double_click(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
+        click = SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y, state=0)
+        table._on_mouse_down(click)
+        assert table._cell_editor is None  # it opens when the button is let go
+        table._on_mouse_up(click)
         root.update()
-        width_dialog = find_window(schedule_popup, "Schedule Column Settings")
-        width_entries = [widget for widget in descendants(width_dialog) if isinstance(widget, ttk.Entry)]
-        width_entries[1].insert(0, "2.25")
-        hidden_box = next(widget for widget in descendants(width_dialog) if isinstance(widget, ttk.Checkbutton))
-        assert hidden_box.cget("text") == "Hidden Column (Shown Only in the Working Schedule)"
-        hidden_box.invoke()
-        find_button(width_dialog, "Save").invoke()
-
+        assert table.get_selected_parameter_names() == ["Width"]
+        assert not [w for w in schedule_popup.winfo_children() if isinstance(w, tk.Toplevel)]
+        entry, finish = table._cell_editor
+        assert entry.get() == "" and entry.placeholder == "Width"
+        entry.insert(0, "WIDTH (IN)")
+        finish(True)
         schedule = gui.catalog.get_schedule("Schedule A")
+        assert schedule.header_text_overrides == {"Width": "WIDTH (IN)"}
+        assert table.header_texts["Width"] == "WIDTH (IN)"
+
+        # The width and Hidden Column have their own rows under the headers.
+        table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 10, y=table.width_row_top + 5, state=0))
+        entry, finish = table._cell_editor
+        entry.insert(0, "2.25")
+        finish(True)
+        table._on_mouse_down(SimpleNamespace(
+            x=table.column_offsets[1] + 10, y=table.hidden_row_top + table.hidden_row_height // 2, state=0))
         assert schedule.grid_column_width_overrides == {"Width": 2.25}
         # Width is the last column, which stretches on screen to fill the window; its set width stays 2.25 in.
         assert table._base_column_widths[1] == 2.25 * table.pixels_per_inch
@@ -1740,19 +1752,23 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         # The Hidden Column row under the headers toggles a column with one click.
         hidden_row_y = table.hidden_row_top + table.hidden_row_height // 2
-        assert table.body_top == table.hidden_row_top + 2 * table.row_height  # Hidden Column, Column Width
+        # Hidden Column, Column Width, Unit Format, Default Unit Format
+        assert table.body_top == table.hidden_row_top + 4 * table.row_height
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == {"Length", "Width"}
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == {"Length"}
         assert table.hidden_names == {"Length"}
-        assert table.get_selected_parameter_names() == []  # a checkbox click doesn't select the header
+        # A checkbox click doesn't change the selection (Width's, from clicking its header above).
+        assert table.get_selected_parameter_names() == ["Width"]
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == set()
 
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=header_y, state=0))
         table._on_mouse_drag(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
+        table._on_mouse_up(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
         assert table.get_selected_parameter_names() == ["Length", "Width"]
+        assert table._cell_editor is None  # a drag across headers only selects
         find_button(schedule_popup, "Group Selected Headers").invoke()
         root.update()
         dialog = find_window(schedule_popup, "Name Header Group")
@@ -1833,13 +1849,17 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         root.update()
         schedule_popup = find_window(root, "Schedule Builder: Schedule A")
         table = next(widget for widget in descendants(schedule_popup) if isinstance(widget, OverrideTable))
-        table._on_double_click(SimpleNamespace(x=table.column_offsets[0] + 10, y=table.header_top + 10))
-        root.update()
-        settings = find_window(schedule_popup, "Schedule Column Settings")
+        assert [row["label"] for row in table.format_rows] == ["Unit Format", "Default Unit Format"]
+        assert [cell["text"] for cell in table.format_rows[0]["cells"]] == ["Project Units", "Project Units"]
 
-        find_button(settings, "Parameter Default...").invoke()
-        root.update()
-        default_editor = find_window(settings, "Parameter Unit Format")
+        def click_format(row):
+            # The Unit Format rows under the headers open the editors (no column settings window).
+            table._on_mouse_down(SimpleNamespace(
+                x=table.column_offsets[0] + 10, y=table.format_rows_top + row * table.row_height + 5, state=0))
+            root.update()
+
+        click_format(1)
+        default_editor = find_window(schedule_popup, "Parameter Unit Format")
         unit = next(widget for widget in descendants(default_editor)
                     if isinstance(widget, ttk.Combobox) and "Millimeters" in widget.cget("values"))
         unit.set("Millimeters")
@@ -1860,10 +1880,12 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
             "symbol_type_id": "autodesk.unit.symbol:mm-1.0.1",
             "accuracy": 1.0,
         }
+        # The schedule follows the parameter's default, in gray, until it has its own.
+        assert table.format_rows[0]["cells"][0]["text"] == "Millimeters, mm, 1"
+        assert table.format_rows[0]["cells"][0]["state"] == "inherited"
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         unit = next(widget for widget in descendants(override_editor)
                     if isinstance(widget, ttk.Combobox) and "Feet" in widget.cget("values"))
         unit.set("Feet")
@@ -1885,9 +1907,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
             "accuracy": 0.125,
         }
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         unit = next(widget for widget in descendants(override_editor)
                     if isinstance(widget, ttk.Combobox) and "Use Project Default" in widget.cget("values"))
         unit.set("Use Project Default")
@@ -1901,9 +1922,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         assert schedule.unit_format_overrides == {}
         assert schedule.unit_format_for_column("Length") == gui.catalog.get_param("Length").unit_format
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         project_default = next(
             widget for widget in descendants(override_editor)
             if isinstance(widget, ttk.Checkbutton)
@@ -1913,9 +1933,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         find_button(override_editor, "Save").invoke()
         assert schedule.unit_format_overrides == {"Length": {"use_default": True}}
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         project_default = next(
             widget for widget in descendants(override_editor)
             if isinstance(widget, ttk.Checkbutton)
@@ -3485,24 +3504,34 @@ def test_override_table_keeps_label_columns_and_header_rows_in_place_when_scroll
             x, y = table.coords(item)[:2]
             return x - table.canvasx(0), y - table.canvasy(0)  # where it shows on screen
 
-        labels_before, header_before = place("Row 3"), place("Hidden Column")
+        labels_before, corner_before = place("Row 3"), place("Schedule")
+        hidden_before = place("Hidden Column")
         table.xview_moveto(0.5)
         table.yview_moveto(0.5)
         root.update()
         assert table.canvasx(0) > 0 and table.canvasy(0) > 0
-        assert place("Hidden Column") == header_before  # the label corner stays put
+        assert place("Schedule") == corner_before  # the label corner stays put
         assert place("Row 3")[0] == labels_before[0]  # row labels stay left, scrolling down with the rows
         assert place("GROUP")[1] == pytest.approx(table.group_row_height / 2)  # header rows stay on top
+        # Only the header groups and column headers are frozen (user, 2026-12-04): the column settings
+        # rows under them scroll away with the body.
+        assert place("Hidden Column")[1] < hidden_before[1]
 
-        # Clicks still land where things show: a header row, a label, a body cell.
+        # Clicks still land where things show: a header, a label, a body cell.
         column = table._column_at(table.canvasx(table.left + 5))
-        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.hidden_row_top + 5, state=0))
-        assert clicked == [names[column]]
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.header_top + 5, state=0))
+        assert table.get_selected_parameter_names() == [names[column]]
         table._on_mouse_down(SimpleNamespace(x=table.left - 20, y=table.body_top + 5, state=0))
-        assert len(clicked) == 1  # a row label isn't a cell
-        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.body_top + 5, state=0))
-        row = table._row_index_at(table.canvasy(table.body_top + 5))
+        assert clicked == []  # a row label isn't a cell
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.frozen_bottom + 40, state=0))
+        row = table._row_index_at(table.canvasy(table.frozen_bottom + 40))
         assert clicked[-1] == (row, column)
+
+        # Scrolled back up, the Hidden Column row is under the headers again and toggles as before.
+        table.yview_moveto(0)
+        root.update()
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.hidden_row_top + 5, state=0))
+        assert clicked[-1] == names[column]
     finally:
         root.destroy()
 

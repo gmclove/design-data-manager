@@ -5,6 +5,7 @@ from tkinter import messagebox, ttk
 import pandas as pd
 
 from config.app_paths import FEATURES
+from ddm_windows import grab
 from revit_parameter_manager import ScheduleSection
 from table_view import DEFAULT_TABLE_VIEW
 
@@ -623,7 +624,7 @@ class SectionWindows:
         editor = tk.Toplevel(parent)
         editor.title("Name Header Group")
         editor.transient(parent)
-        editor.grab_set()
+        grab(editor)
         editor.geometry("360x130")
         ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
         caption_var = tk.StringVar(editor)

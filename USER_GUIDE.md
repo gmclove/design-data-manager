@@ -85,9 +85,14 @@ after the schedule; rename it as needed. Saving the section is one of the Builde
 Under the schedule window's table are **Add Parameter...**, **Remove Parameter**, **◀ Move
 Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 
-- **Frozen labels and headers:** the two label columns on the left and the header rows (group
-  levels, column headers, Hidden Column, Column Width) stay in place while the table scrolls.
-- **Selecting:** click a column header or a parameter's Name cell to select a column, or click a
+- **Frozen labels and headers:** the two label columns on the left and the header rows (header
+  groups and column headers) stay in place while the table scrolls. The Column Settings rows under
+  them (Hidden Column, Column Width, Unit Format, Default Unit Format) scroll away with the rest.
+- **Editing a header:** click a column header and type its text for this schedule, right in
+  the header (the click also selects the column; dragging across headers only selects). Enter or clicking away keeps it; Escape cancels; blank goes back to the parameter's
+  Default Header.
+- **Selecting:** click a column header (which also opens its text for editing) or a parameter's
+  Name cell to select a column, or click a
   family's name on the left to select the family. Ctrl-click adds to the selection and
   Shift-click selects a range.
 - **Swapping a column's parameter:** a plain click on a column's **Name** cell opens **Swap ... for
@@ -115,9 +120,11 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   takes its column settings and Schedule Default Values with it; a removed family takes its
   Schedule Default Values in that schedule.
 
-To set a column's Revit unit formatting, open **Schedule Column Settings** for a parameter column.
-**Schedule Override...** sets formatting for that column in this schedule. **Parameter Default...**
-sets the default used by schedules without an override. The **Parameters** tab's **Default Unit
+To set a column's Revit unit formatting, use the two rows under the column headers in the Schedule
+Builder. **Unit Format** is the format this schedule uses for the column: its own, or in gray the
+parameter's default (or Project Units) it follows; click it to set this schedule's own. **Default Unit
+Format** is the parameter's default, used by schedules without their own; click it to change it.
+Combined columns have no unit format and are shaded. The **Parameters** tab's **Default Unit
 Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
 click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
 into another parameter with the same data type to give it the same format. To clear a default, set
@@ -431,8 +438,7 @@ Each schedule in the database becomes three Revit schedules:
     - Fewer parts than before leaves the old last part in Revit, no longer updated: delete it.
 - **Columns:** every column takes its header text, width and header groups from the database. To
   hide a column, tick its box in the **Hidden Column** row under the column headers in the
-  schedule window. The same checkbox is also in the column settings that open when you
-  double-click a header.
+  schedule window.
 - **Running it again** with Override Existing Schedules on updates the schedules it made
   before: their columns, filter and header groups are rebuilt to match the database, and the
   views keep their place on sheets.
@@ -659,7 +665,7 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
   by every schedule that doesn't set its own.
 - **Default Header** (schedule window, Parameter section): the parameter's own header text, which
-  a column uses unless the schedule overrides it (double-click the column header). Gray means
+  a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.
 - **Parameter section in the schedule window:** click a cell to edit the parameter itself
   (Name, Default Header, Default Value, Formula, Group Under, Instance or Type). It changes the

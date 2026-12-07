@@ -3,6 +3,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from ddm_windows import grab
 from table_view import HeaderSort
 
 
@@ -13,7 +14,7 @@ class ScheduleNotesWindows:
         window = tk.Toplevel(parent)
         window.title(f"Schedule Notes: {schedule.name}")
         window.transient(parent)
-        window.grab_set()
+        grab(window)
         window.geometry("920x560")
 
         ttk.Label(
@@ -153,7 +154,7 @@ class ScheduleNotesWindows:
             editor = tk.Toplevel(window)
             editor.title(title)
             editor.transient(window)
-            editor.grab_set()
+            grab(editor)
             editor.geometry("520x250")
             ttk.Label(editor, text="Note text", style="Section.TLabel").pack(
                 anchor="w", padx=10, pady=(10, 4)
@@ -182,7 +183,7 @@ class ScheduleNotesWindows:
             editor.protocol("WM_DELETE_WINDOW", editor.destroy)
             window.wait_window(editor)
             if window.winfo_exists():
-                window.grab_set()
+                grab(window)
             return result["text"]
 
         def add_note(text=None):
