@@ -73,7 +73,9 @@ from revit_macro_module import (
     MACROS_ROOT, USER_SETTINGS_PATH, build_module, choose_module, chosen_module, find_macro_modules,
     load_settings, save_settings,
 )
-from revit_schedule_macro_generator import generate_schedule_data, generate_schedule_macro_source, install_macro
+from revit_schedule_macro_generator import (
+    DEFAULT_DIGIT_GROUPING, generate_schedule_data, generate_schedule_macro_source, install_macro,
+)
 from table_view import (
     DEFAULT_TABLE_VIEW,
     ColumnResizer,
@@ -3820,9 +3822,11 @@ class DDMGUI(
         for row, (key, label, capability) in enumerate(flag_specs, start=5):
             ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
             value = (initial_options or {}).get(key)
-            var = tk.StringVar(value=default_label if value is None else "On" if value else "Off")
+            # Digit grouping is on unless turned off (DEFAULT_DIGIT_GROUPING): its default says so.
+            unset = "Default (On)" if key == "use_digit_grouping" and DEFAULT_DIGIT_GROUPING else default_label
+            var = tk.StringVar(value=unset if value is None else "On" if value else "Off")
             widget = ttk.Combobox(
-                body, textvariable=var, values=[default_label, "On", "Off"], state="readonly", width=42
+                body, textvariable=var, values=[unset, "On", "Off"], state="readonly", width=42
             )
             widget.grid(row=row, column=1, sticky="ew", pady=4)
             flag_vars[key] = var

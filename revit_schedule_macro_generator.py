@@ -35,6 +35,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config.app_paths import BUNDLE_DIR
+from config.revit_unit_format_definitions import get_format_options_definition
 from revit_parameter_manager import COMMON_PARAM_NAMES, LINKER_PARAMETER, SCHEDULE_FILTER_PARAM
 
 FILTER_PARAMETER = SCHEDULE_FILTER_PARAM
@@ -73,6 +74,22 @@ def _csharp_string(value) -> str:
     return json.dumps(str(value), ensure_ascii=True)
 
 
+# Numbers use digit grouping (1,000) unless a unit format turns it off (user, 2026-12-07).
+DEFAULT_DIGIT_GROUPING = True
+
+
+def column_format_options(schedule, param):
+    """The unit format Revit gets for a column: the schedule's or parameter's (``unit_format_for_column``),
+    with digit grouping on by default for number columns (those with Revit unit formats) unless the
+    format sets it or asks for the project's settings. ``None``: Revit's project settings."""
+    options = schedule.unit_format_for_column(param.name)
+    if getattr(param, "is_combined", False) or get_format_options_definition(getattr(param, "dtype", None)) is None:
+        return options
+    if options is not None and ("use_default" in options or "use_digit_grouping" in options):
+        return options
+    return dict(options or {}, use_digit_grouping=DEFAULT_DIGIT_GROUPING)
+
+
 def schedule_specs(catalog):
     """What the macro builds: ``(specs, notes)``.
 
@@ -106,8 +123,8 @@ def schedule_specs(catalog):
                 # A combined parameter's parts; none for a parameter.
                 "parts": [dict(part) for part in param.parts] if getattr(param, "is_combined", False) else [],
                 **(
-                    {"format_options": schedule.unit_format_for_column(param.name)}
-                    if schedule.unit_format_for_column(param.name) is not None else {}
+                    {"format_options": column_format_options(schedule, param)}
+                    if column_format_options(schedule, param) is not None else {}
                 ),
             }
             for param in schedule.params

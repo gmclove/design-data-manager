@@ -86,7 +86,9 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
         schedule = gui.catalog.schedules[0]
         spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
         columns = [
-            {"parameter": item["parameter"], "heading": item["header"], "width_feet": item["width_feet"], "hidden": item["hidden"]}
+            {"parameter": item["parameter"], "heading": item["header"], "width_feet": item["width_feet"], "hidden": item["hidden"],
+             # Built as the database says, so number columns have the format it sends (digit grouping on).
+             **({"format_options": item["format_options"]} if "format_options" in item else {})}
             for item in spec["columns"]
         ]
         sent = {

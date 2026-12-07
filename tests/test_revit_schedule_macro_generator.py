@@ -124,6 +124,7 @@ def test_column_format_options_resolve_schedule_override_before_parameter_defaul
     assert schedule_specs(catalog)[0][0]["columns"][0]["format_options"] == {
         "unit_type_id": "autodesk.unit.unit:millimeters-1.0.1",
         "accuracy": 1.0,
+        "use_digit_grouping": True,  # on by default
     }
 
     schedule.set_unit_format_override("Length", {
@@ -133,6 +134,7 @@ def test_column_format_options_resolve_schedule_override_before_parameter_defaul
     assert schedule_specs(catalog)[0][0]["columns"][0]["format_options"] == {
         "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
         "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
+        "use_digit_grouping": True,
     }
     # The macro gets the format too (its own copy of the specs used to drop it).
     macro_column = embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]["columns"][0]
@@ -419,3 +421,27 @@ def test_schedule_data_carries_the_linker_families_with_guids(linker_catalog):
     }
     # Linking doesn't touch the schedule specs (or their last-sync records).
     assert data["schedules"] == schedule_specs(linker_catalog)[0]
+
+
+def test_number_columns_use_digit_grouping_unless_their_format_says_otherwise():
+    catalog = Catalog()
+    catalog.add_param("Count", "Number")
+    catalog.add_param("Length", "Length", unit_format={"accuracy": 1.0})
+    catalog.add_param("Plain", "Length", unit_format={"use_digit_grouping": False})
+    catalog.add_param("Tag", "Text")
+    schedule = catalog.add_schedule("S", field_names=["Count", "Length", "Plain", "Tag"])
+    schedule.set_unit_format_override("Count", {"use_default": True})
+
+    def formats():
+        return {column["parameter"]: column.get("format_options") for column in schedule_specs(catalog)[0][0]["columns"]}
+
+    assert formats() == {
+        "Count": {"use_default": True},  # asked for the project's settings: left alone
+        "Length": {"accuracy": 1.0, "use_digit_grouping": True},
+        "Plain": {"use_digit_grouping": False},  # turned off: stays off
+        "Tag": None,  # text: no unit format
+    }
+    schedule.set_unit_format_override("Count", None)
+    assert formats()["Count"] == {"use_digit_grouping": True}
+    # The database itself is unchanged: the default is applied on the way to Revit.
+    assert catalog.get_param("Count").unit_format is None and schedule.unit_format_overrides == {}

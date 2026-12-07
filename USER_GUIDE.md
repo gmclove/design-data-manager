@@ -124,7 +124,12 @@ To set a column's Revit unit formatting, use the two rows under the column heade
 Builder. **Unit Format** is the format this schedule uses for the column: its own, or in gray the
 parameter's default (or Project Units) it follows; click it to set this schedule's own. **Default Unit
 Format** is the parameter's default, used by schedules without their own; click it to change it.
-Combined columns have no unit format and are shaded. The **Parameters** tab's **Default Unit
+Combined columns have no unit format and are shaded.
+
+**Digit grouping is on by default:** every number column (lengths, areas, airflow, plain numbers and the
+other measured types) shows 1,000 rather than 1000 in Revit, unless its format turns **Use Digit
+Grouping** Off, or the schedule's format asks for the Revit project's settings. Text and combined
+columns aren't affected. In the editor, Digit Grouping's unset choice reads **Default (On)**. The **Parameters** tab's **Default Unit
 Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
 click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
 into another parameter with the same data type to give it the same format. To clear a default, set
