@@ -20,6 +20,7 @@ from revit_schedule_macro_generator import (
     TRACKING_SCHEMA_GUID,
     WIDTHS_EXPORT_VERSION,
     WORKING_SUFFIX,
+    embedded_schedule_data,
     generate_schedule_data,
     generate_schedule_macro_source,
     install_macro,
@@ -97,7 +98,8 @@ def test_each_schedule_becomes_three_revit_schedules():
 
 
 def test_columns_carry_headers_widths_in_feet_and_hidden_flags():
-    specs, notes = schedule_specs(make_catalog())
+    catalog = make_catalog()
+    specs, notes = schedule_specs(catalog)
 
     assert notes == []
     assert specs[0]["columns"] == [
@@ -107,12 +109,9 @@ def test_columns_carry_headers_widths_in_feet_and_hidden_flags():
     ]
     assert specs[0]["header_groups"] == [{"caption": "Performance", "parameters": ["DDM_Airflow", "DDM_Capacity"]}]
 
-    source = generate_schedule_macro_source(make_catalog())
-    assert 'new DdmColumn("DDM_Airflow", "Design Airflow", 2, false),' in source
-    assert 'new DdmColumn("DDM_Notes", "DDM_Notes", 0.0833333333333, true),' in source
-    assert 'new DdmHeaderGroup("Performance", new[] { "DDM_Airflow", "DDM_Capacity" }),' in source
-    assert ", new DdmSorting(" not in source  # not sorted: the schedule's default
-    assert "sorting" not in specs[0]
+    # The macro carries the same specs the add-in reads.
+    assert embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"] == specs
+    assert "sorting" not in specs[0]  # not sorted: the schedule's default
 
 
 def test_column_format_options_resolve_schedule_override_before_parameter_default():
@@ -135,6 +134,9 @@ def test_column_format_options_resolve_schedule_override_before_parameter_defaul
         "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
         "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
     }
+    # The macro gets the format too (its own copy of the specs used to drop it).
+    macro_column = embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]["columns"][0]
+    assert macro_column["format_options"] == schedule_specs(catalog)[0][0]["columns"][0]["format_options"]
 
 
 def test_sorting_goes_to_revit_on_the_schedules_columns():
@@ -157,14 +159,11 @@ def test_sorting_goes_to_revit_on_the_schedules_columns():
         "show_grand_total": True, "show_grand_total_title": True, "show_grand_total_count": False,
         "grand_total_title": "All Units",
     }
-    source = generate_schedule_macro_source(catalog)
-    assert ('new DdmSorting(new[] { new DdmSortLevel("DDM_Notes", false, false, true, false, true, false), '
-            'new DdmSortLevel("DDM_Airflow", true, false, false, true, true, true) }, true, true, false, "All Units")'
-            ) in source
+    assert embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]["sorting"] == (
+        specs[0]["sorting"])
     # A schedule that only has grand totals still gets them.
     schedule.set_sorting([], show_grand_total=True)
-    assert "new DdmSorting(Array.Empty<DdmSortLevel>(), true, true, true, \"Grand total\")" in (
-        generate_schedule_macro_source(catalog))
+    assert schedule_specs(catalog)[0][0]["sorting"]["show_grand_total"]
 
 
 def test_the_macro_asks_what_to_build_and_whether_to_override():
@@ -214,7 +213,7 @@ def test_schedules_in_a_catalog_have_different_guids():
 def test_the_macro_tracks_schedules_and_asks_when_a_name_has_changed():
     catalog = make_catalog()
     source = generate_schedule_macro_source(catalog)
-    assert f'new DdmSchedule("Mechanical Schedule", "{catalog.schedules[0].guid}", ' in source
+    assert embedded_schedule_data(source)["schedules"][0]["guid"] == catalog.schedules[0].guid
     assert "/*TRACKING_SCHEMA*/" not in source
     assert "ViewSchedule? existing = tracker.Find(key);" in source
     assert "tracker.Record(key, schedule);" in source
@@ -235,15 +234,18 @@ def test_schedule_settings_reach_the_macro():
     specs, _notes = schedule_specs(catalog)
     assert (specs[0]["filter_value"], specs[0]["itemize"], specs[0]["view_template"]) == (
         "Mechanical Schedule", True, "")
-    assert f'new DdmSchedule("Mechanical Schedule", "{catalog.schedules[0].guid}", "Mechanical Schedule", true, "",' in (
-        generate_schedule_macro_source(catalog))
+    macro_spec = embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]
+    assert (macro_spec["filter_value"], macro_spec["itemize"], macro_spec["view_template"]) == (
+        "Mechanical Schedule", True, "")
 
     schedule = catalog.schedules[0]
     schedule.filter_value = "MECH"
     schedule.itemize = False
     schedule.view_template = "IPS Schedules"
     source = generate_schedule_macro_source(catalog)
-    assert f'new DdmSchedule("Mechanical Schedule", "{schedule.guid}", "MECH", false, "IPS Schedules",' in source
+    macro_spec = embedded_schedule_data(source)["schedules"][0]
+    assert (macro_spec["filter_value"], macro_spec["itemize"], macro_spec["view_template"]) == (
+        "MECH", False, "IPS Schedules")
     assert "definition.IsItemized = spec.Itemize;" in source
     assert "ScheduleFilterType.Equal, spec.FilterValue" in source
     assert "schedule.ViewTemplateId = template.Id;" in source
@@ -260,8 +262,7 @@ def test_schedule_notes_reach_the_addin_and_generated_macro():
     assert data["schedules"][0]["comments"] == spec["comments"]
 
     source = generate_schedule_macro_source(catalog)
-    assert f'new DdmComment("{comment["id"]}", "Check the installed dimensions.")' in source
-    assert ", DdmSorting.None, new[] {" in source
+    assert embedded_schedule_data(source)["schedules"][0]["comments"] == spec["comments"]
 
 
 def test_header_groups_go_innermost_first():
@@ -289,7 +290,7 @@ def test_schedules_revit_cant_name_or_that_clash_are_left_out_with_a_note():
         "3D - Mechanical Schedule: its Revit schedule names clash with schedule 'Mechanical Schedule'; skipped.",
         "Empty: no columns; skipped.",
     ]
-    assert '"Empty: no columns; skipped.",' in generate_schedule_macro_source(catalog)
+    assert embedded_schedule_data(generate_schedule_macro_source(catalog))["notes"] == notes
 
 
 def test_the_macro_exports_schedule_widths_to_the_folder_it_is_given():
@@ -358,7 +359,7 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
     schedule.add_columns(["TAG"])
     assert schedule.status == status, "adding the combined column changes nothing else"
     source = generate_schedule_macro_source(demo, namespace="GLoveMacros", widths_folder=r'C:\DDM "data"\revit-widths')
-    assert "new DdmPart(" in source
+    assert embedded_schedule_data(source) == generate_schedule_data(demo, "the database", saved_at="")
     (tmp_path / "Generated.cs").write_text(source, encoding="utf-8")
     (tmp_path / "ThisApplication.cs").write_text(MACRO_ENTRY_POINT, encoding="utf-8")
     (tmp_path / "Macro.csproj").write_text(MACRO_PROJECT.format(framework=framework, revit=revit), encoding="utf-8")

@@ -8,7 +8,7 @@ import ddm_gui as gui_module
 from ddm_gui import DDMGUI
 from ddm_tables import catalog_from_tables, read_database_csv, write_database_csv
 from revit_parameter_manager import Catalog
-from revit_schedule_macro_generator import generate_schedule_macro_source, schedule_specs
+from revit_schedule_macro_generator import embedded_schedule_data, generate_schedule_macro_source, schedule_specs
 
 TERMS = ['Term1', 'Term2', 'Term3', 'Term4', 'Term5']
 TAG_PARTS = [
@@ -153,11 +153,7 @@ def test_the_macro_builds_a_combined_column():
 	assert specs[0]['columns'][0]['parts'][1] == {'parameter': 'Term2', 'prefix': '-', 'suffix': '', 'separator': ''}
 	assert specs[0]['columns'][1]['parts'] == []
 	source = generate_schedule_macro_source(catalog)
-	assert (
-		'new DdmColumn("TAG", "TAG", 0.0833333333333, false, new[] { new DdmPart("Term1", "", "", ""), '
-		'new DdmPart("Term2", "-", "", ""),'
-	) in source
-	assert 'new DdmColumn("Flow", "Flow", 0.0833333333333, false),' in source
+	assert embedded_schedule_data(source)['schedules'][0]['columns'] == specs[0]['columns']
 	assert 'definition.InsertCombinedParameterField(data, column.Parameter, definition.GetFieldCount())' in source
 
 

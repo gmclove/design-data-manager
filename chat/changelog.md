@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: The macro reads the same schedules data as the add-in (consolidation #1)
+- Bug fixed: the macro got its own C# copy of the schedule specs (`_spec_source` and helpers, about 90 lines),
+  which never passed unit formats, so macro-built schedules ignored them. Now `generate_schedule_macro_source`
+  embeds `generate_schedule_data`'s JSON (as `DdmDataLines`) and the macro parses it with the add-in's
+  `DdmScheduleData.Parse`. One format, one reader: new spec settings reach both without extra work.
+- Tests read the embedded data back with `embedded_schedule_data(source)` instead of matching C# text.
+- The compile-against-Revit test is skipped on Linux; run it on Windows. Full suite on Linux: 528 passed, 3 skipped.
+
 ## 2026-12-04: No column header pop-up; unit format rows; only headers frozen
 - User: the Schedule Column Settings window (double-click a column header) is gone; it was hard to get up in
   Revit. Its header text is now edited in place with one click on the header (it also selects the column;

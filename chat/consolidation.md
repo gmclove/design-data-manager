@@ -1,10 +1,10 @@
 # Consolidation review (2026-12-04)
 
-A review of repeated code and chances to consolidate, saved for later (user, 2026-12-04). Nothing here is
-done yet. Suggested order: 1, then 2 and 3, then 6; 5 needs the user's decision first. About 21,400 lines
+A review of repeated code and chances to consolidate, saved for later (user, 2026-12-04). Item 1 is
+done; the rest isn't yet. Suggested order: 1, then 2 and 3, then 6; 5 needs the user's decision first. About 21,400 lines
 at the time (Python app and C# add-in).
 
-1. **The schedule data reaches Revit two ways, and the macro's copy has drifted (a bug).** The add-in reads
+1. **Done 2026-12-07.** **The schedule data reaches Revit two ways, and the macro's copy has drifted (a bug).** The add-in reads
    the schedules file as JSON; the macro gets the same data as C# literals written by
    `revit_schedule_macro_generator.py` (`_spec_source`, `_sorting_source`, `_schedule_optional_source`,
    about 150 lines). That copy never passes `format_options`, so the macro builds every column with project

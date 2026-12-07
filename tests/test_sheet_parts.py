@@ -6,7 +6,7 @@ import pytest
 
 from revit_parameter_manager import SCHEDULE_FILTER_PARAM, Catalog, Schedule, normalized_sorting
 from revit_schedule_macro_generator import (
-    generate_schedule_macro_source, schedule_specs, sheet_part_letter, sheet_part_name,
+    embedded_schedule_data, generate_schedule_macro_source, schedule_specs, sheet_part_letter, sheet_part_name,
 )
 from revit_sync import WIDTH, schedule_differences
 
@@ -77,8 +77,7 @@ def test_the_schedules_file_and_macro_carry_the_parts(catalog):
         {"name": "Pumps (PART C)", "columns": ["Equipment Tag", "E"]},
     ]
     source = generate_schedule_macro_source(catalog)
-    assert 'new DdmSheetPart("Pumps (PART C)", new[] { "Equipment Tag", "E" })' in source
-    assert "Array.Empty<DdmComment>()" in source  # no notes, so parts still land in the right argument
+    assert embedded_schedule_data(source)["schedules"][0]["sheet_parts"] == spec["sheet_parts"]
 
 
 def test_parts_are_lettered_like_spreadsheet_columns():

@@ -25,8 +25,9 @@ or create a new schedule. A Revit schedule not tracked yet is matched by name, t
 tracked from then on. The record belongs to one project: a schedule copied to another
 project is matched by name there.
 
-The generated file is a fixed routine plus a table of schedule data; only the
-data changes from one database to the next.
+The generated file is a fixed routine (the add-in's, from revit-addin/Shared) plus the
+schedules data Save writes for the add-in, as JSON text the routine reads with the add-in's
+own reader; only the data changes from one database to the next.
 """
 
 import json
@@ -164,110 +165,32 @@ def schedule_specs(catalog):
     return specs, notes
 
 
-def _spec_source(spec):
-    lines = [
-        f"            new DdmSchedule({_csharp_string(spec['name'])}, {_csharp_string(spec['guid'])}, "
-        f"{_csharp_string(spec['filter_value'])}, "
-        f"{'true' if spec['itemize'] else 'false'}, {_csharp_string(spec['view_template'])},"
-    ]
-    lines.append("                new[]")
-    lines.append("                {")
-    for column in spec["columns"]:
-        parts = ""
-        if column.get("parts"):
-            parts = ", new[] { " + ", ".join(
-                "new DdmPart({}, {}, {}, {})".format(*(
-                    _csharp_string(part[key]) for key in ("parameter", "prefix", "suffix", "separator")
-                ))
-                for part in column["parts"]
-            ) + " }"
-        lines.append(
-            "                    new DdmColumn("
-            f"{_csharp_string(column['parameter'])}, {_csharp_string(column['header'])}, "
-            f"{column['width_feet']:.12g}, {'true' if column['hidden'] else 'false'}{parts}),"
-        )
-    lines.append("                },")
-    if spec["header_groups"]:
-        lines.append("                new[]")
-        lines.append("                {")
-        for group in spec["header_groups"]:
-            parameters = ", ".join(_csharp_string(name) for name in group["parameters"])
-            lines.append(
-                f"                    new DdmHeaderGroup({_csharp_string(group['caption'])}, new[] {{ {parameters} }}),"
-            )
-        lines.append("                }" + _schedule_optional_source(spec) + "),")
-    else:
-        lines.append("                Array.Empty<DdmHeaderGroup>()" + _schedule_optional_source(spec) + "),")
-    return lines
-
-
-def _csharp_bool(value) -> str:
-    return "true" if value else "false"
-
-
-def _sorting_source(spec) -> str:
-    """The DdmSchedule's last argument, sorting; nothing for an unsorted schedule (the default)."""
-    sorting = spec.get("sorting")
-    if not sorting or (not sorting["sort_group_fields"] and not sorting["show_grand_total"]):
-        return ""
-    levels = ", ".join(
-        "new DdmSortLevel({}, {}, {}, {}, {}, {}, {})".format(
-            _csharp_string(field["parameter"]), *(
-                _csharp_bool(field[key]) for key in (
-                    "descending", "show_header", "show_footer", "show_footer_title", "show_footer_count",
-                    "show_blank_line",
-                )
-            )
-        )
-        for field in sorting["sort_group_fields"]
-    )
-    levels_source = f"new[] {{ {levels} }}" if levels else "Array.Empty<DdmSortLevel>()"
-    return (
-        f", new DdmSorting({levels_source}, {_csharp_bool(sorting['show_grand_total'])}, "
-        f"{_csharp_bool(sorting['show_grand_total_title'])}, {_csharp_bool(sorting['show_grand_total_count'])}, "
-        f"{_csharp_string(sorting['grand_total_title'])})"
-    )
-
-
-def _schedule_optional_source(spec) -> str:
-    """The optional DdmSchedule arguments after header groups: sorting, active comments, sheet parts."""
-    sorting = _sorting_source(spec)
-    comments = spec.get("comments", [])
-    parts = spec.get("sheet_parts", [])
-    if not comments and not parts:
-        return sorting
-    comments_source = ", new[] { " + ", ".join(
-        f"new DdmComment({_csharp_string(comment['id'])}, {_csharp_string(comment['text'])})"
-        for comment in comments
-    ) + " }" if comments else ", Array.Empty<DdmComment>()"
-    if not parts:
-        return (sorting or ", DdmSorting.None") + comments_source
-    parts_source = ", new[] { " + ", ".join(
-        "new DdmSheetPart({}, new[] {{ {} }})".format(
-            _csharp_string(part["name"]), ", ".join(_csharp_string(name) for name in part["columns"]))
-        for part in parts
-    ) + " }"
-    return (sorting or ", DdmSorting.None") + comments_source + parts_source
-
-
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,
                                    widths_folder="", sync_path="") -> str:
     """The C# source of the ``CreateSchedulesFromDatabase`` macro for ``catalog``,
-    in ``namespace`` (the macro module's). ``ExportScheduleWidths`` writes to ``widths_folder``."""
-    specs, notes = schedule_specs(catalog)
-    data = []
-    for spec in specs:
-        data.extend(_spec_source(spec))
-    note_lines = [f"            {_csharp_string(note)}," for note in notes]
+    in ``namespace`` (the macro module's). ``ExportScheduleWidths`` writes to ``widths_folder``.
+
+    The macro carries the same schedules data Save writes for the add-in
+    (``generate_schedule_data``), as JSON text, and reads it with the add-in's own reader
+    (``DdmScheduleData.Parse``); so the two always build the same schedules (2026-12-07: the macro
+    used to get its own C# copy, which had fallen behind and dropped unit formats).
+    """
+    data = generate_schedule_data(catalog, source_name, saved_at="")
+    lines = json.dumps(data, indent=1, ensure_ascii=True).split("\n")
     return (
         _macro_template()
         .replace("/*SOURCE*/", source_name.replace("\n", " "))
         .replace("/*NAMESPACE*/", namespace)
         .replace("/*WIDTHS_FOLDER*/", _csharp_string(widths_folder))
         .replace("/*SYNC_PATH*/", _csharp_string(sync_path))
-        .replace("            /*NOTES*/\n", "".join(line + "\n" for line in note_lines))
-        .replace("            /*SCHEDULES*/\n", "".join(line + "\n" for line in data))
+        .replace("            /*DATA*/\n", "".join(f"            {_csharp_string(line)},\n" for line in lines))
     )
+
+
+def embedded_schedule_data(source):
+    """The schedules data inside a generated macro's source, as ``generate_schedule_data`` made it."""
+    block = source.split("DdmDataLines =\n        {\n", 1)[1].split("\n        };", 1)[0]
+    return json.loads("\n".join(json.loads(line.strip().rstrip(",")) for line in block.split("\n")))
 
 
 # The version of the schedules file; the add-in's DdmScheduleData.Version must match.
@@ -380,16 +303,16 @@ namespace /*NAMESPACE*/
 
     public partial class ThisApplication
     {
-        // Database schedules the generator left out, and why.
-        private static readonly string[] DdmGeneratorNotes =
+        // The database's schedules, and the notes on those left out: the schedules file Save writes
+        // for the add-in, as JSON text, read by the add-in's own reader.
+        private static readonly string[] DdmDataLines =
         {
-            /*NOTES*/
+            /*DATA*/
         };
 
-        private static readonly DdmSchedule[] DdmSchedules =
-        {
-            /*SCHEDULES*/
-        };
+        private static readonly DdmScheduleData DdmData = DdmScheduleData.Parse(string.Join("\n", DdmDataLines));
+        private static string[] DdmGeneratorNotes => DdmData.Notes;
+        private static DdmSchedule[] DdmSchedules => DdmData.Schedules;
 
         // Where ExportScheduleWidths writes, one file per project, for the Design Data Manager to read.
         private const string DdmWidthsFolder = /*WIDTHS_FOLDER*/;

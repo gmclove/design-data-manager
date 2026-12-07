@@ -146,7 +146,8 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
       rows line up; change a width in DDM, Save, apply, check every part follows.
 - [ ] Possible later: delete or flag a sheet part left over when a schedule needs fewer parts.
 - [ ] Later (user, 2026-12-04): consolidation review saved in [consolidation.md](consolidation.md); item 1 is a
-      bug (the macro drops unit formats). Ask the user before starting; item 5 needs their decision.
+      bug (the macro drops unit formats): done 2026-12-07. Ask the user before the next; item 5 needs
+      their decision.
 
 ## Revit add-in (user, 2026-11-09), branch `revit-addin` off `dev`
 A compiled C# add-in with a Design Data ribbon tab, plus the existing desktop app (which the ribbon opens).
