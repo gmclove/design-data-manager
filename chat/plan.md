@@ -7,6 +7,14 @@ This file is the plan. The original claude.ai doc
 (https://claude.ai/artifact/EVpeSRoyvJHmLp6cW37dtZ, last updated 2026-11-01) is now history: its
 open items were copied below on 2026-11-05 and checked against the code.
 
+## Schedule categories and working sheets (user, 2026-12-08), branch `schedule-categories` off `dev`
+Plan (user's choices included): [schedule-categories-plan.md](schedule-categories-plan.md). Three steps: categories in
+the database, categories reaching Revit (Build Schedules by category), then Build Working Sheets (one sheet per
+schedule, `W-<code>-001`, Sheet Collections per category, no title block).
+- [ ] Step 1: categories in the database. - [ ] Step 2: categories reach Revit. - [ ] Step 3: working sheets.
+- [ ] Possible future development: pick a title block per project for working sheets; group schedules in the
+      Project Browser with a project parameter; lay out final schedules on drawing sheets.
+
 ## Current top priority: safely pilot Linker with existing Space IDs (user, 2026-12-01)
 - [ ] Needs the user, in Revit (2026-12-07): build the add-in, click Linker Table on the live project (read-only) and
       check the rows against what's known; it's the starting point for the audit below.
