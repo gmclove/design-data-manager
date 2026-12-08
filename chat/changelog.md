@@ -2,6 +2,16 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-08: Schedule categories (branch `schedule-categories`, step 1)
+- `Catalog.schedule_categories` (ordered `{name, code}`, defaults AC/AT/WG/WD) with add (code suggested from
+  initials), rename (schedules follow), recode, move, remove (schedules uncategorized); `Schedule.category` (the
+  list's spelling; a name a file or CSV gives that the list lacks is added). Saved in the database; format version
+  7 (also covers sheet parts, which were added within 6 without a bump). `schedule_category` column in the readable CSV.
+- Schedules tab: Category column, picked with a drop-down on one click (Add New... adds one), and
+  **Schedule Categories...** (`ddm_categories.py`). Schedule Builder: Category in Schedule Settings.
+- Not yet: Build Schedules by category (step 2); working sheets go on their own branch (user). Full suite on
+  Linux: 549 passed, 3 skipped.
+
 ## 2026-12-07: Linker tab with actions
 - User: the Linker table is now a main tab after Families (`LinkerPanel` in `ddm_linker.py`, while the Linker is on),
   replacing the window and the Families button. ID rows open to their elements. It reloads when Revit sends and

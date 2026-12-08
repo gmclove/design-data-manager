@@ -45,7 +45,7 @@ LINK_OVERRIDE_COLUMNS = {
 ENTRY_COLUMNS = [
     "family_name", "group_name", "parameter_name", "header_text_override",
     "grid_column_width_override", "unit_format_override", "hidden", "override_entry", "schedule_filter", "itemize", "sorting",
-    "view_template", "schedule_guid", "status", "validation_message",
+    "view_template", "schedule_category", "schedule_guid", "status", "validation_message",
 ]
 CSV_COLUMNS = [
     "record_type",     "name", "guid", "header_text", "grid_column_width", "unit_format", "dtype", "group_under",
@@ -53,7 +53,7 @@ CSV_COLUMNS = [
     "country", "country_code", "category", "category_code", "category_1", "category_1_code", "category_2",
     "category_2_code", "description", "family_name", "parameter_name", "group_name",
     "header_text_override", "grid_column_width_override", "unit_format_override", "hidden", "override_entry",
-    "schedule_filter", "itemize", "sorting", "view_template", "schedule_guid", "caption",
+    "schedule_filter", "itemize", "sorting", "view_template", "schedule_category", "schedule_guid", "caption",
     "parameter_names", "top_row", "bottom_row", "hidden_parameter_names", "parts", "header_groups",
     "linker_tag_set", "linker_role_setting",
 ] + PARAM_TERM_COLUMNS
@@ -349,13 +349,15 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
         entry = schedules.setdefault(schedule_name, {
             # Fields keep the order they first appear in: the schedule's column order.
             "families": [], "fields": {}, "headers": {}, "widths": {}, "unit_formats": {}, "values": [], "hidden": set(),
-            "filter": "", "itemize": True, "view_template": "", "guid": "", "sorting": None,
+            "filter": "", "itemize": True, "view_template": "", "guid": "", "sorting": None, "category": "",
         })
         # Schedule-wide settings repeat on every row of the schedule; the first one given wins.
         if not entry["filter"]:
             entry["filter"] = text(row.get("schedule_filter"))
         if not entry["view_template"]:
             entry["view_template"] = text(row.get("view_template"))
+        if not entry["category"]:
+            entry["category"] = text(row.get("schedule_category"))
         if not entry["guid"]:
             entry["guid"] = text(row.get("schedule_guid"))
         if text(row.get("itemize")):
@@ -422,6 +424,9 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
             itemize=entry["itemize"],
             view_template=entry["view_template"] or None,
             guid=entry["guid"] or None,
+            # The readable CSV keeps each schedule's category name, not the codes: a category it names gets a
+            # suggested code.
+            category=entry["category"] or None,
         )
         sorting = entry["sorting"] or {}
         if sorting:
@@ -562,6 +567,7 @@ def _schedule_rows(catalog, columns):
             "itemize": schedule.itemize,
             "sorting": sorting_text(schedule),
             "view_template": _blank(schedule.view_template),
+            "schedule_category": _blank(schedule.category),
             "schedule_guid": schedule.guid,
             "override_entry": _blank(value),
             "status": schedule.status,

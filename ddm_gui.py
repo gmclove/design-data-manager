@@ -56,6 +56,7 @@ from ddm_formula import FormulaBuilderWindows
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
+from ddm_categories import ScheduleCategoryWindows
 from ddm_linker import LinkerWindows
 from ddm_schedule_builder import ScheduleBuilderWindows
 from ddm_schedule_import import ScheduleImportWindows
@@ -161,7 +162,7 @@ OVERRIDE_RULES = (
 
 class DDMGUI(
     SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows, SheetPartsWindows, ScheduleBuilderWindows,
-    LinkerWindows,
+    LinkerWindows, ScheduleCategoryWindows,
     RevitSyncWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
@@ -178,6 +179,7 @@ class DDMGUI(
         # Schedules: the schedules each family is on (shown only; link families in the Schedule Builder).
         "families": [column for column in FAMILY_COLUMNS if column != "status"][:-1]
         + ["schedules", "linker_role", "status", "validation_message"],
+        "groups": ["name", "schedule_category", "family_count", "parameter_count", "status", "validation_message"],
     }
     # Worked out from the database, so shown but never edited.
     _shown_only_columns = {"status", "validation_message", "guid", "schedules"}
@@ -211,9 +213,10 @@ class DDMGUI(
         "family_count": "Family Count",
         "parameter_count": "Parameter Count",
         "guid": "GUID",
+        "schedule_category": "Category",
     }
 
-    _schedule_summary_columns = ["name", "family_count", "parameter_count", "status", "validation_message"]
+    _schedule_summary_columns = _table_columns["groups"]
 
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -886,6 +889,7 @@ class DDMGUI(
             [
                 {
                     "name": schedule.name,
+                    "schedule_category": schedule.category or "",
                     "family_count": len(schedule.fams),
                     "parameter_count": len(schedule.params),
                     "status": schedule.status,
@@ -1008,6 +1012,8 @@ class DDMGUI(
             ttk.Button(bar, text="Add Combined Parameter...", command=self.open_combined_window).pack(side="right")
         elif table_name == "groups":
             ttk.Button(bar, text="Duplicate Schedule...", command=self._duplicate_selected_schedule).pack(side="right")
+            ttk.Button(bar, text="Schedule Categories...", command=self.open_schedule_categories).pack(
+                side="right", padx=(0, 6))
             ttk.Button(bar, text="Delete Schedules...", command=self._delete_selected_schedules).pack(
                 side="right", padx=(0, 6))
             ttk.Button(bar, text="Import From Revit...", command=self.open_schedule_import).pack(
@@ -1064,6 +1070,8 @@ class DDMGUI(
             self.family_tree.bind("<Button-1>", lambda event: self._on_tree_click(event, "families"), add="+")
         if self.group_tree is not None:
             self.group_tree.bind("<Double-1>", self._open_selected_schedule_window)
+            # One click on a Category cell picks the schedule's category; double-clicking elsewhere opens it.
+            self.group_tree.bind("<Button-1>", self._on_schedule_tree_click, add="+")
         if self.section_tree is not None:
             self.section_tree.bind("<Double-1>", self._open_selected_section_window)
         if self.combined_tree is not None:
@@ -1291,6 +1299,8 @@ class DDMGUI(
             items = self.catalog.params
         elif table_name == "families":
             items = self.catalog.families
+        elif table_name == "groups" and column_name == "schedule_category":
+            items = self.catalog.schedules
         else:
             raise ValueError(f"The {table_name} table can't be edited directly.")
         if row_index < 0 or row_index >= len(items):
@@ -1298,6 +1308,8 @@ class DDMGUI(
 
         if table_name == "params":
             self._set_param_field(items[row_index], column_name, new_value)
+        elif table_name == "groups":
+            items[row_index].category = cell_text(new_value) or None
         else:
             self._set_family_field(items[row_index], column_name, new_value)
         self.validate_all()
@@ -1435,6 +1447,8 @@ class DDMGUI(
             return self.catalog.names(column_name) + [ADD_NEW]
         if column_name == "linker_role":
             return list(self._linker_role_choices)
+        if column_name == "schedule_category":
+            return [category["name"] for category in self.catalog.schedule_categories] + [ADD_NEW]
         return self._revit_dropdown_values(column_name)
 
     def _ask_new_code_entry(self, kind: str, parent=None):
@@ -2914,6 +2928,14 @@ class DDMGUI(
         # Wait in case this is the first click of a double-click.
         self._pending_tree_edit = self.root.after(self._single_click_delay_ms, start)
 
+    def _on_schedule_tree_click(self, event):
+        """Schedules tab: one click on a Category cell opens its drop-down."""
+        cell = self._tree_cell_at(self.group_tree, "groups", event)
+        if cell is None or self._get_table_columns("groups")[cell[1]] != "schedule_category":
+            return None
+        self._start_tree_cell_edit(self.group_tree, "groups", *cell)
+        return None
+
     def _start_tree_cell_edit(self, tree: ttk.Treeview, table_name: str, row_id: str, column_number: int):
         """Edit one cell of a main table in place: Enter or clicking away saves, Escape cancels."""
         self._finish_tree_cell_edit(False)
@@ -2967,7 +2989,9 @@ class DDMGUI(
             finishing = True
             new_value = editor.get()
             if new_value == ADD_NEW:
-                new_value = (self._ask_new_code_entry(field_name, tree) if save else None) or current_value
+                ask = self._ask_new_schedule_category if field_name == "schedule_category" else (
+                    lambda parent: self._ask_new_code_entry(field_name, parent))
+                new_value = (ask(tree) if save else None) or current_value
             if save and new_value != current_value:
                 try:
                     self._apply_cell_value(table_name, row_index, field_name, new_value)

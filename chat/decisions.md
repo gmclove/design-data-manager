@@ -350,3 +350,7 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   finished schedule with the other parts' columns hidden (the user's Revit method), so rows line up; DDM keeps
   the one master and rebuilds every part from it. Breaks are worked out from a sheet width and can be moved by
   hand; repeated columns are per schedule (tag by default); the full schedule stays; notes on the last part.
+- **Schedule categories are an editable list with codes** (user, 2026-12-08): each schedule picks one; codes go in
+  working sheet numbers (`W-<code>-001`). Saving them bumps the database format to 7, so released apps refuse a
+  database saved with categories until updated (the rule: older apps refuse rather than drop data).
+- **Working sheets on their own branch** (user, 2026-12-08), after `schedule-categories`.

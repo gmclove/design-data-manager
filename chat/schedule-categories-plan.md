@@ -19,7 +19,9 @@ George's decisions (2026-12-08):
   project parameter on schedules, so schedules stay in Revit's flat list.
 - **Title block:** none for now. Picking a title block per project is noted as possible future development.
 
-## Approach (three steps, each committed on `dev` and tested before the next)
+## Approach (three steps, each tested before the next)
+Branches (user, 2026-12-08): steps 1 and 2 on `schedule-categories`; step 3 on its own `working-sheets` branch, started
+from `schedule-categories` because sheet numbers use category codes. The spec's `working_sheet` fields move to step 3.
 
 ### Step 1: categories in the database (Python, fully testable here)
 - **`revit_parameter_manager.py`:**

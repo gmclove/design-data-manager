@@ -1468,7 +1468,8 @@ def test_schedule_summary_uses_single_value_columns_only():
     gui = make_test_gui()
     summary = gui._build_schedule_summary_df()
 
-    assert list(summary.columns) == ["name", "family_count", "parameter_count", "status", "validation_message"]
+    assert list(summary.columns) == ["name", "schedule_category", "family_count", "parameter_count", "status",
+                                     "validation_message"]
     assert "Schedule A" in summary["name"].tolist()
 
 
@@ -2643,7 +2644,15 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
         assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
                           "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes",
-                          "Sheet Parts", "Not Split"]
+                          "Sheet Parts", "Not Split", "Category"]
+        # The Category drop-down sets the schedule's category (blank: none).
+        assert box.category_var.get() == ""
+        box.category_var.set("Waterside Generation")
+        box.set_category()
+        assert schedule.category == "Waterside Generation"
+        box.category_var.set("")
+        box.set_category()
+        assert schedule.category is None
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
         # Itemize Every Instance moved into the Sorting/Grouping window, as in Revit.
         assert not [w for w in descendants(box) if isinstance(w, ttk.Checkbutton)]
@@ -2944,7 +2953,8 @@ def test_schedule_window_adds_parameters_after_the_selected_column_and_adds_fami
         assert [fam.name for fam in schedule.fams] == before + [target.name]
         # The Schedules tab updates on Apply.
         find_window(root, f"Schedule Builder: {schedule.name}").builder_buttons.apply()
-        assert gui.group_tree.item(gui.group_tree.get_children()[0], "values")[1] == str(len(before) + 1)
+        family_count = gui._get_table_columns("groups").index("family_count")
+        assert gui.group_tree.item(gui.group_tree.get_children()[0], "values")[family_count] == str(len(before) + 1)
         table, _bar = schedule_window_parts(root, schedule)
         assert target.name in table._family_names()
     finally:

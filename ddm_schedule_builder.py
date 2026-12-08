@@ -402,6 +402,24 @@ class ScheduleBuilderWindows:
         parts_label.pack(side="left", padx=(8, 0))
         box.parts_label = parts_label  # for tests
 
+        # The schedule's category: groups schedules and numbers their working sheets.
+        ttk.Label(box, text="Category", style="Section.TLabel").grid(row=5, column=0, sticky="w")
+        category_var = tk.StringVar(box, value=schedule.category or "")
+        category_combo = ttk.Combobox(
+            box, textvariable=category_var, state="readonly", width=40,
+            values=[""] + [category["name"] for category in self.catalog.schedule_categories],
+        )
+        category_combo.grid(row=5, column=1, columnspan=2, sticky="w", padx=(12, 0), pady=2)
+
+        def set_category(_event=None):
+            wanted = category_var.get() or None
+            if wanted != schedule.category:
+                schedule.category = wanted
+                self.validate_all()
+
+        category_combo.bind("<<ComboboxSelected>>", set_category)
+        box.category_var, box.set_category = category_var, set_category  # for tests
+
         def save(_event=None):
             current = (schedule.filter_value or "", schedule.view_template or "")
             wanted = (filter_entry.get().strip(), template_entry.get().strip())

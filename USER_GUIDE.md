@@ -71,6 +71,20 @@ To rename a schedule, edit its name at the top of the schedule window. Enter or 
 renames it, and Escape undoes the edit. A blank name or one another schedule has is refused. A
 blank Schedule Filter follows the new name.
 
+**Schedule categories** group schedules, for example Airside Centralized, Airside Terminal, Waterside
+Generation and Waterside Distribution (a new database starts with these four).
+- **Picking one:** click a schedule's **Category** cell on the Schedules tab and pick from the list, or use
+  **Category** in the Schedule Builder's Schedule Settings. Blank means uncategorized. **Add New...** at the end of
+  the list adds a category.
+- **Managing the list:** **Schedule Categories...** on the Schedules tab. Select a category to change its name or code
+  (**Save Changes**), **Move Up**/**Move Down** to reorder, **Add New...** or **Remove...**. Renaming a category
+  renames it on its schedules; removing one leaves its schedules uncategorized.
+- **Codes:** each category has a short code of letters and digits, such as `AC`. It goes in working sheet numbers
+  (`W-AC-001`), and the list's order is the working sheets' order. A new category's code defaults to its initials.
+- **Saving:** categories make the database file format version 7. Older copies of the app, including the released
+  0.3.0 Beta, refuse to open it until they're updated. The readable CSV keeps each schedule's category name but not
+  the codes.
+
 To copy a schedule, select it on the Schedules tab and click **Duplicate Schedule...**. Name the
 copy (it suggests "*name* Copy") and click **Duplicate**. The copy gets everything the original
 has: columns, families, overrides, header groups, hidden columns, sections and settings. It goes

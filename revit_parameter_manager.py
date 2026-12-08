@@ -20,12 +20,23 @@ from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
 from formula import FORMULA_FUNCTIONS, check_syntax, rename_reference, scan_references, tokenize
 
-CATALOG_FORMAT_VERSION = 6
+CATALOG_FORMAT_VERSION = 7
 # Version 2 files lack schedule field lists and per-schedule family overrides; both default.
 # Client and country codes were added within version 3; files without them load with none.
 # Version 3 files have no schedule sections. Version 4 added combined parameters; version 5 adds
-# schedule notes and their history. Older apps must refuse newer versions rather than drop data.
-READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4, 5, 6)
+# schedule notes and their history. Version 7 adds schedule categories (and covers sheet parts, added
+# within 6). Older apps must refuse newer versions rather than drop data.
+READABLE_CATALOG_FORMAT_VERSIONS = (2, 3, 4, 5, 6, 7)
+
+# Schedule categories a new database starts with, as (name, code) (user, 2026-12-08). The code goes in
+# working sheet numbers (W-AC-001), so it's letters and digits.
+DEFAULT_SCHEDULE_CATEGORIES = (
+	('Airside Centralized', 'AC'),
+	('Airside Terminal', 'AT'),
+	('Waterside Generation', 'WG'),
+	('Waterside Distribution', 'WD'),
+)
+MAX_SCHEDULE_CATEGORY_CODE_LENGTH = 6
 
 # Families name a client, a country, a Category 1 and a Category 2, each picked from a list
 # the user adds to; the catalog keeps one code (abbreviation) for each, unique per kind.
@@ -1387,7 +1398,7 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None, sheet_parts=None):
+				 unit_format_overrides=None, sheet_parts=None, category=None):
 		self._name = None
 		self.catalog = None
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
@@ -1442,11 +1453,17 @@ class Schedule(object):
 		self.sheet_part_breaks = None  # None: worked out from the width (auto_sheet_part_breaks)
 		if sheet_parts:
 			self.set_sheet_parts(sheet_parts.get('width'), sheet_parts.get('repeat'), sheet_parts.get('breaks'))
+		# The schedule's category (Catalog.schedule_categories), by name; None: uncategorized.
+		self._category = None
+		self.category = category
 		self.comments = self._load_comments(comments or [])
 		self.status = 'Ready'
 		self.validation_message = ''
 		if catalog is not None:
 			catalog._register_schedule(self)
+			if self._category is not None:
+				# A category a file or table names but the list lacks is added (with a suggested code).
+				self._category = catalog.ensure_schedule_category(self._category)['name']
 		self.fams.extend(fams or [])
 		self.refresh_params()
 		for group in header_groups or []:
@@ -1726,6 +1743,20 @@ class Schedule(object):
 		if self.catalog is not None:
 			self.catalog._check_schedule_name_free(cleaned_name, ignore=self)
 		self._name = cleaned_name
+
+	@property
+	def category(self):
+		return self._category
+
+	@category.setter
+	def category(self, name):
+		name = _clean_optional(name)
+		if name is not None and self.catalog is not None:
+			category = self.catalog.get_schedule_category(name)
+			if category is None:
+				raise ValueError("Unknown schedule category '{}': add it under Schedule Categories first.".format(name))
+			name = category['name']  # the list's spelling
+		self._category = name
 
 	def add_family(self, fam):
 		self.fams.append(fam)
@@ -2568,6 +2599,8 @@ class Schedule(object):
 				}
 				for comment in self.comments
 			]
+		if self.category is not None:
+			data['category'] = self.category
 		if self.sheet_width is not None:
 			data['sheet_parts'] = {
 				'width': self.sheet_width,
@@ -2619,6 +2652,7 @@ class Schedule(object):
 			grand_total_title=data.get('grand_total_title'),
 			comments=data.get('comments', []),
 			sheet_parts=data.get('sheet_parts'),
+			category=data.get('category'),
 		)
 
 	def override_param(self, param_name, **overrides):
@@ -2759,6 +2793,108 @@ class Catalog(object):
 		# How family names are built: [{'term', 'use', 'prefix', 'suffix'}, ...] (FAMILY_NAME_TERMS).
 		self.family_name_format = [dict(part) for part in DEFAULT_FAMILY_NAME_FORMAT]
 		self.param_name_format = [dict(part) for part in DEFAULT_PARAM_NAME_FORMAT]
+		# Schedule categories, in order: [{'name', 'code'}]. Each schedule picks one (Schedule.category).
+		self.schedule_categories = [{'name': name, 'code': code} for name, code in DEFAULT_SCHEDULE_CATEGORIES]
+
+	# --- schedule categories ----------------------------------------------
+
+	def get_schedule_category(self, name):
+		key = (name or '').strip().casefold()
+		return next((category for category in self.schedule_categories if category['name'].casefold() == key), None)
+
+	def schedules_in_category(self, name):
+		category = self.get_schedule_category(name)
+		return [] if category is None else [s for s in self.schedules if s.category == category['name']]
+
+	@staticmethod
+	def _clean_category_code(code):
+		code = '' if code is None else str(code).strip().upper()
+		if not code or not code.isalnum() or not code.isascii() or len(code) > MAX_SCHEDULE_CATEGORY_CODE_LENGTH:
+			raise ValueError('A category code is 1 to {} letters or digits, such as AC: it goes in working sheet '
+							 'numbers (W-AC-001).'.format(MAX_SCHEDULE_CATEGORY_CODE_LENGTH))
+		return code
+
+	def _check_category_free(self, name, code, ignore=None):
+		for category in self.schedule_categories:
+			if category is ignore:
+				continue
+			if name is not None and category['name'].casefold() == name.casefold():
+				raise ValueError("There's already a schedule category named '{}'.".format(category['name']))
+			if code is not None and category['code'] == code:
+				raise ValueError("Category '{}' already has the code {}.".format(category['name'], code))
+
+	def suggested_category_code(self, name):
+		"""A free code for a category named ``name``: its initials (Airside Terminal: AT), numbered if taken."""
+		words = [word for word in str(name).replace('-', ' ').split() if word[:1].isalnum()]
+		base = ''.join(word[0] for word in words).upper()[:MAX_SCHEDULE_CATEGORY_CODE_LENGTH - 1] or 'C'
+		base = ''.join(char for char in base if char.isalnum() and char.isascii()) or 'C'
+		taken = {category['code'] for category in self.schedule_categories}
+		code, number = base, 2
+		while code in taken:
+			code = '{}{}'.format(base, number)
+			number += 1
+		return code
+
+	def add_schedule_category(self, name, code=None, after=None):
+		"""Add a category (with ``code``, or one made from its initials), after category ``after`` or last."""
+		name = _clean_name(name, 'Schedule category')
+		code = self.suggested_category_code(name) if code is None or not str(code).strip() else self._clean_category_code(code)
+		self._check_category_free(name, code)
+		category = {'name': name, 'code': code}
+		names = [entry['name'] for entry in self.schedule_categories]
+		position = names.index(after) + 1 if after in names else len(names)
+		self.schedule_categories.insert(position, category)
+		return category
+
+	def ensure_schedule_category(self, name):
+		"""The category named ``name``, added (with a suggested code) if there isn't one."""
+		return self.get_schedule_category(name) or self.add_schedule_category(name)
+
+	def rename_schedule_category(self, name, new_name):
+		"""Rename a category; its schedules follow."""
+		category = self.get_schedule_category(name)
+		if category is None:
+			raise ValueError('Schedule category not found: {}'.format(name))
+		new_name = _clean_name(new_name, 'Schedule category')
+		self._check_category_free(new_name, None, ignore=category)
+		old_name = category['name']
+		category['name'] = new_name
+		for schedule in self.schedules:
+			if schedule.category == old_name:
+				schedule._category = new_name
+		return category
+
+	def set_schedule_category_code(self, name, code):
+		category = self.get_schedule_category(name)
+		if category is None:
+			raise ValueError('Schedule category not found: {}'.format(name))
+		code = self._clean_category_code(code)
+		self._check_category_free(None, code, ignore=category)
+		category['code'] = code
+		return category
+
+	def move_schedule_category(self, name, step):
+		"""Move a category ``step`` places up (negative) or down the list; the order is the working sheets'."""
+		category = self.get_schedule_category(name)
+		if category is None:
+			raise ValueError('Schedule category not found: {}'.format(name))
+		index = self.schedule_categories.index(category)
+		target = max(0, min(len(self.schedule_categories) - 1, index + step))
+		self.schedule_categories.insert(target, self.schedule_categories.pop(index))
+		return target
+
+	def remove_schedule_category(self, name):
+		"""Remove a category; its schedules become uncategorized. Returns their names."""
+		category = self.get_schedule_category(name)
+		if category is None:
+			raise ValueError('Schedule category not found: {}'.format(name))
+		self.schedule_categories.remove(category)
+		affected = []
+		for schedule in self.schedules:
+			if schedule.category == category['name']:
+				schedule._category = None
+				affected.append(schedule.name)
+		return affected
 
 	# --- lookups ----------------------------------------------------------
 
@@ -3401,6 +3537,7 @@ class Catalog(object):
 			**{key: dict(self.codes[kind]) for kind, key in _CODE_KEYS.items()},
 			'family_name_format': [dict(part) for part in self.family_name_format],
 			'param_name_format': [dict(part) for part in self.param_name_format],
+			'schedule_categories': [dict(category) for category in self.schedule_categories],
 			**({'sections': [section.to_dict() for section in self.sections]} if self.sections else {}),
 			**({'combined_params': [combined.to_dict() for combined in self.combined_params]}
 			   if self.combined_params else {}),
@@ -3420,6 +3557,11 @@ class Catalog(object):
 			catalog.set_family_name_format(data['family_name_format'])
 		if data.get('param_name_format'):
 			catalog.set_param_name_format(data['param_name_format'])
+		# Older files have none saved: they get the defaults.
+		if 'schedule_categories' in data:
+			catalog.schedule_categories = []
+			for category in data['schedule_categories'] or []:
+				catalog.add_schedule_category(category.get('name'), category.get('code'))
 		for param_data in data.get('params', []):
 			Param.from_dict(param_data, catalog=catalog)
 		for fam_data in data.get('families', []):
