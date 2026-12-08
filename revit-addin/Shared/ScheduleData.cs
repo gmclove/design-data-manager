@@ -170,12 +170,27 @@ namespace DesignDataManager.Schedules
         public string[] Columns { get; }
     }
 
+    /// <summary>A schedule's category: its name, its code (for working sheet numbers) and its place in the list.</summary>
+    public sealed class DdmCategory
+    {
+        public DdmCategory(string name, string code, int order)
+        {
+            Name = name;
+            Code = code;
+            Order = order;
+        }
+
+        public string Name { get; }
+        public string Code { get; }
+        public int Order { get; }
+    }
+
     public sealed class DdmSchedule
     {
         public DdmSchedule(
             string name, string guid, string filterValue, bool itemize, string viewTemplate,
             DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null,
-            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null)
+            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null, DdmCategory? category = null)
         {
             Name = name;
             Guid = guid;
@@ -187,6 +202,7 @@ namespace DesignDataManager.Schedules
             Sorting = sorting ?? DdmSorting.None;
             Comments = comments ?? Array.Empty<DdmComment>();
             SheetParts = sheetParts ?? Array.Empty<DdmSheetPart>();
+            Category = category;
         }
 
         public string Name { get; }
@@ -200,6 +216,8 @@ namespace DesignDataManager.Schedules
         public DdmComment[] Comments { get; }
         // Empty unless the schedule is split into sheet parts.
         public DdmSheetPart[] SheetParts { get; }
+        // Null when uncategorized. Not in SpecJson: a new category isn't a change to the schedule in Revit.
+        public DdmCategory? Category { get; }
     }
 
     /// <summary>A parameter by name and shared-parameter GUID (blank when the database has none).</summary>
@@ -571,6 +589,10 @@ namespace DesignDataManager.Schedules
                     ? partNodes.EnumerateArray().Select(part => new DdmSheetPart(
                         Text(part, "name"),
                         part.GetProperty("columns").EnumerateArray().Select(name => name.GetString() ?? "").ToArray())).ToArray()
+                    : null,
+                spec.TryGetProperty("category", out JsonElement category) && category.ValueKind == JsonValueKind.Object
+                    ? new DdmCategory(Text(category, "name"), Text(category, "code"),
+                        category.TryGetProperty("order", out JsonElement order) && order.ValueKind == JsonValueKind.Number ? order.GetInt32() : 0)
                     : null);
         }
 

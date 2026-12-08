@@ -79,6 +79,8 @@ Generation and Waterside Distribution (a new database starts with these four).
 - **Managing the list:** **Schedule Categories...** on the Schedules tab. Select a category to change its name or code
   (**Save Changes**), **Move Up**/**Move Down** to reorder, **Add New...** or **Remove...**. Renaming a category
   renames it on its schedules; removing one leaves its schedules uncategorized.
+- **In Revit:** **Build Schedules** can show and build one category at a time (see **Revit Add-in**). A schedule's
+  category isn't part of what's compared with Revit, so recategorizing doesn't make it look changed.
 - **Codes:** each category has a short code of letters and digits, such as `AC`. It goes in working sheet numbers
   (`W-AC-001`), and the list's order is the working sheets' order. A new category's code defaults to its initials.
 - **Saving:** categories make the database file format version 7. Older copies of the app, including the released
@@ -215,6 +217,9 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
+  - **By category:** when schedules have categories, the dialog has a **Category** drop-down. Pick one to list only
+    its schedules (or **Uncategorized**), then **Select All** to build the whole category. The macro's dialog is
+    the same.
 - **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
   on **Review Revit Changes**: the changes made in Revit since the last sync, to accept into the database.
   The app has to have been opened once, so Revit knows where it is.

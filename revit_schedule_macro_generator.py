@@ -96,8 +96,9 @@ def schedule_specs(catalog):
     A spec is ``{"name", "guid", "filter_value", "itemize", "view_template",
     "columns": [{"parameter", "header", "width_feet", "hidden", "parts"}],
     "header_groups": [{"caption", "parameters"}]}``, plus ``"sorting"`` (``Schedule.sorting_dict``, its
-    levels only on these columns) when the schedule is sorted or has grand totals, and ``"sheet_parts"``
-    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts. Notes explain each database schedule
+    levels only on these columns) when the schedule is sorted or has grand totals, ``"sheet_parts"``
+    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts, and ``"category"``
+    (``{"name", "code", "order"}``) when it has one. Notes explain each database schedule
     left out, and are shown in Revit when the macro runs.
     """
     specs = []
@@ -175,6 +176,12 @@ def schedule_specs(catalog):
             spec["comments"] = comments
         if sheet_parts:
             spec["sheet_parts"] = sheet_parts
+        # The schedule's category, for picking a whole category in Build Schedules; the add-in leaves it out
+        # of the last-sync record, so recategorizing never makes a schedule look changed.
+        category = catalog.get_schedule_category(schedule.category) if schedule.category else None
+        if category is not None:
+            spec["category"] = {"name": category["name"], "code": category["code"],
+                                "order": catalog.schedule_categories.index(category)}
         # Only a sorted schedule has "sorting", as the add-in writes it, so specs compare the same.
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting

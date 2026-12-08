@@ -927,6 +927,18 @@ namespace DesignDataManager.Schedules
                 .Select(spec => spec.Name));
             List<string> names = DdmSchedules.Select(spec => spec.Name).ToList();
             var chosen = new HashSet<string>(preselected ?? Enumerable.Empty<string>());
+            // Schedule categories, in the database's order, to show one category's schedules at a time.
+            const string AllCategories = "All Categories";
+            const string Uncategorized = "Uncategorized";
+            var categoryOf = DdmSchedules.ToDictionary(spec => spec.Name, spec => spec.Category?.Name ?? Uncategorized);
+            List<string> categories = DdmSchedules.Where(spec => spec.Category != null)
+                .Select(spec => spec.Category!).GroupBy(category => category.Name)
+                .Select(group => group.First()).OrderBy(category => category.Order).Select(category => category.Name)
+                .ToList();
+            if (DdmSchedules.Any(spec => spec.Category == null) && categories.Count > 0)
+            {
+                categories.Add(Uncategorized);
+            }
 
             using var form = new WinForms.Form
             {
@@ -943,6 +955,20 @@ namespace DesignDataManager.Schedules
             var allRadio = new WinForms.RadioButton { Text = $"Rebuild All Schedules ({names.Count})", Checked = true, AutoSize = true };
             var selectedRadio = new WinForms.RadioButton { Text = "Rebuild Selected Schedules:", AutoSize = true };
             var search = new WinForms.TextBox { PlaceholderText = "Search", Dock = WinForms.DockStyle.Fill };
+            var categoryPick = new WinForms.ComboBox { DropDownStyle = WinForms.ComboBoxStyle.DropDownList, Width = 260 };
+            categoryPick.Items.Add(AllCategories);
+            categoryPick.Items.AddRange(categories.Cast<object>().ToArray());
+            categoryPick.SelectedIndex = 0;
+            var categoryRow = new WinForms.FlowLayoutPanel { AutoSize = true, Dock = WinForms.DockStyle.Fill, Margin = WinForms.Padding.Empty };
+            categoryRow.Controls.Add(new WinForms.Label { Text = "Category:", AutoSize = true, Padding = new WinForms.Padding(0, 6, 0, 0) });
+            categoryRow.Controls.Add(categoryPick);
+            categoryRow.Controls.Add(new WinForms.Label
+            {
+                Text = "Pick one, then Select All, to build a whole category.",
+                AutoSize = true,
+                ForeColor = Drawing.SystemColors.GrayText,
+                Padding = new WinForms.Padding(6, 6, 0, 0),
+            });
             var list = new WinForms.CheckedListBox { CheckOnClick = true, IntegralHeight = false, Dock = WinForms.DockStyle.Fill };
             var selectAll = new WinForms.Button { Text = "Select All", AutoSize = true };
             var clear = new WinForms.Button { Text = "Clear", AutoSize = true };
@@ -968,7 +994,9 @@ namespace DesignDataManager.Schedules
             buttons.Controls.AddRange(new WinForms.Control[] { cancel, build });
             var layout = new WinForms.TableLayoutPanel { Dock = WinForms.DockStyle.Fill, ColumnCount = 1, Padding = new WinForms.Padding(10) };
             layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Percent, 100));
-            WinForms.Control[] rows = { allRadio, selectedRadio, search, list, listButtons, overrideBox, buttons };
+            WinForms.Control[] rows = categories.Count > 0
+                ? new WinForms.Control[] { allRadio, selectedRadio, categoryRow, search, list, listButtons, overrideBox, buttons }
+                : new WinForms.Control[] { allRadio, selectedRadio, search, list, listButtons, overrideBox, buttons };
             foreach (WinForms.Control control in rows)
             {
                 layout.RowStyles.Add(control == list
@@ -992,7 +1020,9 @@ namespace DesignDataManager.Schedules
                 list.BeginUpdate();
                 list.Items.Clear();
                 string[] words = search.Text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                foreach (string name in names.Where(name => words.All(word => name.ToLowerInvariant().Contains(word))))
+                string category = categoryPick.SelectedItem as string ?? AllCategories;
+                foreach (string name in names.Where(name => words.All(word => name.ToLowerInvariant().Contains(word))
+                    && (category == AllCategories || categoryOf[name] == category)))
                 {
                     list.Items.Add(new DdmListItem(name, alreadyBuilt.Contains(name)), chosen.Contains(name));
                 }
@@ -1028,6 +1058,7 @@ namespace DesignDataManager.Schedules
                 form.BeginInvoke(new Action(UpdateBuildButton));
             };
             search.TextChanged += (_, _) => FillList();
+            categoryPick.SelectedIndexChanged += (_, _) => FillList();
             allRadio.CheckedChanged += (_, _) => UpdateBuildButton();
             selectAll.Click += (_, _) => CheckShown(true);
             clear.Click += (_, _) => CheckShown(false);

@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-08: Build Schedules by category (branch `schedule-categories`, step 2)
+- `schedule_specs` adds `"category": {name, code, order}` to categorized schedules (the macro gets it through the
+  embedded data). Add-in (C# not compiled on Linux): `DdmCategory` on `DdmSchedule`, read from the file but kept out of
+  `SpecJson`, so a category change never counts as a change since the last sync. The Build Schedules dialog
+  (`DdmAskWhatToBuild`, add-in and macro) gets a Category drop-down that lists one category's schedules (or
+  Uncategorized); Select All then builds the whole category. Full suite on Linux: 551 passed, 3 skipped.
+
 ## 2026-12-08: Schedule categories (branch `schedule-categories`, step 1)
 - `Catalog.schedule_categories` (ordered `{name, code}`, defaults AC/AT/WG/WD) with add (code suggested from
   initials), rename (schedules follow), recode, move, remove (schedules uncategorized); `Schedule.category` (the

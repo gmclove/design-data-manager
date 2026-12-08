@@ -152,3 +152,30 @@ def test_the_categories_window_edits_the_list(catalog, monkeypatch):
         window.destroy()
     finally:
         root.destroy()
+
+
+def test_the_schedules_file_carries_each_schedules_category_for_build_schedules(catalog):
+    from revit_schedule_macro_generator import embedded_schedule_data, generate_schedule_macro_source, schedule_specs
+
+    catalog.add_param("Flow", "Text")
+    catalog.get_schedule("Fans").set_field_names(["Tag", "Flow"])
+    catalog.get_schedule("Pumps").set_field_names(["Tag", "Flow"])
+    specs = {spec["name"]: spec for spec in schedule_specs(catalog)[0]}
+    assert specs["Fans"]["category"] == {"name": "Airside Terminal", "code": "AT", "order": 1}
+    assert "category" not in specs["Pumps"]  # uncategorized
+    catalog.move_schedule_category("Airside Terminal", 2)
+    assert schedule_specs(catalog)[0][0]["category"]["order"] == 3
+    # The macro carries it too, through the same data.
+    macro = {spec["name"]: spec for spec in embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"]}
+    assert macro["Fans"]["category"]["code"] == "AT"
+
+
+def test_the_addin_reads_the_category_but_keeps_it_out_of_the_last_sync_record():
+    from revit_schedule_macro_generator import SHARED_SOURCE_DIR
+
+    data = (SHARED_SOURCE_DIR / "ScheduleData.cs").read_text(encoding="utf-8")
+    spec_json = data[data.index("public static string SpecJson"):data.index("public static object SortingJson")]
+    assert "Category" not in spec_json and '"category"' not in spec_json
+    assert 'TryGetProperty("category"' in data
+    routine = (SHARED_SOURCE_DIR / "ScheduleRoutine.cs").read_text(encoding="utf-8")
+    assert "categoryPick" in routine and '"All Categories"' in routine
