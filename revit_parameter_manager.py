@@ -1387,7 +1387,7 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None):
+				 unit_format_overrides=None, sheet_parts=None):
 		self._name = None
 		self.catalog = None
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
@@ -1434,6 +1434,14 @@ class Schedule(object):
 								 show_grand_total_count, grand_total_title)
 		# Name of a Revit schedule view template to apply, if any.
 		self.view_template = _clean_optional(view_template)
+		# Sheet parts (user, 2026-12-04): a schedule too wide for a sheet is built as extra finished
+		# schedules, one per part, each hiding the columns of the other parts but the repeated ones
+		# (the tag), so the rows line up from sheet to sheet. None width: not split.
+		self.sheet_width = None
+		self.sheet_repeat_columns = None  # None: the tag column (default_repeat_columns)
+		self.sheet_part_breaks = None  # None: worked out from the width (auto_sheet_part_breaks)
+		if sheet_parts:
+			self.set_sheet_parts(sheet_parts.get('width'), sheet_parts.get('repeat'), sheet_parts.get('breaks'))
 		self.comments = self._load_comments(comments or [])
 		self.status = 'Ready'
 		self.validation_message = ''
@@ -1743,6 +1751,9 @@ class Schedule(object):
 			]
 			self.hidden_field_names &= kept
 			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] in kept]
+			for names in (getattr(self, 'sheet_repeat_columns', None), getattr(self, 'sheet_part_breaks', None)):
+				if names is not None:
+					names[:] = [name for name in names if name in kept]
 		self.refresh_params()
 		self._sync_section_uses()
 		self.validate()
@@ -2108,6 +2119,114 @@ class Schedule(object):
 			self.unit_format_overrides[param_name] = Param._coerce_unit_format(options)
 		self.validate()
 
+	# --- sheet parts ---------------------------------------------------------------
+
+	def set_sheet_parts(self, width, repeat=None, breaks=None):
+		"""Split the finished schedule into sheet parts no wider than ``width`` inches (``None``:
+		don't split). ``repeat`` lists the columns on every part (``None``: the tag column);
+		``breaks`` the columns that start a new part (``None``: worked out from the width)."""
+		if width is None or (isinstance(width, str) and not width.strip()):
+			self.sheet_width = None
+			self.sheet_repeat_columns = None
+			self.sheet_part_breaks = None
+			return
+		self.sheet_width = Param._coerce_grid_column_width(width)
+		self.sheet_repeat_columns = None if repeat is None else [_clean_name(name) for name in repeat]
+		self.sheet_part_breaks = None if breaks is None else [_clean_name(name) for name in breaks]
+
+	def _sheet_columns(self, columns=None):
+		"""The columns sheet parts share out, as ``[(name, width in inches)]``: the finished
+		schedule's shown columns, in order."""
+		if columns is not None:
+			return list(columns)
+		return [
+			(param.name, param.grid_column_width) for param in self.params
+			if param.name not in self.hidden_field_names
+			and (self.field_names is not None or param.name not in COMMON_PARAM_NAMES)
+		]
+
+	def default_repeat_columns(self, columns=None):
+		"""The tag column: the first shown column with TAG in its name or header, else the first."""
+		columns = self._sheet_columns(columns)
+		if not columns:
+			return []
+		headers = {param.name: param.header_text or '' for param in self.params}
+		for name, _width in columns:
+			if 'tag' in name.casefold() or 'tag' in headers.get(name, '').casefold():
+				return [name]
+		return [columns[0][0]]
+
+	def sheet_repeat_names(self, columns=None):
+		columns = self._sheet_columns(columns)
+		shown = {name for name, _width in columns}
+		names = self.default_repeat_columns(columns) if self.sheet_repeat_columns is None else self.sheet_repeat_columns
+		return [name for name in names if name in shown]
+
+	def auto_sheet_part_breaks(self, columns=None):
+		"""The columns that start parts 2, 3, ...: as many columns as fit the sheet width beside
+		the repeated ones, in order. A column wider than the room left gets a part of its own."""
+		if self.sheet_width is None:
+			return []
+		columns = self._sheet_columns(columns)
+		repeat = set(self.sheet_repeat_names(columns))
+		base = sum(width for name, width in columns if name in repeat)
+		breaks, used, started = [], base, False
+		for name, width in columns:
+			if name in repeat:
+				continue
+			if started and used + width > self.sheet_width + 1e-9:
+				breaks.append(name)
+				used = base
+			used += width
+			started = True
+		return breaks
+
+	def sheet_part_breaks_in_use(self, columns=None):
+		if self.sheet_width is None:
+			return []
+		if self.sheet_part_breaks is None:
+			return self.auto_sheet_part_breaks(columns)
+		columns = self._sheet_columns(columns)
+		repeat = set(self.sheet_repeat_names(columns))
+		others = [name for name, _width in columns if name not in repeat]
+		# A break on the first column, a repeated one or one no longer shown does nothing.
+		return [name for name in others[1:] if name in set(self.sheet_part_breaks)]
+
+	def sheet_parts(self, columns=None):
+		"""The parts, as ``[{"columns": [names shown, in order], "width": inches}]``; empty when the
+		schedule isn't split or fits one part."""
+		if self.sheet_width is None:
+			return []
+		columns = self._sheet_columns(columns)
+		repeat = set(self.sheet_repeat_names(columns))
+		breaks = set(self.sheet_part_breaks_in_use(columns))
+		groups = [[]]
+		for name, _width in columns:
+			if name in repeat:
+				continue
+			if name in breaks and groups[-1]:
+				groups.append([])
+			groups[-1].append(name)
+		if len(groups) < 2:
+			return []
+		widths = dict(columns)
+		parts = []
+		for group in groups:
+			shown = [name for name, _width in columns if name in repeat or name in group]
+			parts.append({'columns': shown, 'width': round(sum(widths[name] for name in shown), 4)})
+		return parts
+
+	def sheet_parts_summary(self):
+		"""A line for the Schedule Settings box: "Not Split", "3 Parts on a 10.5 in Sheet", ..."""
+		if self.sheet_width is None:
+			return 'Not Split'
+		count = len(self.sheet_parts())
+		width = '{:g} in'.format(self.sheet_width)
+		if count == 0:
+			return 'Fits One {} Sheet: Not Split'.format(width)
+		manual = '' if self.sheet_part_breaks is None else ' (Breaks Set by Hand)'
+		return '{} Parts on a {} Sheet{}'.format(count, width, manual)
+
 	# --- Sorting/Grouping ---------------------------------------------------------
 
 	def sortable_column_names(self):
@@ -2449,6 +2568,12 @@ class Schedule(object):
 				}
 				for comment in self.comments
 			]
+		if self.sheet_width is not None:
+			data['sheet_parts'] = {
+				'width': self.sheet_width,
+				'repeat': None if self.sheet_repeat_columns is None else list(self.sheet_repeat_columns),
+				'breaks': None if self.sheet_part_breaks is None else list(self.sheet_part_breaks),
+			}
 		if self.unit_format_overrides:
 			data['unit_format_overrides'] = {
 				param_name: dict(options) for param_name, options in self.unit_format_overrides.items()
@@ -2493,6 +2618,7 @@ class Schedule(object):
 			show_grand_total_count=data.get('show_grand_total_count', True),
 			grand_total_title=data.get('grand_total_title'),
 			comments=data.get('comments', []),
+			sheet_parts=data.get('sheet_parts'),
 		)
 
 	def override_param(self, param_name, **overrides):
@@ -2562,6 +2688,9 @@ class Schedule(object):
 		for field in self.sort_group_fields:
 			if field['parameter'] == old_name:
 				field['parameter'] = new_name
+		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
+			if names is not None:
+				names[:] = [new_name if name == old_name else name for name in names]
 
 	def _param_removed(self, param_name):
 		if self.field_names is not None:
@@ -2576,6 +2705,9 @@ class Schedule(object):
 		self.hidden_field_names.discard(param_name)
 		# A level can't sort by a column the schedule no longer has.
 		self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != param_name]
+		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
+			if names is not None and param_name in names:
+				names.remove(param_name)
 		self.refresh_params()
 		self._sync_section_uses()
 

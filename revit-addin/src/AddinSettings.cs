@@ -108,6 +108,27 @@ namespace DesignDataManager.Revit
             return folder == null ? null : Path.Combine(folder, "database.revit-sync.json");
         }
 
+        /// <summary>Where Linker Table sends this project's Linker elements: next to the review snapshot.</summary>
+        public static string? LinkerTablePath()
+        {
+            string? sync = RevitSyncPath();
+            const string suffix = ".revit-sync.json";
+            if (sync == null)
+            {
+                return null;
+            }
+            return sync.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                ? sync.Substring(0, sync.Length - suffix.Length) + ".linker.json"
+                : Path.ChangeExtension(sync, ".linker.json");
+        }
+
+        /// <summary>Where the app's Linker tab sends changes to make (Send to Revit): next to the Linker table.</summary>
+        public static string? LinkerActionsPath()
+        {
+            string? table = LinkerTablePath();
+            return table == null ? null : table.Substring(0, table.Length - ".linker.json".Length) + ".linker-actions.json";
+        }
+
         /// <summary>Whether the app is running now (it records its process ID when it starts).</summary>
         public static bool AppIsRunning()
         {

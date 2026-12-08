@@ -169,12 +169,17 @@ one: stay away from project parameters, and add parameters to families instead.
 - Revit add-in: planned on its own branch `revit-addin` (user, 2026-11-09), off `dev`; see the plan in [plan.md](plan.md).
 - Rename All Families would now only rename 2 families: see Known issues in [plan.md](plan.md).
 - 2026-11-09: HUM fixed, Basis Of Design on all 92 schedules, family categories filled (live database; see
-  [changelog.md](changelog.md)). Quickbase is the lowest priority (user).
+  [changelog.md](changelog.md)). Quickbase sync was removed on 2026-12-04 (user).
+- 2026-12-04 (dev only): Import Schedules From Revit (Schedules tab) turns hand-made Revit schedules into
+  database schedules from the ExportScheduleWidths file, now version 2. Its C# is untested: build the add-in on
+  Windows and try it in Revit (plan.md).
 - 253 tests; the heading wrap failure is fixed (the test was out of date, not the app). On this
   machine Tk sometimes fails to start in full runs, failing a random window test; rerun it alone.
   Moving off OneDrive didn't cure it (see [plan.md](plan.md)).
 - Schedule tracking within a project added (uncommitted): see [changelog.md](changelog.md). The
   rename prompt's four options are my reading of the user's request; confirm them.
+- The Schedule Builder lives in `ddm_schedule_builder.py` (a mixin) and its grid in `ddm_override_table.py`
+  (2026-12-07); ddm_gui.py holds the main window, tables, files and the shared helpers.
 - Tables share `DEFAULT_TABLE_VIEW` in `table_view.py`. Storing a template is possible future work
   (see [plan.md](plan.md)).
 - Top priority is still the real Revit run of the schedule macro, which needs the user.

@@ -6,6 +6,7 @@ Detailed instructions for using the Design Data Manager. For installation and se
 - [Main tabs and tables](#main-tabs-and-tables)
 - [Importing the Excel Master Workbook](#importing-the-excel-master-workbook)
 - [Column Widths From Revit](#column-widths-from-revit)
+- [Import Schedules From Revit](#import-schedules-from-revit)
 - [Revit Add-in](#revit-add-in)
 - [Linker ID](#linker-id)
 - [Revit Schedule Macro](#revit-schedule-macro)
@@ -26,7 +27,12 @@ every row again. Editing works the same on a filtered list.
 
 Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the main tabs:
 - **Click a column header to sort** by it: ascending, descending, then back to the table's own
-  order. Numbers sort by value, and blanks go last.
+  order. Numbers sort by value, and blanks go last. Every table works this way, in the windows too (Review Revit
+  Changes, Column Widths From Revit, Import Schedules From Revit, Schedule Notes, a combined
+  parameter's parts). Sorting only changes the view: a combined parameter's parts still join in
+  their own order, and Review Revit Changes keeps its For Information rows at the end. The Schedule
+  Builder's grid is the exception: a click on its header selects the column, and its order is the
+  Revit schedule's.
 - **Columns fit their longest entry,** up to a cap, when a database loads.
 - **Drag a column's edge to resize that column only;** the others keep their width, and the table
   scrolls sideways if needed.
@@ -79,9 +85,14 @@ after the schedule; rename it as needed. Saving the section is one of the Builde
 Under the schedule window's table are **Add Parameter...**, **Remove Parameter**, **◀ Move
 Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 
-- **Frozen labels and headers:** the two label columns on the left and the header rows (group
-  levels, column headers, Hidden Column, Column Width) stay in place while the table scrolls.
-- **Selecting:** click a column header or a parameter's Name cell to select a column, or click a
+- **Frozen labels and headers:** the two label columns on the left and the header rows (header
+  groups and column headers) stay in place while the table scrolls. The Column Settings rows under
+  them (Hidden Column, Column Width, Unit Format, Default Unit Format) scroll away with the rest.
+- **Editing a header:** click a column header and type its text for this schedule, right in
+  the header (the click also selects the column; dragging across headers only selects). Enter or clicking away keeps it; Escape cancels; blank goes back to the parameter's
+  Default Header.
+- **Selecting:** click a column header (which also opens its text for editing) or a parameter's
+  Name cell to select a column, or click a
   family's name on the left to select the family. Ctrl-click adds to the selection and
   Shift-click selects a range.
 - **Swapping a column's parameter:** a plain click on a column's **Name** cell opens **Swap ... for
@@ -109,9 +120,20 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   takes its column settings and Schedule Default Values with it; a removed family takes its
   Schedule Default Values in that schedule.
 
-To set a column's Revit unit formatting, open **Schedule Column Settings** for a parameter column.
-**Schedule Override...** sets formatting for that column in this schedule. **Parameter Default...**
-sets the default used by schedules without an override. The editor offers units supported by Revit
+To set a column's Revit unit formatting, use the two rows under the column headers in the Schedule
+Builder. **Unit Format** is the format this schedule uses for the column: its own, or in gray the
+parameter's default (or Project Units) it follows; click it to set this schedule's own. **Default Unit
+Format** is the parameter's default, used by schedules without their own; click it to change it.
+Combined columns have no unit format and are shaded.
+
+**Digit grouping is on by default:** every number column (lengths, areas, airflow, plain numbers and the
+other measured types) shows 1,000 rather than 1000 in Revit, unless its format turns **Use Digit
+Grouping** Off, or the schedule's format asks for the Revit project's settings. Text and combined
+columns aren't affected. In the editor, Digit Grouping's unset choice reads **Default (On)**. The **Parameters** tab's **Default Unit
+Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
+click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
+into another parameter with the same data type to give it the same format. To clear a default, set
+every setting in the editor back to **Use Project Default** and clear Accuracy. The editor offers units supported by Revit
 for measurable parameter types, plus accuracy, symbol, zero suppression and digit grouping where
 available. An unset schedule override inherits the parameter default; **Use Project Default** makes
 that column use the Revit project's unit settings instead. Formatting changes made in Revit can be
@@ -139,6 +161,36 @@ Your own Revit schedules show how wide each column really needs to be. To take t
 4. Check **Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that
    already match), then **Accept Selected** and **Save**. Schedules without their own width follow the
    new default; a schedule's own width equal to it is cleared; other schedule widths stay.
+
+## Import Schedules From Revit
+
+Schedules a Revit project already has, made by hand rather than built from the database, can become
+database schedules:
+
+1. **Save** here, then in the Revit project run **ExportScheduleWidths** from the Macro Manager (the
+   same export as Column Widths From Revit; run it again if it was last run before this feature).
+2. On the Schedules tab, click **Import From Revit...**. Each Revit schedule is listed with how many of
+   its columns are in the database, its families and notes on what can't come across.
+3. Check the ones to import. To give one a different name, select it and type it in **Database Name**.
+   A name the database already has gets "(Imported)" added. Click **Import Checked**, then **Save**.
+
+Each import is a new database schedule with:
+
+- the columns that are in the database, matched by shared parameter GUID first, then by name. Columns
+  that aren't (calculated values, Revit's own parameters, parameters not in the database) are left out
+  and listed in the notes. Add them as parameters first and import again to keep them.
+- the families that are in the database, matched by name.
+- the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
+  they differ from the parameter's default; and its sorting/grouping and itemize setting.
+- its Schedule Filter: like every database schedule, it lists the elements whose
+  `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
+  value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
+  before the built schedule lists them.
+
+Revit's filters (such as Level equals L1) aren't imported; the notes list them. The Revit schedule itself
+stays as it was. Building the imported schedule makes its own three schedules; if the finished one has the
+same name as the old Revit schedule but a different category, the build leaves the old one alone and says
+so, so rename or delete the old one once the new one is right.
 
 ## Revit Add-in
 
@@ -251,16 +303,43 @@ Linker data in the database is kept either way.
     and tag values; the primary gets an ID first if it has none.
   - **Sync Linked Elements:** copies each primary's tag values to its linked elements. It also lists
     linked elements whose primary can't be found, and offers to select them.
+  - **Linker Table:** shows the project's Linker IDs in the Design Data Manager (it opens the app if it
+    isn't open). Changes nothing in Revit.
 - **When a project opens,** Revit asks **Sync Now** or **Later** if any linked elements are out of
   date, or if any primaries have no ID yet.
+- **The Linker tab** (after Families in the Design Data Manager) shows what Revit's **Linker Table** button sent
+  last, and comes forward when you click it. It has a row for each Linker ID:
+  - **Linker ID**, **Primary Family**, and **Linked Families** with how many elements of each, for example
+    `AHU 3D (1), PFD Distribution Box (2)`. Click the arrow by an ID to see its elements: each one's family,
+    role (Primary, Linked, or Not in Database), Revit element ID and tag values, and whether it's out of sync.
+  - **Problems:** primaries sharing an ID, an ID with no primary, a primary with nothing linked, an ID
+    on a family that isn't in the database, and tag values out of sync with the primary. Rows with
+    problems are red; **Only Rows With Problems** hides the rest, and **Search** filters by any text,
+    families included. Elements without an ID get a row per family at the end, marked **(No ID)**.
+  - **Select a row** to see which tag values differ from the primary's, and how many elements have each.
+- **Fixing problems and editing links from the Linker tab:** the IDs live in the Revit model, so these
+  buttons queue changes. **Send to Revit** hands them over: Revit asks **Apply**, **Later** or **Discard** in
+  the project they were made for, makes them as one undo step, and sends the Linker table back, which
+  refreshes the tab. **Clear Changes** drops what's queued.
+  - **Assign Missing IDs:** every primary without an ID gets its next one (as Revit's Assign IDs).
+  - **Renumber Duplicate Primaries:** for the selected IDs (or all), the oldest primary keeps the ID and the
+    others get new ones.
+  - **Sync Tag Values:** for the selected IDs (or all that are out of sync), linked elements copy their
+    primary's tag values.
+  - **Set Linker ID...:** gives the selected elements (or every element of a selected ID) an ID picked from
+    the list or typed: this moves a linked element to another primary.
+  - **Unlink:** clears the Linker ID of the selected linked elements. Primaries can't be unlinked; give one a
+    new ID with Set Linker ID instead.
+  - **Select in Revit:** selects the elements in Revit when the changes are applied.
 - **What the add-in never does:** it never adds parameters to the project. A family without
   `IPS_LINKER_ID` isn't linked. The add-in names any family that has the parameter but isn't in the
   database.
 
 ### First use on an existing project: read-only audit
 
-The Linker has no dedicated audit/preview command yet. This checklist is a manual, no-write first pass;
-it cannot inventory elements that aren't exposed by existing schedules or records. Do not use **Assign
+**Linker Table** (above) is a read-only overview to start from: it lists every Linker ID with its families
+and problems, including IDs on families the database doesn't know. The checklist below is still the
+manual, no-write first pass for matching them against the airflow spreadsheet. Do not use **Assign
 IDs**, **Link Elements**, **Sync Linked Elements**, or **Sync Now** during the audit. If Revit asks to sync
 when the project opens, choose **Later**.
 
@@ -372,10 +451,26 @@ Each schedule in the database becomes three Revit schedules:
   - **View Template:** the name of a schedule view template in the Revit project. It's applied
     to all three schedules after they're built. If the template controls fields or filters, its
     settings win. A name the project doesn't have is listed as a problem.
+  - **Sheet Parts...:** for a schedule too wide for a sheet. Enter the sheet's usable width in
+    inches and the schedule is also built as parts, `{name} (PART A)`, `{name} (PART B)`, ... Each
+    part is a finished (Detail Items) schedule with every column, but the other parts' columns
+    hidden, so its sorting, grouping and filter, and so its rows, are the same as the others'.
+    - **Repeat on Every Part:** the columns every part shows, so its rows can be read: the tag
+      column (one with TAG in its name or header) by default. Click to change.
+    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
+      **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
+      the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
+      ones move with the widths. The summary lists each part's columns and width, and flags a part
+      wider than the sheet.
+    - **Keeping them in step:** every change to the schedule (columns, headers, widths, sorting,
+      notes) reaches the parts the next time you save and apply in Revit; there's nothing to edit
+      in each part. A header or width changed on a part in Revit comes back through Review Revit
+      Changes like one on the other schedules. The full `{name}` schedule is still built, and the
+      schedule notes go on the last part only.
+    - Fewer parts than before leaves the old last part in Revit, no longer updated: delete it.
 - **Columns:** every column takes its header text, width and header groups from the database. To
   hide a column, tick its box in the **Hidden Column** row under the column headers in the
-  schedule window. The same checkbox is also in the column settings that open when you
-  double-click a header.
+  schedule window.
 - **Running it again** with Override Existing Schedules on updates the schedules it made
   before: their columns, filter and header groups are rebuilt to match the database, and the
   views keep their place on sheets.
@@ -477,7 +572,9 @@ containing what you typed. Choices that start with it come first, and case doesn
 ## Formula Builder
 
 Clicking (or double-clicking) a formula anywhere (the Default Formula column on the Parameters
-tab, or a Default Formula row in a schedule or family window) opens the **Formula Builder**.
+tab, or a Default Formula row in a schedule or family window) opens the **Formula Builder**. In the
+Schedule Builder, where long values wrap and make their row taller, Default Formula rows stay one
+line high: a long formula is cut short with "…", and clicking it shows it whole.
 
 Where a formula is in use, the Default Value shows **Formula in Use** and can't be edited, as in
 Revit, where a formula sets the value. In the schedule and family windows it's grayed out. On the
@@ -600,7 +697,7 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
   by every schedule that doesn't set its own.
 - **Default Header** (schedule window, Parameter section): the parameter's own header text, which
-  a column uses unless the schedule overrides it (double-click the column header). Gray means
+  a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.
 - **Parameter section in the schedule window:** click a cell to edit the parameter itself
   (Name, Default Header, Default Value, Formula, Group Under, Instance or Type). It changes the
@@ -662,4 +759,3 @@ The model behind this is `Catalog.apply_override` and `Catalog.resolved_value` i
 `revit_parameter_manager.py`. For how the model fits together, see
 `parameter_model_overview.md`.
 
-Quickbase sync reads `QB_APP_ID`, `QB_USER_TOKEN` and optionally `QB_APP_TOKEN` from the environment.

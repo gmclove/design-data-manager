@@ -930,3 +930,45 @@ FORMAT_OPTIONS_BY_DTYPE = {'Length': {'spec_type_id': 'autodesk.spec.aec:length-
 def get_format_options_definition(dtype):
 	"""Return spec-aware unit choices for a DDM dtype, or None when unsupported."""
 	return FORMAT_OPTIONS_BY_DTYPE.get(dtype)
+
+
+def describe_unit_format(dtype, options):
+	"""A short, readable summary of unit format options, e.g. ``Inches, in, 0.01``.
+
+	Blank when there are none (Revit's project units apply).
+	"""
+	if not options:
+		return ''
+	if options.get('use_default'):
+		return 'Project Default'
+	units = (get_format_options_definition(dtype) or {}).get('units', [])
+	unit_id = options.get('unit_type_id')
+	unit = next((choice for choice in units if choice['unit_type_id'] == unit_id), None)
+	parts = []
+	if unit_id:
+		parts.append(unit['label'] if unit else _id_name(unit_id))
+	if 'symbol_type_id' in options:
+		symbol_id = options['symbol_type_id']
+		if not symbol_id:
+			parts.append('no symbol')
+		else:
+			symbols = unit.get('symbols', []) if unit else []
+			parts.append(next(
+				(symbol['label'] for symbol in symbols if symbol['symbol_type_id'] == symbol_id),
+				_id_name(symbol_id),
+			))
+	if options.get('accuracy') is not None:
+		parts.append('{:g}'.format(options['accuracy']))
+	for key, on_text, off_text in (
+		('suppress_leading_zeros', 'no leading zeros', 'leading zeros'),
+		('suppress_trailing_zeros', 'no trailing zeros', 'trailing zeros'),
+		('use_digit_grouping', 'digit grouping', 'no digit grouping'),
+	):
+		if options.get(key) is not None:
+			parts.append(on_text if options[key] else off_text)
+	return ', '.join(parts)
+
+
+def _id_name(type_id):
+	"""``autodesk.unit.unit:inches-1.0.1`` -> ``inches``."""
+	return type_id.rsplit(':', 1)[-1].split('-', 1)[0]

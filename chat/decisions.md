@@ -337,3 +337,16 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **One editor at a time; everyone is an admin for now** (user, 2026-11-20). The team database is one JSON file in a
   shared OneDrive folder, picked with Database Location...; editing is coordinated by people, not locked. Role-based
   access is future development (plan.md).
+- **Quickbase sync removed** (user, 2026-12-04). It never worked (wrong auth header, mappers got empty values,
+  nothing was sent) and was the lowest priority. `quickbase_integration.py`, the **Sync to Quickbase** button,
+  its test and the `requests` dependency are gone; recover them from git history (before the removal commit) if a
+  Quickbase link is wanted again. Supersedes the "Lowest priority" Quickbase items in plan.md.
+- **Unconnected Revit schedules import as new database schedules** (user, 2026-12-04: option 1). Adopting the Revit
+  schedule in place was riskier: its category and filters don't fit the database's three-schedule design. Columns
+  not in the database are left out and listed rather than added as parameters (the export can't tell a data type);
+  the imported schedule keeps the `IPS_GROUP_Schedule_Name` filter, set to the elements' shared value when they
+  have one. Revit filters aren't imported. Defaults chosen by Claude; the user only chose option 1.
+- **Wide schedules split into sheet parts built from the master** (user, 2026-12-04). Each part is a copy of the
+  finished schedule with the other parts' columns hidden (the user's Revit method), so rows line up; DDM keeps
+  the one master and rebuilds every part from it. Breaks are worked out from a sheet width and can be moved by
+  hand; repeated columns are per schedule (tag by default); the full schedule stays; notes on the last part.

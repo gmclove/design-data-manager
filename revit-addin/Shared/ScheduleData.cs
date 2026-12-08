@@ -154,12 +154,28 @@ namespace DesignDataManager.Schedules
         public bool IsNone => Levels.Length == 0 && !ShowGrandTotal;
     }
 
+    /// <summary>
+    /// One sheet part of a schedule too wide for a sheet: an extra finished schedule showing only
+    /// these columns (its own and the repeated ones), the rest hidden, so rows line up across parts.
+    /// </summary>
+    public sealed class DdmSheetPart
+    {
+        public DdmSheetPart(string name, string[] columns)
+        {
+            Name = name;
+            Columns = columns;
+        }
+
+        public string Name { get; }
+        public string[] Columns { get; }
+    }
+
     public sealed class DdmSchedule
     {
         public DdmSchedule(
             string name, string guid, string filterValue, bool itemize, string viewTemplate,
             DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null,
-            DdmComment[]? comments = null)
+            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null)
         {
             Name = name;
             Guid = guid;
@@ -170,6 +186,7 @@ namespace DesignDataManager.Schedules
             HeaderGroups = headerGroups;
             Sorting = sorting ?? DdmSorting.None;
             Comments = comments ?? Array.Empty<DdmComment>();
+            SheetParts = sheetParts ?? Array.Empty<DdmSheetPart>();
         }
 
         public string Name { get; }
@@ -181,6 +198,8 @@ namespace DesignDataManager.Schedules
         public DdmHeaderGroup[] HeaderGroups { get; }
         public DdmSorting Sorting { get; }
         public DdmComment[] Comments { get; }
+        // Empty unless the schedule is split into sheet parts.
+        public DdmSheetPart[] SheetParts { get; }
     }
 
     /// <summary>A parameter by name and shared-parameter GUID (blank when the database has none).</summary>
@@ -303,7 +322,7 @@ namespace DesignDataManager.Schedules
         public static string SpecJson(DdmSchedule spec)
         {
             object basics = SpecBasics(spec);
-            if (spec.Sorting.IsNone && spec.Comments.Length == 0)
+            if (spec.Sorting.IsNone && spec.Comments.Length == 0 && spec.SheetParts.Length == 0)
             {
                 // Without sorting, the same text as before sorting was added, so the last sync of
                 // an unsorted schedule without notes still matches.
@@ -313,6 +332,14 @@ namespace DesignDataManager.Schedules
             if (!spec.Sorting.IsNone)
             {
                 node["sorting"] = JsonSerializer.SerializeToNode(SortingJson(spec.Sorting));
+            }
+            if (spec.SheetParts.Length > 0)
+            {
+                node["sheet_parts"] = JsonSerializer.SerializeToNode(spec.SheetParts.Select(part => new
+                {
+                    name = part.Name,
+                    columns = part.Columns,
+                }));
             }
             if (spec.Comments.Length > 0)
             {
@@ -539,7 +566,12 @@ namespace DesignDataManager.Schedules
                 spec.GetProperty("itemize").GetBoolean(), Text(spec, "view_template"), columns, groups,
                 spec.TryGetProperty("sorting", out JsonElement sorting) && sorting.ValueKind == JsonValueKind.Object
                     ? ReadSorting(sorting) : null,
-                comments);
+                comments,
+                spec.TryGetProperty("sheet_parts", out JsonElement partNodes) && partNodes.ValueKind == JsonValueKind.Array
+                    ? partNodes.EnumerateArray().Select(part => new DdmSheetPart(
+                        Text(part, "name"),
+                        part.GetProperty("columns").EnumerateArray().Select(name => name.GetString() ?? "").ToArray())).ToArray()
+                    : null);
         }
 
         private static bool Flag(JsonElement element, string name, bool fallback) =>

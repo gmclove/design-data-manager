@@ -5,7 +5,7 @@ import pytest
 
 import ddm_gui as gui_module
 from ddm_gui import DDMGUI
-from revit_schedule_macro_generator import generate_schedule_macro_source
+from revit_schedule_macro_generator import embedded_schedule_data, generate_schedule_macro_source
 
 ELECTRICAL = ['Volts', 'Phase', 'Hertz']
 
@@ -364,7 +364,9 @@ def test_grouping_headers_in_a_section_reaches_its_schedules(app):
 	assert section.header_groups == [{'caption': 'POWER', 'parameter_names': ['Phase', 'Hertz']}]
 	groups = {group['caption']: group['parameter_names'] for group in fan.header_groups}
 	assert groups == {'ELEC DATA': ELECTRICAL, 'POWER': ['Phase', 'Hertz']}
-	assert 'new DdmHeaderGroup("POWER", new[] { "Phase", "Hertz" }),' in generate_schedule_macro_source(app.catalog)
+	macro_specs = embedded_schedule_data(generate_schedule_macro_source(app.catalog))['schedules']
+	fan_spec = next(spec for spec in macro_specs if spec['name'] == 'Fan')
+	assert {'caption': 'POWER', 'parameters': ['Phase', 'Hertz']} in fan_spec['header_groups']
 
 
 def test_ungrouping_takes_the_innermost_group_and_grouping_everything_sets_the_caption(app):

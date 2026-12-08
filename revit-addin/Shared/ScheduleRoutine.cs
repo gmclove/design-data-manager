@@ -29,13 +29,18 @@ namespace DesignDataManager.Schedules
         // The version of the snapshot SendSchedules writes (read by revit_sync.py).
         private const int DdmSyncVersion = 1;
 
-        // The version of the files ExportScheduleWidths writes.
-        private const int DdmWidthsVersion = 1;
+        // The version of the files ExportScheduleWidths writes. 2 added each schedule's sorting,
+        // itemize, families, filters and schedule-name values, and each column's format, for Import
+        // Schedules From Revit; readers of version 1 ignore them.
+        private const int DdmWidthsVersion = 2;
 
         // Which of a database schedule's three Revit schedules this is, in the project's record.
         private const string DdmModelRole = "Model";
         private const string DdmWorkingRole = "Working";
         private const string DdmFinishedRole = "Finished";
+        // Sheet part N of a schedule too wide for a sheet, in the project's record: "Part 1", "Part 2", ...
+        // (its Revit name, "name (PART A)", comes from the schedules file).
+        private static string DdmPartRole(int number) => "Part " + number;
 
         // The database's schedules, and the notes on database schedules left out.
         private readonly DdmSchedule[] DdmSchedules;
@@ -91,6 +96,14 @@ namespace DesignDataManager.Schedules
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmModelRole, DdmModelPrefix + spec.Name, ElementId.InvalidElementId, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmWorkingRole, spec.Name + DdmWorkingSuffix, detailItems, spec, false, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmFinishedRole, spec.Name, detailItems, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
+                // Sheet parts: finished schedules that each hide the other parts' columns; the notes
+                // go on the last part only.
+                for (int index = 0; index < spec.SheetParts.Length; index++)
+                {
+                    DdmSheetPart part = spec.SheetParts[index];
+                    DdmBuildSchedule(doc, tracker, namePrompt, DdmPartRole(index + 1), part.Name, detailItems, spec, true, overrideExisting, created, updated, renamed, skipped, problems,
+                        new HashSet<string>(part.Columns), index == spec.SheetParts.Length - 1);
+                }
             }
 
             string message = $"Created {created.Count} schedule(s), updated {updated.Count}.";
@@ -134,23 +147,25 @@ namespace DesignDataManager.Schedules
                 {
                     continue;
                 }
-                if (DdmMatches(doc, finished, spec, compareComments: false)
-                    && DdmCommentsMatchAllRoles(doc, tracker, spec))
+                DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
+                bool finishedMatches = DdmMatches(doc, finished, spec, compareComments: false);
+                if (finishedMatches
+                    && DdmCommentsMatchAllRoles(doc, tracker, spec)
+                    && DdmOtherRolesMatch(doc, tracker, spec))
                 {
                     check.AlreadyInRevit.Add(spec);
                 }
+                // A header, width or format accepted from the finished schedule is in the database
+                // now, but the model and working schedules still have the old one: rebuilding gives
+                // them the database's, or Review Revit Changes would offer the old value back every time.
+                else if ((finishedMatches || DdmMatches(doc, finished, baseline, compareComments: false))
+                    && DdmCommentsMatchCurrentOrBaseline(doc, tracker, spec, baseline))
+                {
+                    check.ToApply.Add(spec);
+                }
                 else
                 {
-                    DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
-                    if (DdmMatches(doc, finished, baseline, compareComments: false)
-                        && DdmCommentsMatchCurrentOrBaseline(doc, tracker, spec, baseline))
-                    {
-                        check.ToApply.Add(spec);
-                    }
-                    else
-                    {
-                        check.ChangedInBoth.Add(spec);
-                    }
+                    check.ChangedInBoth.Add(spec);
                 }
             }
             return check;
@@ -194,7 +209,7 @@ namespace DesignDataManager.Schedules
             {
                 ScheduleField field = definition.GetField(id);
                 string name = DdmFieldName(doc, field);
-                if (field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage
+                if (DdmIsCalculated(field)
                     || (name == DdmFilterParameter && !wanted.ContainsKey(name)))
                 {
                     continue;
@@ -214,11 +229,9 @@ namespace DesignDataManager.Schedules
             {
                 ScheduleField field = revit[index];
                 DdmColumn column = expected[index];
-                if (DdmFieldName(doc, field) != column.Parameter || field.ColumnHeading != column.Header
-                    || Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 > 0.01
+                if (DdmFieldName(doc, field) != column.Parameter || !DdmColumnSettingsMatch(doc, field, column)
                     // The finished schedule hides the hidden columns.
-                    || field.IsHidden != column.Hidden
-                    || !DdmFormatMatches(doc, field, column.FormatOptions))
+                    || field.IsHidden != column.Hidden)
                 {
                     return false;
                 }
@@ -234,15 +247,82 @@ namespace DesignDataManager.Schedules
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
         }
 
+        /// <summary>
+        /// Whether the model and working schedules show the database's header, width and format for
+        /// each of their columns (what Review Revit Changes compares on them; columns and their
+        /// order come from the finished schedule only).
+        /// </summary>
+        private static bool DdmOtherRolesMatch(Document doc, DdmTracker tracker, DdmSchedule spec)
+        {
+            var wanted = spec.Columns.ToDictionary(column => column.Parameter);
+            foreach (var (role, name) in DdmRoles(spec, withParts: false).Where(entry => entry.Role != DdmFinishedRole))
+            {
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role), name);
+                if (schedule == null)
+                {
+                    continue;
+                }
+                ScheduleDefinition definition = schedule.Definition;
+                foreach (ScheduleFieldId id in definition.GetFieldOrder())
+                {
+                    ScheduleField field = definition.GetField(id);
+                    if (DdmIsCalculated(field)
+                        || !wanted.TryGetValue(DdmFieldName(doc, field), out DdmColumn? column))
+                    {
+                        continue;
+                    }
+                    if (!DdmColumnSettingsMatch(doc, field, column))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return DdmSheetPartsMatch(doc, tracker, spec);
+        }
+
+        /// <summary>
+        /// Whether every sheet part exists and shows its columns, with the database's header, width
+        /// and format, and hides the rest. A part missing or showing other columns (its breaks moved)
+        /// means the save has to be applied.
+        /// </summary>
+        private static bool DdmSheetPartsMatch(Document doc, DdmTracker tracker, DdmSchedule spec)
+        {
+            var wanted = spec.Columns.ToDictionary(column => column.Parameter);
+            for (int index = 0; index < spec.SheetParts.Length; index++)
+            {
+                DdmSheetPart part = spec.SheetParts[index];
+                ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, DdmPartRole(index + 1)), part.Name);
+                if (schedule == null || schedule.Name != part.Name)
+                {
+                    return false;
+                }
+                var shown = new HashSet<string>(part.Columns);
+                ScheduleDefinition definition = schedule.Definition;
+                foreach (ScheduleFieldId id in definition.GetFieldOrder())
+                {
+                    ScheduleField field = definition.GetField(id);
+                    if (DdmIsCalculated(field))
+                    {
+                        continue;
+                    }
+                    string name = DdmFieldName(doc, field);
+                    if (!wanted.TryGetValue(name, out DdmColumn? column))
+                    {
+                        continue;
+                    }
+                    if (!DdmColumnSettingsMatch(doc, field, column)
+                        || field.IsHidden != (column.Hidden || !shown.Contains(name)))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         private static bool DdmCommentsMatchAllRoles(Document doc, DdmTracker tracker, DdmSchedule spec)
         {
-            var roles = new[]
-            {
-                (Role: DdmModelRole, Name: DdmModelPrefix + spec.Name),
-                (Role: DdmWorkingRole, Name: spec.Name + DdmWorkingSuffix),
-                (Role: DdmFinishedRole, Name: spec.Name),
-            };
-            foreach (var (role, name) in roles)
+            foreach (var (role, name) in DdmRoles(spec, withParts: false))
             {
                 ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role), name);
                 if (schedule != null && !DdmCommentsMatch(schedule, spec))
@@ -256,13 +336,7 @@ namespace DesignDataManager.Schedules
         private static bool DdmCommentsMatchCurrentOrBaseline(
             Document doc, DdmTracker tracker, DdmSchedule current, DdmSchedule baseline)
         {
-            var roles = new[]
-            {
-                (Role: DdmModelRole, Name: DdmModelPrefix + current.Name),
-                (Role: DdmWorkingRole, Name: current.Name + DdmWorkingSuffix),
-                (Role: DdmFinishedRole, Name: current.Name),
-            };
-            foreach (var (role, name) in roles)
+            foreach (var (role, name) in DdmRoles(current, withParts: false))
             {
                 ViewSchedule? schedule = DdmFindSchedule(doc, tracker, DdmTracker.Key(current, role), name);
                 if (schedule != null
@@ -475,13 +549,7 @@ namespace DesignDataManager.Schedules
             var missing = new List<string>();
             foreach (DdmSchedule spec in DdmSchedules)
             {
-                var roles = new[]
-                {
-                    (Role: DdmModelRole, Name: DdmModelPrefix + spec.Name),
-                    (Role: DdmWorkingRole, Name: spec.Name + DdmWorkingSuffix),
-                    (Role: DdmFinishedRole, Name: spec.Name),
-                };
-                foreach (var (role, name) in roles)
+                foreach (var (role, name) in DdmRoles(spec))
                 {
                     ViewSchedule? schedule = DdmFindSchedule(
                         doc, tracker, DdmTracker.Key(spec, role), name, schedulesByName);
@@ -547,7 +615,7 @@ namespace DesignDataManager.Schedules
             {
                 ScheduleField field = definition.GetField(id);
                 // Only parameters: calculated values and the like have no database column.
-                if (field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage)
+                if (DdmIsCalculated(field))
                 {
                     continue;
                 }
@@ -645,7 +713,7 @@ namespace DesignDataManager.Schedules
             var tracker = new DdmTracker(doc, DdmSchedules);
             HashSet<string> recorded = tracker.RecordedIds();
             var databaseNames = new HashSet<string>(DdmSchedules.SelectMany(
-                spec => new[] { DdmModelPrefix + spec.Name, spec.Name + DdmWorkingSuffix, spec.Name }));
+                spec => DdmRoles(spec).Select(role => role.Name)));
             var schedules = new List<object>();
             int skipped = 0;
             int columnCount = 0;
@@ -667,10 +735,16 @@ namespace DesignDataManager.Schedules
                     continue;
                 }
                 columnCount += columns.Count;
+                var elements = DdmScheduledElements(doc, view);
                 schedules.Add(new
                 {
                     name = view.Name,
                     category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
+                    itemize = view.Definition.IsItemized,
+                    sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
+                    families = elements.Families,
+                    schedule_name_values = elements.ScheduleNames,
+                    filters = DdmDescribeFilters(doc, view.Definition),
                     columns,
                 });
             }
@@ -702,10 +776,11 @@ namespace DesignDataManager.Schedules
             TaskDialog.Show(DdmTitle,
                 $"Exported the column widths of {schedules.Count} schedule(s), {columnCount} columns, to:\n{target}"
                 + $"\n\nLeft out {skipped} schedule(s) the Design Data Manager builds."
-                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab.");
+                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab, or "
+                + "Import From Revit on the Schedules tab to make database schedules of these.");
         }
 
-        /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden.</summary>
+        /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden, format.</summary>
         private static List<object> DdmDescribeWidths(Document doc, ScheduleDefinition definition)
         {
             var columns = new List<object>();
@@ -713,22 +788,120 @@ namespace DesignDataManager.Schedules
             {
                 ScheduleField field = definition.GetField(id);
                 // Only parameters: calculated values and the like have no database parameter.
-                if (field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage
+                if (DdmIsCalculated(field)
                     || field.FieldType == ScheduleFieldType.Count)
                 {
                     continue;
                 }
                 string? guid = (doc.GetElement(field.ParameterId) as SharedParameterElement)?.GuidValue.ToString();
-                columns.Add(new
+                var column = new Dictionary<string, object?>
                 {
-                    parameter = field.GetName(),
-                    guid,
-                    heading = field.ColumnHeading,
-                    width_feet = field.GridColumnWidth,
-                    hidden = field.IsHidden,
-                });
+                    ["parameter"] = field.GetName(),
+                    ["guid"] = guid,
+                    ["heading"] = field.ColumnHeading,
+                    ["width_feet"] = field.GridColumnWidth,
+                    ["hidden"] = field.IsHidden,
+                };
+                object? format = DdmReadFormatOptions(field);
+                if (format != null)
+                {
+                    column["format_options"] = format;
+                }
+                columns.Add(column);
             }
             return columns;
+        }
+
+        /// <summary>A column's own number format, or null when it uses the project's.</summary>
+        private static object? DdmReadFormatOptions(ScheduleField field)
+        {
+            try
+            {
+                FormatOptions actual = field.GetFormatOptions();
+                if (actual.UseDefault)
+                {
+                    return null;
+                }
+                ForgeTypeId? symbol = actual.GetSymbolTypeId();
+                return DdmScheduleData.FormatOptionsJson(new DdmFormatOptions(
+                    actual.GetUnitTypeId().TypeId, symbol?.TypeId, actual.Accuracy,
+                    actual.SuppressLeadingZeros, actual.SuppressTrailingZeros, actual.UseDigitGrouping));
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                // Text and other columns without units have no format to read.
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The family names of the elements a schedule lists, and their values of the schedule
+        /// filter parameter, each sorted and without repeats.
+        /// </summary>
+        private static (List<string> Families, List<string> ScheduleNames) DdmScheduledElements(Document doc, ViewSchedule view)
+        {
+            var families = new SortedSet<string>(StringComparer.Ordinal);
+            var scheduleNames = new SortedSet<string>(StringComparer.Ordinal);
+            IEnumerable<Element> elements;
+            try
+            {
+                elements = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElements();
+            }
+            catch (Autodesk.Revit.Exceptions.ArgumentException)
+            {
+                // Some schedules (sheet lists, key schedules) can't list their elements this way.
+                return (new List<string>(), new List<string>());
+            }
+            foreach (Element element in elements)
+            {
+                string? family = element is FamilyInstance instance
+                    ? instance.Symbol?.FamilyName
+                    : (doc.GetElement(element.GetTypeId()) as ElementType)?.FamilyName;
+                if (!string.IsNullOrEmpty(family))
+                {
+                    families.Add(family!);
+                }
+                string? value = element.LookupParameter(DdmFilterParameter)?.AsString();
+                if (string.IsNullOrEmpty(value) && doc.GetElement(element.GetTypeId()) is ElementType type)
+                {
+                    value = type.LookupParameter(DdmFilterParameter)?.AsString();
+                }
+                if (!string.IsNullOrEmpty(value))
+                {
+                    scheduleNames.Add(value!);
+                }
+            }
+            return (families.ToList(), scheduleNames.ToList());
+        }
+
+        /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>
+        private static List<string> DdmDescribeFilters(Document doc, ScheduleDefinition definition)
+        {
+            var filters = new List<string>();
+            for (int index = 0; index < definition.GetFilterCount(); index++)
+            {
+                ScheduleFilter filter = definition.GetFilter(index);
+                ScheduleField field = definition.GetField(filter.FieldId);
+                string value = "";
+                if (filter.IsStringValue)
+                {
+                    value = filter.GetStringValue();
+                }
+                else if (filter.IsIntegerValue)
+                {
+                    value = filter.GetIntegerValue().ToString();
+                }
+                else if (filter.IsDoubleValue)
+                {
+                    value = filter.GetDoubleValue().ToString("G");
+                }
+                else if (filter.IsElementIdValue)
+                {
+                    value = doc.GetElement(filter.GetElementIdValue())?.Name ?? filter.GetElementIdValue().ToString();
+                }
+                filters.Add($"{field.GetName()} {filter.FilterType} {value}".TrimEnd());
+            }
+            return filters;
         }
 
         private static string DdmShortList(List<string> names)
@@ -879,9 +1052,39 @@ namespace DesignDataManager.Schedules
             yield return name;
         }
 
+        /// <summary>
+        /// A database schedule's Revit schedules, by role and name: model, working, finished, then
+        /// (unless <paramref name="withParts"/> is false) its sheet parts.
+        /// </summary>
+        private static IEnumerable<(string Role, string Name)> DdmRoles(DdmSchedule spec, bool withParts = true)
+        {
+            yield return (DdmModelRole, DdmModelPrefix + spec.Name);
+            yield return (DdmWorkingRole, spec.Name + DdmWorkingSuffix);
+            yield return (DdmFinishedRole, spec.Name);
+            if (!withParts)
+            {
+                yield break;
+            }
+            for (int index = 0; index < spec.SheetParts.Length; index++)
+            {
+                yield return (DdmPartRole(index + 1), spec.SheetParts[index].Name);
+            }
+        }
+
+        /// <summary>A calculated value or percentage column: no database parameter behind it.</summary>
+        private static bool DdmIsCalculated(ScheduleField field) =>
+            field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage;
+
+        /// <summary>Whether a column shows the database's header, width (to 0.01 in) and format.</summary>
+        private static bool DdmColumnSettingsMatch(Document doc, ScheduleField field, DdmColumn column) =>
+            field.ColumnHeading == column.Header
+            && Math.Abs(field.GridColumnWidth - column.WidthFeet) * 12 <= 0.01
+            && DdmFormatMatches(doc, field, column.FormatOptions);
+
         private static void DdmBuildSchedule(
             Document doc, DdmTracker tracker, DdmNamePrompt namePrompt, string role, string viewName, ElementId categoryId, DdmSchedule spec, bool hideHiddenColumns,
-            bool overrideExisting, List<string> created, List<string> updated, List<string> renamed, List<string> skipped, List<string> problems)
+            bool overrideExisting, List<string> created, List<string> updated, List<string> renamed, List<string> skipped, List<string> problems,
+            ISet<string>? shownColumns = null, bool writeComments = true)
         {
             string key = DdmTracker.Key(spec, role);
             ViewSchedule? named = new FilteredElementCollector(doc)
@@ -978,7 +1181,9 @@ namespace DesignDataManager.Schedules
                         }
                         field.ColumnHeading = column.Header;
                         field.GridColumnWidth = column.WidthFeet;
-                        field.IsHidden = hideHiddenColumns && column.Hidden;
+                        // A sheet part also hides the columns of the other parts.
+                        field.IsHidden = (hideHiddenColumns && column.Hidden)
+                            || (shownColumns != null && !shownColumns.Contains(column.Parameter));
                         DdmApplyFormatOptions(doc, field, column.FormatOptions);
                         try
                         {
@@ -1064,7 +1269,10 @@ namespace DesignDataManager.Schedules
                         }
                     }
 
-                    DdmWriteComments(doc, schedule, spec, viewName);
+                    if (writeComments)
+                    {
+                        DdmWriteComments(doc, schedule, spec, viewName);
+                    }
 
                     tracker.Record(key, schedule);
                     if (role == DdmFinishedRole)
@@ -1139,7 +1347,7 @@ namespace DesignDataManager.Schedules
             {
                 ScheduleSortGroupField sort = definition.GetSortGroupField(index);
                 ScheduleField field = definition.GetField(sort.FieldId);
-                string name = field.FieldType == ScheduleFieldType.Formula || field.FieldType == ScheduleFieldType.Percentage
+                string name = DdmIsCalculated(field)
                     ? field.GetName()
                     : DdmFieldName(doc, field);
                 levels.Add(new DdmSortLevel(
@@ -1280,15 +1488,7 @@ namespace DesignDataManager.Schedules
             {
                 return requested == null ? null : DdmScheduleData.FormatOptionsJson(requested);
             }
-            FormatOptions actual = field.GetFormatOptions();
-            if (actual.UseDefault)
-            {
-                return null;
-            }
-            ForgeTypeId? symbol = actual.GetSymbolTypeId();
-            return DdmScheduleData.FormatOptionsJson(new DdmFormatOptions(
-                actual.GetUnitTypeId().TypeId, symbol?.TypeId, actual.Accuracy,
-                actual.SuppressLeadingZeros, actual.SuppressTrailingZeros, actual.UseDigitGrouping));
+            return DdmReadFormatOptions(field);
         }
 
         private static SchedulableField? DdmFindField(Document doc, IList<SchedulableField> fields, string parameter)

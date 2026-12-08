@@ -84,3 +84,15 @@ def get_revit_sync_path(database_path):
     """Where the add-in (or the SendSchedulesToDatabase macro) writes a snapshot of a Revit project's
     schedules for this database. Not a Save output."""
     return get_database_output_paths(database_path)["macro"].with_suffix(".revit-sync.json")
+
+
+def get_linker_table_path(database_path):
+    """Where the add-in's Linker Table button writes a project's Linker elements for this database
+    (next to the review snapshot). Not a Save output."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".linker.json")
+
+
+def get_linker_actions_path(database_path):
+    """Where the app's Linker tab writes changes for the add-in to apply in Revit (Send to Revit); the
+    add-in asks first, applies them and removes the file."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".linker-actions.json")

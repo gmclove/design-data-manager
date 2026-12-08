@@ -651,27 +651,6 @@ def test_family_validation_detects_missing_link():
     assert str(family_a["status"]).lower() == "warning"  # flagged, but not an error: imported families start unlinked
 
 
-def test_sync_is_blocked_when_validation_errors_exist(monkeypatch):
-    gui = make_test_gui()
-    warning_calls = []
-
-    def fail_if_sync_starts(*args, **kwargs):
-        raise AssertionError("Quickbase client should not be created for invalid data")
-
-    monkeypatch.setattr(gui_module.os, "getenv", lambda key, default=None: {
-        "QB_APP_ID": "test-app",
-        "QB_USER_TOKEN": "test-token",
-    }.get(key, default))
-    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda *args, **kwargs: warning_calls.append(args))
-    monkeypatch.setattr(gui_module, "QuickbaseClient", fail_if_sync_starts)
-    monkeypatch.setattr(gui_module, "QuickbaseSyncService", fail_if_sync_starts)
-
-    gui.sync_to_quickbase()
-
-    assert warning_calls
-    assert warning_calls[0][0] == "Validation failed"
-
-
 # --- editing ----------------------------------------------------------------
 
 def test_gui_cell_edit_updates_the_model():
@@ -1723,7 +1702,9 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
     try:
         gui = DDMGUI(root)
         tab_texts = [gui.notebook.tab(tab_id, "text") for tab_id in gui.notebook.tabs()]
-        assert tab_texts == ["Parameters", "Families", "Schedules", "Schedule Sections", "Combined Parameters"]
+        # The Linker tab follows Families while the Linker is switched on (dev).
+        linker = ["Linker"] if gui_module.FEATURES["linker"] else []
+        assert tab_texts == ["Parameters", "Families", *linker, "Schedules", "Schedule Sections", "Combined Parameters"]
         assert gui.notebook.cget("style") == "Main.TNotebook"
         tab_font = tkfont.Font(root=root, font=ttk.Style(root).lookup("Main.TNotebook.Tab", "font"))
         assert tab_font.actual("size") == 11 and tab_font.actual("weight") == "bold"
@@ -1740,18 +1721,30 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         table = next(widget for widget in descendants(schedule_popup) if isinstance(widget, OverrideTable))
         assert table.parameter_names == ["Length", "Width"]
 
+        # No Schedule Column Settings window: one click on a header selects it and edits its text in place.
         header_y = table.header_top + 10
-        table._on_double_click(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
+        click = SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y, state=0)
+        table._on_mouse_down(click)
+        assert table._cell_editor is None  # it opens when the button is let go
+        table._on_mouse_up(click)
         root.update()
-        width_dialog = find_window(schedule_popup, "Schedule Column Settings")
-        width_entries = [widget for widget in descendants(width_dialog) if isinstance(widget, ttk.Entry)]
-        width_entries[1].insert(0, "2.25")
-        hidden_box = next(widget for widget in descendants(width_dialog) if isinstance(widget, ttk.Checkbutton))
-        assert hidden_box.cget("text") == "Hidden Column (Shown Only in the Working Schedule)"
-        hidden_box.invoke()
-        find_button(width_dialog, "Save").invoke()
-
+        assert table.get_selected_parameter_names() == ["Width"]
+        assert not [w for w in schedule_popup.winfo_children() if isinstance(w, tk.Toplevel)]
+        entry, finish = table._cell_editor
+        assert entry.get() == "" and entry.placeholder == "Width"
+        entry.insert(0, "WIDTH (IN)")
+        finish(True)
         schedule = gui.catalog.get_schedule("Schedule A")
+        assert schedule.header_text_overrides == {"Width": "WIDTH (IN)"}
+        assert table.header_texts["Width"] == "WIDTH (IN)"
+
+        # The width and Hidden Column have their own rows under the headers.
+        table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 10, y=table.width_row_top + 5, state=0))
+        entry, finish = table._cell_editor
+        entry.insert(0, "2.25")
+        finish(True)
+        table._on_mouse_down(SimpleNamespace(
+            x=table.column_offsets[1] + 10, y=table.hidden_row_top + table.hidden_row_height // 2, state=0))
         assert schedule.grid_column_width_overrides == {"Width": 2.25}
         # Width is the last column, which stretches on screen to fill the window; its set width stays 2.25 in.
         assert table._base_column_widths[1] == 2.25 * table.pixels_per_inch
@@ -1761,19 +1754,23 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         # The Hidden Column row under the headers toggles a column with one click.
         hidden_row_y = table.hidden_row_top + table.hidden_row_height // 2
-        assert table.body_top == table.hidden_row_top + 2 * table.row_height  # Hidden Column, Column Width
+        # Hidden Column, Column Width, Unit Format, Default Unit Format
+        assert table.body_top == table.hidden_row_top + 4 * table.row_height
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == {"Length", "Width"}
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == {"Length"}
         assert table.hidden_names == {"Length"}
-        assert table.get_selected_parameter_names() == []  # a checkbox click doesn't select the header
+        # A checkbox click doesn't change the selection (Width's, from clicking its header above).
+        assert table.get_selected_parameter_names() == ["Width"]
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=hidden_row_y, state=0))
         assert schedule.hidden_field_names == set()
 
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[0] + 10, y=header_y, state=0))
         table._on_mouse_drag(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
+        table._on_mouse_up(SimpleNamespace(x=table.column_offsets[1] + 10, y=header_y))
         assert table.get_selected_parameter_names() == ["Length", "Width"]
+        assert table._cell_editor is None  # a drag across headers only selects
         find_button(schedule_popup, "Group Selected Headers").invoke()
         root.update()
         dialog = find_window(schedule_popup, "Name Header Group")
@@ -1854,13 +1851,17 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         root.update()
         schedule_popup = find_window(root, "Schedule Builder: Schedule A")
         table = next(widget for widget in descendants(schedule_popup) if isinstance(widget, OverrideTable))
-        table._on_double_click(SimpleNamespace(x=table.column_offsets[0] + 10, y=table.header_top + 10))
-        root.update()
-        settings = find_window(schedule_popup, "Schedule Column Settings")
+        assert [row["label"] for row in table.format_rows] == ["Unit Format", "Default Unit Format"]
+        assert [cell["text"] for cell in table.format_rows[0]["cells"]] == ["Project Units", "Project Units"]
 
-        find_button(settings, "Parameter Default...").invoke()
-        root.update()
-        default_editor = find_window(settings, "Parameter Unit Format")
+        def click_format(row):
+            # The Unit Format rows under the headers open the editors (no column settings window).
+            table._on_mouse_down(SimpleNamespace(
+                x=table.column_offsets[0] + 10, y=table.format_rows_top + row * table.row_height + 5, state=0))
+            root.update()
+
+        click_format(1)
+        default_editor = find_window(schedule_popup, "Parameter Unit Format")
         unit = next(widget for widget in descendants(default_editor)
                     if isinstance(widget, ttk.Combobox) and "Millimeters" in widget.cget("values"))
         unit.set("Millimeters")
@@ -1881,10 +1882,12 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
             "symbol_type_id": "autodesk.unit.symbol:mm-1.0.1",
             "accuracy": 1.0,
         }
+        # The schedule follows the parameter's default, in gray, until it has its own.
+        assert table.format_rows[0]["cells"][0]["text"] == "Millimeters, mm, 1"
+        assert table.format_rows[0]["cells"][0]["state"] == "inherited"
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         unit = next(widget for widget in descendants(override_editor)
                     if isinstance(widget, ttk.Combobox) and "Feet" in widget.cget("values"))
         unit.set("Feet")
@@ -1906,9 +1909,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
             "accuracy": 0.125,
         }
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         unit = next(widget for widget in descendants(override_editor)
                     if isinstance(widget, ttk.Combobox) and "Use Project Default" in widget.cget("values"))
         unit.set("Use Project Default")
@@ -1922,9 +1924,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         assert schedule.unit_format_overrides == {}
         assert schedule.unit_format_for_column("Length") == gui.catalog.get_param("Length").unit_format
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         project_default = next(
             widget for widget in descendants(override_editor)
             if isinstance(widget, ttk.Checkbutton)
@@ -1934,9 +1935,8 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
         find_button(override_editor, "Save").invoke()
         assert schedule.unit_format_overrides == {"Length": {"use_default": True}}
 
-        find_button(settings, "Schedule Override...").invoke()
-        root.update()
-        override_editor = find_window(settings, "Schedule Unit Format")
+        click_format(0)
+        override_editor = find_window(schedule_popup, "Schedule Unit Format")
         project_default = next(
             widget for widget in descendants(override_editor)
             if isinstance(widget, ttk.Checkbutton)
@@ -2250,6 +2250,117 @@ def test_parameter_list_formula_opens_the_formula_builder_on_one_click_or_two(tm
         root.destroy()
 
 
+INCHES = {
+    "unit_type_id": "autodesk.unit.unit:inches-1.0.1",
+    "symbol_type_id": "autodesk.unit.symbol:in-1.0.1",
+    "accuracy": 0.01,
+    "suppress_trailing_zeros": True,
+}
+
+
+def test_describe_unit_format_summarizes_options():
+    from config.revit_unit_format_definitions import describe_unit_format
+
+    assert describe_unit_format("Length", None) == ""
+    assert describe_unit_format("Length", {"use_default": True}) == "Project Default"
+    assert describe_unit_format("Length", INCHES) == "Inches, in, 0.01, no trailing zeros"
+    assert describe_unit_format("Length", {"unit_type_id": "autodesk.unit.unit:inches-1.0.1", "symbol_type_id": "",
+                                           "use_digit_grouping": False}) == "Inches, no symbol, no digit grouping"
+    # A unit the list doesn't know still reads sensibly.
+    assert describe_unit_format("Text", {"unit_type_id": "autodesk.unit.unit:widgets-1.0.0"}) == "widgets"
+
+
+def test_parameter_list_unit_format_shows_a_summary_and_opens_its_editor(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.geometry("1200x800")
+    try:
+        gui = DDMGUI(root)
+        gui.notebook.select(gui.params_tab)
+        position, param = next((i, p) for i, p in enumerate(gui.catalog.params) if p.dtype == "Length")
+        param.unit_format = dict(INCHES)
+        gui.render_tables()
+        root.update()
+        tree = gui.param_tree
+        columns = gui._get_table_columns("params")
+        column = columns.index("unit_format")
+        assert " ".join(tree.heading(columns[column], "text").split()) == "Default Unit Format"  # headings wrap
+        row_id = str(position)
+        assert tree.item(row_id, "values")[column] == "Inches, in, 0.01, no trailing zeros"
+
+        tree.see(row_id)
+        root.update()
+        x, y, width, height = tree.bbox(row_id, f"#{column + 1}")
+        click = SimpleNamespace(x=x + width // 2, y=y + height // 2)
+        opened = []
+        monkeypatch.setattr(gui, "_open_param_unit_format_editor", lambda p: opened.append(p.name))
+        gui._on_tree_click(click, "params")
+        root.after(gui._single_click_delay_ms + 50, root.quit)
+        root.mainloop()
+        gui._on_tree_click(click, "params")
+        gui._on_tree_double_click(click, "params")
+        root.update()
+        assert opened == [param.name, param.name]
+        assert not [w for w in root.winfo_children()
+                    if isinstance(w, tk.Toplevel) and w.title() == "Edit Default Unit Format"]
+    finally:
+        root.destroy()
+
+
+def test_parameter_unit_format_editor_saves_the_parameter_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        param = next(p for p in gui.catalog.params if p.dtype == "Length")
+        gui._open_param_unit_format_editor(param)
+        root.update()
+        editor = find_window(root, "Parameter Unit Format")
+        combos = [w for w in descendants(editor) if isinstance(w, ttk.Combobox)]
+        combos[0].set("Inches")
+        combos[0].event_generate("<<ComboboxSelected>>")
+        root.update()
+        next(w for w in descendants(editor) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)).insert(0, "0.5")
+        find_button(editor, "Save").invoke()
+        root.update()
+        assert param.unit_format == {"unit_type_id": "autodesk.unit.unit:inches-1.0.1", "accuracy": 0.5}
+        row = gui.catalog.params.index(param)
+        column = gui._get_table_columns("params").index("unit_format")
+        assert gui.param_tree.item(str(row), "values")[column] == "Inches, 0.5"
+    finally:
+        root.destroy()
+
+
+def test_parameter_unit_format_pastes_from_a_same_type_parameter_or_clears(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        params = gui.catalog.params
+        source, target = [i for i, p in enumerate(params) if p.dtype == "Length"][:2]
+        other_type = next(i for i, p in enumerate(params) if p.dtype == "Area")
+        params[source].unit_format = dict(INCHES)
+        summary = "Inches, in, 0.01, no trailing zeros"
+
+        gui._apply_cell_value("params", target, "unit_format", summary)
+        assert params[target].unit_format == INCHES
+        assert params[target].unit_format is not params[source].unit_format
+
+        gui._apply_cell_value("params", target, "unit_format", "")
+        assert params[target].unit_format is None
+
+        gui._apply_cell_value("params", target, "unit_format", json.dumps({"use_default": True}))
+        assert params[target].unit_format == {"use_default": True}
+
+        with pytest.raises(ValueError, match="same data type"):
+            gui._apply_cell_value("params", other_type, "unit_format", summary)
+        assert params[other_type].unit_format is None
+    finally:
+        root.destroy()
+
+
 def test_override_windows_have_an_override_rules_button(tmp_path, monkeypatch):
     monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
     root = tk.Tk()
@@ -2531,7 +2642,8 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
         assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
-                          "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes"]
+                          "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes",
+                          "Sheet Parts", "Not Split"]
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
         # Itemize Every Instance moved into the Sorting/Grouping window, as in Revit.
         assert not [w for w in descendants(box) if isinstance(w, ttk.Checkbutton)]
@@ -3394,24 +3506,34 @@ def test_override_table_keeps_label_columns_and_header_rows_in_place_when_scroll
             x, y = table.coords(item)[:2]
             return x - table.canvasx(0), y - table.canvasy(0)  # where it shows on screen
 
-        labels_before, header_before = place("Row 3"), place("Hidden Column")
+        labels_before, corner_before = place("Row 3"), place("Schedule")
+        hidden_before = place("Hidden Column")
         table.xview_moveto(0.5)
         table.yview_moveto(0.5)
         root.update()
         assert table.canvasx(0) > 0 and table.canvasy(0) > 0
-        assert place("Hidden Column") == header_before  # the label corner stays put
+        assert place("Schedule") == corner_before  # the label corner stays put
         assert place("Row 3")[0] == labels_before[0]  # row labels stay left, scrolling down with the rows
         assert place("GROUP")[1] == pytest.approx(table.group_row_height / 2)  # header rows stay on top
+        # Only the header groups and column headers are frozen (user, 2026-12-04): the column settings
+        # rows under them scroll away with the body.
+        assert place("Hidden Column")[1] < hidden_before[1]
 
-        # Clicks still land where things show: a header row, a label, a body cell.
+        # Clicks still land where things show: a header, a label, a body cell.
         column = table._column_at(table.canvasx(table.left + 5))
-        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.hidden_row_top + 5, state=0))
-        assert clicked == [names[column]]
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.header_top + 5, state=0))
+        assert table.get_selected_parameter_names() == [names[column]]
         table._on_mouse_down(SimpleNamespace(x=table.left - 20, y=table.body_top + 5, state=0))
-        assert len(clicked) == 1  # a row label isn't a cell
-        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.body_top + 5, state=0))
-        row = table._row_index_at(table.canvasy(table.body_top + 5))
+        assert clicked == []  # a row label isn't a cell
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.frozen_bottom + 40, state=0))
+        row = table._row_index_at(table.canvasy(table.frozen_bottom + 40))
         assert clicked[-1] == (row, column)
+
+        # Scrolled back up, the Hidden Column row is under the headers again and toggles as before.
+        table.yview_moveto(0)
+        root.update()
+        table._on_mouse_down(SimpleNamespace(x=table.left + 5, y=table.hidden_row_top + 5, state=0))
+        assert clicked[-1] == names[column]
     finally:
         root.destroy()
 
@@ -4117,9 +4239,63 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
 
         assert {row["parameter"] for row in window.rows} == {first.name, second.name}
         assert window.accepted == set()  # nothing starts selected
+        window.tree.header_sort.click("typical")
+        assert list(window.tree.get_children()) == [first.name, second.name]
+        window.tree.header_sort.click("typical")
+        assert list(window.tree.get_children()) == [second.name, first.name]
         window.toggle([second.name])
         window.accept()
         assert (first.grid_column_width, second.grid_column_width) == (1.0, 2.0)
+        assert not window.winfo_exists()
+    finally:
+        root.destroy()
+
+
+def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_their_chosen_names(tmp_path):
+    import json
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        first, second = gui.catalog.params[0], gui.catalog.params[1]
+        fam = gui.catalog.families[0]
+        columns = [
+            {"parameter": first.name, "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": False},
+            {"parameter": second.name, "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": True},
+            {"parameter": "Not In Database", "guid": None, "heading": "", "width_feet": 1 / 12, "hidden": False},
+        ]
+        schedules = [
+            {"name": "Revit A", "category": "Mechanical Equipment", "itemize": True, "sorting": {},
+             "families": [fam.name], "schedule_name_values": [], "filters": [], "columns": columns},
+            {"name": "Revit B", "category": "Mechanical Equipment", "itemize": True, "sorting": {},
+             "families": [], "schedule_name_values": [], "filters": [], "columns": columns},
+            {"name": "Nothing Known", "category": "Walls", "columns": [columns[2]]},
+        ]
+        (tmp_path / "Project.widths.json").write_text(json.dumps(
+            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        before = len(gui.catalog.schedules)
+
+        window = gui.open_schedule_import(tmp_path)
+
+        assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]
+        assert window.chosen == set()  # nothing starts checked
+        window.tree.header_sort.click("revit")
+        assert list(window.tree.get_children()) == ["Project: Nothing Known", "Project: Revit A", "Project: Revit B"]
+        window.toggle("Project: Nothing Known")  # no database columns: can't be checked
+        window.toggle("Project: Revit A")
+        window.tree.selection_set("Project: Revit A")
+        root.update()
+        window.name_var.set("Fans From Revit")
+        window.rename()
+        assert window.names["Project: Revit A"] == "Fans From Revit"
+        assert window.do_import() == ["Fans From Revit"]
+
+        assert len(gui.catalog.schedules) == before + 1
+        made = gui.catalog.get_schedule("Fans From Revit")
+        assert [param.name for param in made.params] == [first.name, second.name]
+        assert made.fams == [fam] and made.hidden_field_names == {second.name}
         assert not window.winfo_exists()
     finally:
         root.destroy()
@@ -4187,3 +4363,56 @@ def test_database_location_opens_or_saves_the_team_database_and_remembers_it(tmp
     # Cancelling the folder picker changes nothing.
     monkeypatch.setattr(gui_module.filedialog, "askdirectory", lambda **_kw: "")
     assert other.choose_database_location() is False
+
+
+def test_schedule_notes_tables_sort_by_their_headers():
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        schedule = gui.catalog.schedules[0]
+        for text in ("Bravo", "alpha", "Charlie"):
+            schedule.add_comment(text, actor="Tester", timestamp="2026-12-04T10:00:00")
+        window = gui._open_schedule_notes_window(root, schedule)
+        notes = window.notes_tree
+        texts = lambda: [notes.set(item, "note") for item in notes.get_children()]
+        assert texts() == ["Bravo", "alpha", "Charlie"]
+        notes.header_sort.click("note")
+        assert texts() == ["alpha", "Bravo", "Charlie"]
+        notes.header_sort.click("note")
+        notes.header_sort.click("note")
+        assert texts() == ["Bravo", "alpha", "Charlie"]
+        assert window.history_tree.header_sort is not None
+        window.destroy()
+    finally:
+        root.destroy()
+
+
+def test_schedule_builder_formula_rows_stay_one_line_while_long_values_wrap(monkeypatch, tmp_path):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        schedule = gui.catalog.schedules[0]
+        param = next(p for p in schedule.params if not getattr(p, "is_combined", False))
+        gui.catalog.get_param(param.name).header_text = " ".join(["Word"] * 40)
+        schedule.refresh_params()
+        gui._open_detail_window("schedule", schedule.name)
+        root.update()
+        form = find_window(root, f"Schedule Builder: {schedule.name}")
+        table = next(widget for widget in descendants(form) if isinstance(widget, OverrideTable))
+        rows = {(row.get("family"), row.get("param_field") or row.get("attribute")): index
+                for index, row in enumerate(table.rows)}
+        assert table.row_heights[rows[(None, "header_text")]] > table.row_height  # long text still wraps
+
+        catalog_param = gui.catalog.get_param(param.name)
+        catalog_param.formula = " + ".join(["LongParameterName"] * 30)
+        table.set_rows(gui._schedule_table_rows(schedule))
+        formula_rows = [index for index, row in enumerate(table.rows)
+                        if row.get("param_field") == "formula" or row.get("attribute") == "formula"]
+        assert formula_rows
+        assert all(table.row_heights[index] == table.row_height for index in formula_rows)
+    finally:
+        root.destroy()

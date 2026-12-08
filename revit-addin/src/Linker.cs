@@ -35,11 +35,15 @@ namespace DesignDataManager.Revit
         // Families that have the Linker ID parameter but aren't linker families in the database.
         public SortedSet<string> UnknownFamilies { get; } = new SortedSet<string>();
 
+        // The elements of those families, with their Linker IDs (no tag values), for the Linker Table.
+        public List<DdmLinkerElement> UnknownElements { get; } = new List<DdmLinkerElement>();
+
         /// <summary>Every element of a linker family, with its Linker ID and tag values.</summary>
         public List<DdmLinkerElement> Read()
         {
             _instances.Clear();
             UnknownFamilies.Clear();
+            UnknownElements.Clear();
             var checkedFamilies = new HashSet<string>();
             var elements = new List<DdmLinkerElement>();
             foreach (FamilyInstance instance in new FilteredElementCollector(_doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
@@ -50,6 +54,11 @@ namespace DesignDataManager.Revit
                     if (checkedFamilies.Add(family) && Find(instance, _data.Parameter) != null)
                     {
                         UnknownFamilies.Add(family);
+                    }
+                    if (UnknownFamilies.Contains(family))
+                    {
+                        UnknownElements.Add(new DdmLinkerElement(instance.Id.Value, family,
+                            Find(instance, _data.Parameter)?.AsString() ?? "", new Dictionary<string, string>()));
                     }
                     continue;
                 }
@@ -209,6 +218,52 @@ namespace DesignDataManager.Revit
             if (dialog.Show() == TaskDialogResult.CommandLink1)
             {
                 uiDoc.Selection.SetElementIds(select);
+            }
+        }
+
+        // The version of the Linker table file (read by linker_table.py).
+        private const int TableVersion = 1;
+
+        /// <summary>
+        /// Write every Linker element in the project (family, role, Linker ID, tag values), and the elements
+        /// of families with the Linker ID parameter that aren't in the database, for the app's Linker tab.
+        /// With <paramref name="show"/> the app brings the tab forward. Returns what went wrong, or null.
+        /// </summary>
+        public static string? WriteTable(Document doc, DdmLinkerData data, string path, bool show)
+        {
+            var linker = new DdmLinker(doc, data);
+            List<DdmLinkerElement> read = linker.Read();
+            object Describe(DdmLinkerElement element, string role) => new
+            {
+                id = element.Id,
+                family = element.Family,
+                role,
+                linker_id = element.LinkerId,
+                values = element.Values,
+            };
+            try
+            {
+                string json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    version = TableVersion,
+                    project = doc.Title,
+                    sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    sent_by = Environment.UserName,
+                    show,
+                    parameter = data.Parameter.Name,
+                    elements = read.Select(element => Describe(
+                        element, data.Families[element.Family].IsPrimary ? DdmLinkerFamily.PrimaryRole : DdmLinkerFamily.LinkedRole)),
+                    unknown = linker.UnknownElements.Select(element => Describe(element, "unknown")),
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                // Through a temporary file, so the app never reads a half-written one.
+                string temporary = path + ".tmp";
+                File.WriteAllText(temporary, json);
+                File.Move(temporary, path, true);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return $"Couldn't write {path}:\n{ex.Message}";
             }
         }
 
@@ -460,6 +515,45 @@ namespace DesignDataManager.Revit
                 heading += $" and assigned {plan.Assign.Count} Linker ID(s)";
             }
             return skipped > 0 ? heading + $"; {skipped} value(s) were read-only or a different kind of value" : heading;
+        }
+    }
+
+    /// <summary>
+    /// Linker Table: send every Linker element in the project (its family, role, Linker ID and tag
+    /// values) to the Design Data Manager, which shows them by Linker ID with their problems. Changes
+    /// nothing in Revit.
+    /// </summary>
+    [Transaction(TransactionMode.ReadOnly)]
+    public sealed class LinkerTableCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            UIApplication application = commandData.Application;
+            Document? doc = DdmLinker.ProjectOf(application);
+            DdmLinkerData? data = doc == null ? null : DdmLinker.LoadData(application);
+            if (doc == null || data == null)
+            {
+                return Result.Cancelled;
+            }
+            string? path = AddinSettings.LinkerTablePath();
+            if (path == null)
+            {
+                TaskDialog.Show(DdmLinker.Title, "This doesn't know where the database is. Open the Design Data Manager and save the database first.");
+                return Result.Cancelled;
+            }
+            string? error = DdmLinker.WriteTable(doc, data, path, show: true);
+            if (error != null)
+            {
+                TaskDialog.Show(DdmLinker.Title, error);
+                return Result.Failed;
+            }
+            string? launchError = OpenAppCommand.StartApp(out Result launchFailure);
+            if (launchError != null)
+            {
+                TaskDialog.Show(DdmLinker.Title, launchError);
+                return launchFailure;
+            }
+            return Result.Succeeded;
         }
     }
 }

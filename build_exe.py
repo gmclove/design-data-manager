@@ -12,7 +12,7 @@ MKL, which makes a 230 MB .exe that takes ~25 s to start. A venv made from the c
 Python with pip's numpy/pandas gives ~35 MB:
 
     .\\.conda\\python.exe -m venv %LOCALAPPDATA%\\ddm-build\\venv
-    %LOCALAPPDATA%\\ddm-build\\venv\\Scripts\\pip install pandas numpy openpyxl requests pyinstaller
+    %LOCALAPPDATA%\\ddm-build\\venv\\Scripts\\pip install pandas numpy openpyxl pyinstaller
 
 PyInstaller works in a temporary folder outside OneDrive, whose syncing otherwise
 interferes with the build.

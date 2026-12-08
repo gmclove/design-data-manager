@@ -8,6 +8,8 @@ This file is the plan. The original claude.ai doc
 open items were copied below on 2026-11-05 and checked against the code.
 
 ## Current top priority: safely pilot Linker with existing Space IDs (user, 2026-12-01)
+- [ ] Needs the user, in Revit (2026-12-07): build the add-in, click Linker Table on the live project (read-only) and
+      check the rows against what's known; it's the starting point for the audit below.
 - [ ] Follow the read-only audit in [USER_GUIDE.md](../USER_GUIDE.md#first-use-on-an-existing-project-read-only-audit) to inventory the
       existing `IPS_LINKER_ID` values used by the 2D Spaces family and external airflow spreadsheet. The user
       prefers not to make a detached test copy; do not run any Linker write command during this audit.
@@ -134,6 +136,20 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
       `ExportScheduleWidths` (shared routine and macro wrapper, `WIDTHS_EXPORT_VERSION`, `widths_folder`),
       `revit_widths.py`, `ddm_widths.py`, the Parameters tab's Column Widths From Revit... button,
       `get_revit_widths_folder`, their tests and README section. Drag to resize stays.
+      Note (2026-12-04): Import Schedules From Revit also reads ExportScheduleWidths' files, so keep the export
+      (and `load_width_exports`) if only the widths review goes.
+- [ ] Needs the user, in Revit: build the add-in on Windows (the version-2 export's C# wasn't compiled on Linux),
+      Save, run ExportScheduleWidths in a project with hand-made schedules, then Schedules tab >
+      Import From Revit... and build an imported schedule.
+- [ ] Needs the user, in Revit: check the save-check fix (changelog 2026-12-04): accept a width changed on a finished
+      schedule, Save, apply when the add-in offers, reopen; the Review shouldn't offer it again.
+- [ ] Needs the user, in Revit: try sheet parts (build the add-in on Windows first; its C# wasn't compiled on
+      Linux). Set Sheet Parts on a wide schedule, Save, apply; check each part hides the right columns and the
+      rows line up; change a width in DDM, Save, apply, check every part follows.
+- [ ] Possible later: delete or flag a sheet part left over when a schedule needs fewer parts.
+- [ ] Later (user, 2026-12-04): consolidation review saved in [consolidation.md](consolidation.md); item 1 is a
+      bug (the macro drops unit formats): done 2026-12-07. Ask the user before the next; item 5 needs
+      their decision.
 
 ## Revit add-in (user, 2026-11-09), branch `revit-addin` off `dev`
 A compiled C# add-in with a Design Data ribbon tab, plus the existing desktop app (which the ribbon opens).
@@ -293,23 +309,8 @@ unsaved-changes prompts.
       Coil Unit`: fan and coil) already works as one; a rule for Revit changes inside a section when `revit-schedule-sync` merges (a removed column
       becomes excluded; a header or order change stays local).
 - [ ] Long term: push parameters into families and audit families against the catalog from Revit
-      (pyRevit or an add-in); real storage (SQLite, or Quickbase as system of record) with change
+      (pyRevit or an add-in); real storage (SQLite or a server database) with change
       history and multi-user editing; a web UI instead of Tkinter if other people will use it.
-
-## Lowest priority (user, 2026-11-09)
-Quickbase is last on the list: develop it only after everything above.
-- [ ] Working Quickbase sync: correct auth, native upsert via `mergeFieldId`, table and field IDs
-      from config, a dry-run mode, tests against a mocked HTTP layer. Still wrong in
-      `quickbase_integration.py`: the token goes in a `QB-USER-TOKEN` header instead of
-      `Authorization` (which is only set when there's an app token), `name` maps to reserved field
-      3, and `upsert_record` reads `record.get("id")`.
-- [ ] "Sync to Quickbase" sends nothing, and now maps nothing either: `sync_to_quickbase` passes
-      row dicts to mappers that use `getattr`, so every value comes out empty. The doc listed this
-      as partly fixed (mapping model objects); the current code is back to dicts.
-
-## Open questions
-- Who uses this, and is Quickbase the system of record or a mirror? Decides storage and sync
-  priority. (From the claude.ai plan, unanswered.)
 
 ## Known issues
 - Families' Category 1 and 2 were filled from the workbook on 2026-11-09. The Family Name Builder now gives

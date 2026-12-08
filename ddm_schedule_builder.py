@@ -1,0 +1,1309 @@
+"""The Schedule Builder: its window, held edits (Apply/Discard), column and family editing, Schedule
+Settings, the Sorting/Grouping window and the unit format editor. Moved out of ddm_gui.py
+(consolidation #6, 2026-12-07) as a mixin, like the app's other windows."""
+
+import copy
+import tkinter as tk
+from tkinter import messagebox, ttk
+from typing import List, Optional, Sequence
+
+from config.revit_unit_format_definitions import describe_unit_format, get_format_options_definition
+from ddm_dropdown import SearchableCombobox
+from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
+from ddm_tables import text as cell_text
+from ddm_windows import grab
+from revit_parameter_manager import (
+    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, normalized_sorting, totals_option,
+)
+from revit_schedule_macro_generator import DEFAULT_DIGIT_GROUPING
+
+
+class ScheduleBuilderWindows:
+    """Mixin for ``DDMGUI``: the Schedule Builder and the windows it opens."""
+
+    # --- schedules --------------------------------------------------------------
+
+    def _get_schedule(self, schedule_name: str):
+        schedule = self.catalog.get_schedule(schedule_name)
+        if schedule is None:
+            raise ValueError("Schedule not found: {}".format(schedule_name))
+        return schedule
+
+    @staticmethod
+    def _get_schedule_parameter_names(schedule) -> List[str]:
+        return [param.name for param in schedule.params]
+
+    @staticmethod
+    def _get_schedule_header_text(schedule, parameter_name: str) -> str:
+        param = next((param for param in schedule.params if param.name == parameter_name), None)
+        return parameter_name if param is None else param.header_text
+
+    def _get_schedule_grid_column_width(self, schedule, parameter_name: str) -> float:
+        param = next((param for param in schedule.params if param.name == parameter_name), None)
+        return self._default_grid_column_width_in if param is None else param.grid_column_width
+
+    def _set_schedule_column(self, schedule_name: str, parameter_name: str, header_text: str, width_text: str,
+                             hidden: Optional[bool] = None):
+        """Set or clear a schedule's header text and column width overrides for one column.
+
+        ``hidden`` hides the column in the finished Revit schedule; ``None`` leaves it as is.
+        """
+        width_text = cell_text(width_text)
+        width = None
+        if width_text:
+            try:
+                width = Param._coerce_grid_column_width(width_text)
+            except ValueError:
+                raise ValueError("Width must be a finite, positive number of inches.") from None
+        schedule = self._get_schedule(schedule_name)
+        schedule.override_param(
+            parameter_name,
+            header_text=cell_text(header_text),
+            grid_column_width=width,
+        )
+        if hidden is not None:
+            schedule.set_field_hidden(parameter_name, hidden)
+        self.validate_all()
+
+    def _open_param_unit_format_editor(self, param):
+        """The Unit Format editor for a parameter's default, used by schedules without an override."""
+        def save(options):
+            param.unit_format = options
+            self.validate_all()
+
+        self._open_unit_format_editor(self.root, param, param.unit_format, "Parameter Unit Format", save)
+
+    def _open_unit_format_editor(
+        self, parent, parameter, initial_options, title, on_save, allow_project_default=False,
+    ):
+        definition = get_format_options_definition(parameter.dtype)
+        default_label = "Use Project Default"
+        unit_choices = list((definition or {}).get("units", []))
+        units_by_label = {unit["label"]: unit for unit in unit_choices}
+        unit_labels = [default_label] + list(units_by_label)
+        current_unit = (initial_options or {}).get("unit_type_id")
+        if current_unit and current_unit not in {unit["unit_type_id"] for unit in unit_choices}:
+            unknown_label = "Unlisted unit ({})".format(current_unit)
+            unit_labels.append(unknown_label)
+            units_by_label[unknown_label] = {
+                "unit_type_id": current_unit, "symbols": [], "can_have_symbol": False,
+                "can_suppress_leading_zeros": False, "can_suppress_trailing_zeros": False,
+            }
+        selected_unit = next(
+            (label for label, unit in units_by_label.items() if unit["unit_type_id"] == current_unit),
+            default_label,
+        )
+
+        editor = tk.Toplevel(parent)
+        editor.title(title)
+        editor.transient(parent)
+        grab(editor)
+        editor.resizable(False, False)
+        body = ttk.Frame(editor, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text="No DDM format means Revit project units. Accuracy is a rounding increment in the selected unit.",
+            wraplength=480,
+            justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        ttk.Label(body, text="Display Unit").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=4)
+        unit_var = tk.StringVar(value=selected_unit)
+        unit_combo = ttk.Combobox(body, textvariable=unit_var, values=unit_labels, state="readonly", width=42)
+        unit_combo.grid(row=1, column=1, sticky="ew", pady=4)
+        project_default_var = tk.BooleanVar(
+            value=allow_project_default and (initial_options or {}).get("use_default") is True
+        )
+        if allow_project_default:
+            ttk.Checkbutton(
+                body, text="Ignore the parameter default and use Revit project settings",
+                variable=project_default_var,
+            ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 6))
+
+        ttk.Label(body, text="Unit Symbol").grid(row=3, column=0, sticky="w", padx=(0, 12), pady=4)
+        symbol_var = tk.StringVar()
+        symbol_combo = ttk.Combobox(body, textvariable=symbol_var, state="readonly", width=42)
+        symbol_combo.grid(row=3, column=1, sticky="ew", pady=4)
+        symbol_ids = {}
+
+        def symbols_for_unit():
+            unit = units_by_label.get(unit_var.get())
+            symbols = [] if unit is None else list(unit.get("symbols", []))
+            counts = {}
+            for symbol in symbols:
+                counts[symbol["label"]] = counts.get(symbol["label"], 0) + 1
+            labels = [default_label]
+            symbol_ids.clear()
+            if unit is not None and unit.get("can_have_symbol"):
+                labels.append("No Symbol")
+                symbol_ids["No Symbol"] = ""
+            for symbol in symbols:
+                label = symbol["label"]
+                display = "{} [{}]".format(label, symbol["symbol_type_id"].rsplit(":", 1)[-1]) \
+                    if counts[label] > 1 else label
+                labels.append(display)
+                symbol_ids[display] = symbol["symbol_type_id"]
+            current_symbol = (initial_options or {}).get("symbol_type_id")
+            if unit is not None and unit.get("unit_type_id") == current_unit \
+                    and current_symbol and current_symbol not in symbol_ids.values():
+                display = "Unlisted symbol ({})".format(current_symbol)
+                labels.append(display)
+                symbol_ids[display] = current_symbol
+            symbol_var.set(next(
+                (label for label, symbol_id in symbol_ids.items() if symbol_id == current_symbol),
+                default_label,
+            ))
+            symbol_combo.configure(values=labels)
+            symbol_combo.state(["!disabled"] if unit and unit.get("can_have_symbol") else ["disabled"])
+
+        unit_combo.bind("<<ComboboxSelected>>", lambda _event: symbols_for_unit())
+        symbols_for_unit()
+
+        ttk.Label(body, text="Accuracy").grid(row=4, column=0, sticky="w", padx=(0, 12), pady=4)
+        accuracy_entry = ttk.Entry(body, width=44)
+        accuracy_entry.grid(row=4, column=1, sticky="ew", pady=4)
+        accuracy = (initial_options or {}).get("accuracy")
+        if accuracy is not None:
+            accuracy_entry.insert(0, str(accuracy))
+
+        flag_vars = {}
+        flag_specs = [
+            ("suppress_leading_zeros", "Suppress Leading Zeros", "can_suppress_leading_zeros"),
+            ("suppress_trailing_zeros", "Suppress Trailing Zeros", "can_suppress_trailing_zeros"),
+            ("use_digit_grouping", "Use Digit Grouping", None),
+        ]
+        flag_widgets = {}
+        for row, (key, label, capability) in enumerate(flag_specs, start=5):
+            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
+            value = (initial_options or {}).get(key)
+            # Digit grouping is on unless turned off (DEFAULT_DIGIT_GROUPING): its default says so.
+            unset = "Default (On)" if key == "use_digit_grouping" and DEFAULT_DIGIT_GROUPING else default_label
+            var = tk.StringVar(value=unset if value is None else "On" if value else "Off")
+            widget = ttk.Combobox(
+                body, textvariable=var, values=[unset, "On", "Off"], state="readonly", width=42
+            )
+            widget.grid(row=row, column=1, sticky="ew", pady=4)
+            flag_vars[key] = var
+            flag_widgets[key] = (widget, capability)
+
+        def update_capability_states(_event=None):
+            unit = units_by_label.get(unit_var.get())
+            for _key, (widget, capability) in flag_widgets.items():
+                supported = capability is None or unit is None or unit.get(capability, False)
+                enabled = supported and not project_default_var.get()
+                widget.state(["!disabled"] if enabled else ["disabled"])
+
+        def update_project_default_state():
+            using_default = project_default_var.get()
+            unit_combo.state(["disabled"] if using_default or not unit_choices else ["!disabled"])
+            symbol_combo.state(
+                ["disabled"] if using_default or not units_by_label.get(unit_var.get(), {}).get("can_have_symbol")
+                else ["!disabled"]
+            )
+            accuracy_entry.state(["disabled"] if using_default else ["!disabled"])
+            update_capability_states()
+
+        unit_combo.bind("<<ComboboxSelected>>", update_capability_states, add="+")
+        if allow_project_default:
+            for child in body.winfo_children():
+                if isinstance(child, ttk.Checkbutton):
+                    child.configure(command=update_project_default_state)
+        update_capability_states()
+        update_project_default_state()
+        if definition is None or not unit_choices:
+            ttk.Label(
+                body, text="No spec-specific unit list is available; Revit validates any format settings.",
+                foreground="#666666",
+            ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        def save():
+            if allow_project_default and project_default_var.get():
+                on_save({"use_default": True})
+                editor.destroy()
+                return
+            options = {}
+            unit = units_by_label.get(unit_var.get())
+            if unit is not None:
+                options["unit_type_id"] = unit["unit_type_id"]
+            symbol = symbol_ids.get(symbol_var.get())
+            if symbol is not None:
+                options["symbol_type_id"] = symbol
+            if accuracy_entry.get().strip():
+                try:
+                    options["accuracy"] = float(accuracy_entry.get().strip())
+                except ValueError:
+                    messagebox.showwarning("Invalid Accuracy", "Accuracy must be a positive number.", parent=editor)
+                    return
+            for key, var in flag_vars.items():
+                if var.get() == "On":
+                    options[key] = True
+                elif var.get() == "Off":
+                    options[key] = False
+            try:
+                normalized = Param._coerce_unit_format(options) if options else None
+                on_save(normalized)
+            except ValueError as exc:
+                messagebox.showwarning("Invalid Unit Format", str(exc), parent=editor)
+                return
+            editor.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(buttons, text="Save", command=save, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
+        body.columnconfigure(1, weight=1)
+        editor.bind("<Escape>", lambda _event: editor.destroy())
+
+    def _schedule_format_rows(self, schedule, parameter_names: Sequence[str], column_parameter) -> List[dict]:
+        """The Unit Format rows under the Schedule Builder's headers: the format this schedule uses
+        (its own, or in gray the parameter's or Revit's project units it follows), then the
+        parameter's default. Combined columns have no unit format: shaded."""
+        own, defaults = [], []
+        for name in parameter_names:
+            parameter = column_parameter(name)
+            if parameter is None or getattr(parameter, "is_combined", False):
+                own.append(self._table_cell("", "none"))
+                defaults.append(self._table_cell("", "none"))
+                continue
+            default = getattr(parameter, "unit_format", None)
+            default_text = describe_unit_format(parameter.dtype, default) or PROJECT_UNITS
+            override = schedule.unit_format_overrides.get(name)
+            if override is not None:
+                own.append(self._table_cell(describe_unit_format(parameter.dtype, override), "set", True))
+            else:
+                own.append(self._table_cell(default_text, "inherited", True))
+            defaults.append(self._table_cell(default_text, "set" if default is not None else "inherited", True))
+        return [{"label": "Unit Format", "cells": own}, {"label": "Default Unit Format", "cells": defaults}]
+
+    def _schedule_width_cells(self, schedule, parameter_names: Sequence[str]) -> List[dict]:
+        """The Column Width row: each column's width here, in gray when it's the parameter's."""
+        return [
+            self._table_cell(
+                f"{self._get_schedule_grid_column_width(schedule, name):g}",
+                "set" if name in schedule.grid_column_width_overrides else "inherited",
+                True,
+            )
+            for name in parameter_names
+        ]
+
+    def _edit_schedule_width(self, table: "OverrideTable", schedule, column_index: int, on_changed):
+        """Edit a column's width in this schedule in place. Blank goes back to the parameter's."""
+        parameter_name = table.parameter_names[column_index]
+        override = schedule.grid_column_width_overrides.get(parameter_name)
+        current = "" if override is None else f"{override:g}"
+
+        def commit(text):
+            if cell_text(text) == current:
+                return
+            try:
+                self._set_schedule_column(
+                    schedule.name, parameter_name, schedule.header_text_overrides.get(parameter_name, ""), text,
+                )
+            except ValueError as exc:
+                messagebox.showerror("Invalid value", str(exc), parent=table.winfo_toplevel())
+                return
+            on_changed()
+
+        def edit_next():
+            if column_index + 1 < len(table.parameter_names):
+                self._edit_schedule_width(table, schedule, column_index + 1, on_changed)
+
+        return table.start_cell_edit(
+            None,
+            column_index,
+            current,
+            commit,
+            placeholder="Blank Uses Parameter Default Column Width",
+            on_tab=edit_next,
+            bbox=table.width_cell_bbox(column_index),
+        )
+
+    def _set_schedule_column_hidden(self, schedule_name: str, parameter_name: str, hidden: bool):
+        """Hide a column in the finished Revit schedule; the working schedule still shows it."""
+        self._get_schedule(schedule_name).set_field_hidden(parameter_name, hidden)
+        self.validate_all()
+
+    def _set_schedule_settings(self, schedule_name: str, filter_value: str, itemize: bool, view_template: str):
+        """Set a schedule's filter value (blank means its name), itemizing and view template."""
+        schedule = self._get_schedule(schedule_name)
+        filter_value = cell_text(filter_value)
+        schedule.filter_value = None if not filter_value or filter_value == schedule.name else filter_value
+        schedule.itemize = bool(itemize)
+        schedule.view_template = cell_text(view_template) or None
+        self.validate_all()
+
+    def _build_schedule_settings(self, parent, schedule):
+        """The Schedule Settings box: filter value, Itemize Every Instance and view template.
+
+        Each change is saved as soon as the box loses focus, Enter is pressed or the
+        checkbox is clicked.
+        """
+        box = ttk.LabelFrame(parent, text="Schedule Settings", padding=8)
+        box.columnconfigure(2, weight=1)
+
+        ttk.Label(box, text="Schedule Filter", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(box, text=f"{SCHEDULE_FILTER_PARAM} =").grid(row=0, column=1, sticky="w", padx=(12, 6))
+        filter_entry = PlaceholderEntry(box, placeholder=f"{schedule.name} (Overrides Every Family in the Schedule)")
+        if schedule.filter_value:
+            filter_entry.insert(0, schedule.filter_value)
+        filter_entry.grid(row=0, column=2, sticky="ew", pady=2)
+
+        # Sorting/Grouping (with Itemize Every Instance) is its own window, as in Revit.
+        ttk.Label(box, text="Sorting/Grouping", style="Section.TLabel").grid(row=1, column=0, sticky="w")
+        sorting_row = ttk.Frame(box)
+        sorting_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        sorting_label = ttk.Label(sorting_row, text=schedule.sorting_summary())
+        ttk.Button(
+            sorting_row, text="Sorting/Grouping...",
+            command=lambda: self._open_sorting_window(
+                box.winfo_toplevel(), schedule, lambda: sorting_label.configure(text=schedule.sorting_summary())),
+        ).pack(side="left")
+        sorting_label.pack(side="left", padx=(8, 0))
+        box.sorting_label = sorting_label  # for tests
+
+        ttk.Label(box, text="View Template", style="Section.TLabel").grid(row=2, column=0, sticky="w")
+        template_entry = PlaceholderEntry(box, placeholder="None (Name of a Revit Schedule View Template)")
+        if schedule.view_template:
+            template_entry.insert(0, schedule.view_template)
+        template_entry.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+
+        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=3, column=0, sticky="w")
+        notes_row = ttk.Frame(box)
+        notes_row.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        notes_count = ttk.Label(notes_row)
+        notes_count.pack(side="left", padx=(8, 0))
+
+        def update_notes_count():
+            count = len(schedule.active_comments())
+            notes_count.configure(text=f"{count} note{'s' if count != 1 else ''}")
+
+        def notes_changed():
+            self.validate_all()
+            update_notes_count()
+
+        ttk.Button(
+            notes_row, text="Manage Notes...",
+            command=lambda: self._open_schedule_notes_window(
+                box.winfo_toplevel(), schedule, on_changed=notes_changed,
+            ),
+        ).pack(side="left")
+        update_notes_count()
+
+        # A schedule too wide for a sheet: split into parts kept in step with it.
+        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=4, column=0, sticky="w")
+        parts_row = ttk.Frame(box)
+        parts_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        parts_label = ttk.Label(parts_row, text=schedule.sheet_parts_summary())
+        ttk.Button(
+            parts_row, text="Sheet Parts...",
+            command=lambda: self._open_sheet_parts_window(
+                box.winfo_toplevel(), schedule, lambda: parts_label.configure(text=schedule.sheet_parts_summary())),
+        ).pack(side="left")
+        parts_label.pack(side="left", padx=(8, 0))
+        box.parts_label = parts_label  # for tests
+
+        def save(_event=None):
+            current = (schedule.filter_value or "", schedule.view_template or "")
+            wanted = (filter_entry.get().strip(), template_entry.get().strip())
+            if wanted[0] == schedule.name:
+                wanted = ("",) + wanted[1:]
+            if wanted != current:
+                self._set_schedule_settings(schedule.name, wanted[0], schedule.itemize, wanted[1])
+
+        for entry in (filter_entry, template_entry):
+            entry.bind("<Return>", save, add="+")
+            entry.bind("<FocusOut>", save, add="+")
+        box.save = save  # for tests
+        return box
+
+    def _set_schedule_sorting(self, schedule_name: str, sorting: dict, itemize: bool):
+        """Set a schedule's Sorting/Grouping: its Sort by and Then by levels, grand totals and Itemize."""
+        schedule = self._get_schedule(schedule_name)
+        schedule.set_sorting(
+            sorting["sort_group_fields"], sorting["show_grand_total"], sorting["show_grand_total_title"],
+            sorting["show_grand_total_count"], sorting["grand_total_title"], itemize=itemize,
+        )
+        self.validate_all()
+
+    def _open_sorting_window(self, parent, schedule, on_saved=None):
+        """The Sorting/Grouping window, laid out and worded like Revit's Sorting/Grouping tab.
+
+        Sort by and three Then by levels, each with Ascending or Descending, Header, Footer (with
+        what it shows) and Blank line; Grand totals with its own title; Itemize every instance.
+        A level is available once the one above it sorts by something. OK saves; Cancel doesn't.
+        """
+        none = "(none)"
+        totals_choices = list(TOTALS_OPTIONS)
+        columns = [name for name in self._get_schedule_parameter_names(schedule)
+                   if name in set(schedule.sortable_column_names())]
+
+        window = tk.Toplevel(parent)
+        window.title("Sorting/Grouping")
+        window.transient(parent)
+        grab(window)
+        window.resizable(False, False)
+        body = ttk.Frame(window, padding=(12, 12, 12, 0))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        levels = []
+        for index in range(MAX_SORT_GROUP_FIELDS):
+            saved = schedule.sort_group_fields[index] if index < len(schedule.sort_group_fields) else None
+            footer_title = saved["show_footer_title"] if saved else True
+            footer_count = saved["show_footer_count"] if saved else True
+            level = {
+                "parameter": tk.StringVar(value=saved["parameter"] if saved else none),
+                "order": tk.StringVar(value="descending" if saved and saved["descending"] else "ascending"),
+                "header": tk.BooleanVar(value=bool(saved and saved["show_header"])),
+                "footer": tk.BooleanVar(value=bool(saved and saved["show_footer"])),
+                "footer_option": tk.StringVar(value=totals_option(footer_title, footer_count)),
+                "blank_line": tk.BooleanVar(value=bool(saved and saved["show_blank_line"])),
+            }
+            row = index * 2
+            top = 0 if index == 0 else 14
+            level["label"] = ttk.Label(body, text="Sort by:" if index == 0 else "Then by:")
+            level["label"].grid(row=row, column=0, sticky="w", pady=(top, 2))
+            level["combo"] = SearchableCombobox(body, textvariable=level["parameter"], values=[none] + columns,
+                                          state="readonly", width=34)
+            level["combo"].grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 12), pady=(top, 2))
+            level["ascending"] = ttk.Radiobutton(body, text="Ascending", variable=level["order"], value="ascending")
+            level["ascending"].grid(row=row, column=3, sticky="w", pady=(top, 2))
+            level["descending"] = ttk.Radiobutton(body, text="Descending", variable=level["order"], value="descending")
+            level["descending"].grid(row=row, column=4, sticky="w", padx=(12, 0), pady=(top, 2))
+            level["header_check"] = ttk.Checkbutton(body, text="Header", variable=level["header"])
+            level["header_check"].grid(row=row + 1, column=0, sticky="w", padx=(16, 0))
+            level["footer_check"] = ttk.Checkbutton(body, text="Footer:", variable=level["footer"])
+            level["footer_check"].grid(row=row + 1, column=1, sticky="w", padx=(8, 0))
+            level["footer_combo"] = SearchableCombobox(body, textvariable=level["footer_option"], values=totals_choices,
+                                                 state="readonly", width=22)
+            level["footer_combo"].grid(row=row + 1, column=2, sticky="ew", padx=(0, 12))
+            level["blank_check"] = ttk.Checkbutton(body, text="Blank line", variable=level["blank_line"])
+            level["blank_check"].grid(row=row + 1, column=4, sticky="w", padx=(12, 0))
+            levels.append(level)
+
+        totals_row = MAX_SORT_GROUP_FIELDS * 2
+        grand_var = tk.BooleanVar(value=schedule.show_grand_total)
+        grand_option = tk.StringVar(value=totals_option(schedule.show_grand_total_title, schedule.show_grand_total_count))
+        grand_title = tk.StringVar(value=schedule.grand_total_title)
+        ttk.Checkbutton(body, text="Grand totals:", variable=grand_var).grid(
+            row=totals_row, column=0, sticky="w", pady=(18, 2))
+        grand_combo = SearchableCombobox(body, textvariable=grand_option, values=totals_choices, state="readonly", width=34)
+        grand_combo.grid(row=totals_row, column=1, columnspan=2, sticky="ew", padx=(8, 12), pady=(18, 2))
+        title_label = ttk.Label(body, text="Custom grand total title:")
+        title_label.grid(row=totals_row + 1, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(6, 2))
+        title_entry = ttk.Entry(body, textvariable=grand_title, width=34)
+        title_entry.grid(row=totals_row + 2, column=1, columnspan=2, sticky="ew", padx=(8, 12))
+        itemize_var = tk.BooleanVar(value=schedule.itemize)
+        ttk.Checkbutton(body, text="Itemize every instance", variable=itemize_var).grid(
+            row=totals_row + 3, column=0, columnspan=3, sticky="w", pady=(18, 12))
+
+        def enable(widget, on, readonly=False):
+            widget.state(["!disabled"] if on else ["disabled"])
+            if on and readonly:
+                widget.state(["readonly"])
+
+        def refresh(*_args):
+            # As in Revit: a level is available once the one above sorts by something; its options
+            # once it sorts by something itself; the footer's choice once Footer is ticked.
+            available = True
+            for level in levels:
+                chosen = available and level["parameter"].get() != none
+                enable(level["label"], available)
+                enable(level["combo"], available, readonly=True)
+                for key in ("ascending", "descending", "header_check", "footer_check", "blank_check"):
+                    enable(level[key], chosen)
+                enable(level["footer_combo"], chosen and level["footer"].get(), readonly=True)
+                available = chosen
+            enable(grand_combo, grand_var.get(), readonly=True)
+            title_on = grand_var.get() and TOTALS_OPTIONS[grand_option.get()][0]
+            enable(title_label, title_on)
+            enable(title_entry, title_on)
+
+        for level in levels:
+            for key in ("parameter", "footer"):
+                level[key].trace_add("write", refresh)
+        for variable in (grand_var, grand_option):
+            variable.trace_add("write", refresh)
+        refresh()
+
+        def chosen_sorting():
+            fields = []
+            for level in levels:
+                parameter = level["parameter"].get()
+                if parameter == none:
+                    break  # the levels below a (none) are unavailable, as in Revit
+                show_title, show_count = TOTALS_OPTIONS[level["footer_option"].get()]
+                fields.append({
+                    "parameter": parameter,
+                    "descending": level["order"].get() == "descending",
+                    "show_header": level["header"].get(),
+                    "show_footer": level["footer"].get(),
+                    "show_footer_title": show_title,
+                    "show_footer_count": show_count,
+                    "show_blank_line": level["blank_line"].get(),
+                })
+            show_title, show_count = TOTALS_OPTIONS[grand_option.get()]
+            return {
+                "sort_group_fields": fields,
+                "show_grand_total": grand_var.get(),
+                "show_grand_total_title": show_title,
+                "show_grand_total_count": show_count,
+                "grand_total_title": grand_title.get(),
+            }
+
+        def ok():
+            sorting = chosen_sorting()
+            unchanged = (
+                normalized_sorting(sorting) == normalized_sorting(schedule.sorting_dict())
+                and itemize_var.get() == schedule.itemize
+            )
+            if not unchanged:
+                try:
+                    self._set_schedule_sorting(schedule.name, sorting, itemize_var.get())
+                except ValueError as exc:
+                    messagebox.showerror("Sorting/Grouping", str(exc), parent=window)
+                    return
+            window.destroy()
+            if not unchanged and on_saved is not None:
+                on_saved()
+
+        buttons = ttk.Frame(window, padding=(12, 8, 12, 12))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text="OK", command=ok, style="Action.TButton").pack(side="right", padx=(0, 8))
+        window.bind("<Escape>", lambda _event: window.destroy())
+        window.levels = levels  # for tests
+        window.grand_var, window.grand_option, window.grand_title = grand_var, grand_option, grand_title
+        window.itemize_var = itemize_var
+        window.ok = ok
+        return window
+
+    def _rename_schedule(self, schedule_name: str, new_name: str):
+        """Rename a schedule; raises ``ValueError`` for a blank or taken name."""
+        self._get_schedule(schedule_name).name = cell_text(new_name)
+        self.validate_all()
+
+    def _build_schedule_name_entry(self, parent, form, schedule):
+        """The schedule window's title as an editable name: Enter or clicking away renames, Escape undoes.
+
+        A rename reopens the window under the new name.
+        """
+        name_var = tk.StringVar(value=schedule.name)
+        entry = ttk.Entry(parent, textvariable=name_var, font=("Segoe UI", 18, "bold"))
+        renaming = False
+
+        def rename(_event=None):
+            nonlocal renaming
+            new_name = name_var.get().strip()
+            if renaming or new_name == schedule.name:
+                return
+            renaming = True
+            old_name = schedule.name
+            try:
+                self._rename_schedule(old_name, new_name)
+            except ValueError as exc:
+                messagebox.showwarning("Rename Schedule", str(exc), parent=form)
+                name_var.set(old_name)
+                renaming = False
+                return
+            self._show_messages([f"Renamed schedule '{old_name}' to '{new_name}'."])
+            session = self._builder_session()
+            if session is not None:
+                session["form"] = None  # reopened under the new name, keeping the held edits
+            form.destroy()
+            self._open_schedule_window(new_name)
+
+        entry.bind("<Return>", rename)
+        entry.bind("<FocusOut>", rename)
+        entry.bind("<Escape>", lambda _event: name_var.set(schedule.name))
+        entry.rename = rename  # for tests
+        return entry
+
+    def _link_schedule_families(self, schedule_name: str, family_names: Sequence[str]):
+        """Add families to a schedule; ones already in it are left as they are."""
+        schedule = self._get_schedule(schedule_name)
+        for family_name in family_names:
+            fam = self.catalog.get_family(family_name)
+            if fam is None:
+                raise ValueError("Family not found: {}".format(family_name))
+            if schedule.get_family(family_name) is None:
+                schedule.add_family(fam)
+        self.validate_all()
+
+    def _unlink_schedule_family(self, schedule_name: str, family_name: str):
+        """Take a family out of a schedule, with its Schedule Default Values for that family."""
+        self._get_schedule(schedule_name).remove_family(family_name)
+        self.validate_all()
+
+    def _add_schedule_parameters(self, schedule_name: str, parameter_names: Sequence[str], after=None):
+        """Add catalog parameters as schedule columns, after column ``after`` or at the end."""
+        self._get_schedule(schedule_name).add_columns(parameter_names, after=after)
+        self.validate_all()
+
+    def _remove_schedule_parameters(self, schedule_name: str, parameter_names: Sequence[str]):
+        """Take columns out of a schedule, with their settings and Schedule Default Values."""
+        self._get_schedule(schedule_name).remove_columns(parameter_names)
+        self.validate_all()
+
+    def _move_schedule_parameters(self, schedule_name: str, parameter_names: Sequence[str], step: int) -> bool:
+        """Move columns one place left (-1) or right (+1); ``False`` if they're already at that end."""
+        moved = self._get_schedule(schedule_name).move_columns(parameter_names, step)
+        if moved:
+            self.validate_all()
+        return moved
+
+    def _build_schedule_edit_buttons(self, parent, schedule, get_table, on_change):
+        """Add Parameter..., Remove Parameter, Move Left, Move Right, Add Family..., Remove Family
+        and Add Section..., with a label naming the sections the schedule uses.
+
+        The Remove and Move buttons act on the columns or families selected in the
+        table (``get_table()``, which may be ``None`` when the schedule has no columns).
+        ``on_change(selected_parameters=())`` runs after a change.
+        """
+        bar = ttk.Frame(parent)
+
+        def selected(kind):
+            table = get_table()
+            if table is None:
+                return []
+            return table.get_selected_parameter_names() if kind == "parameter" else table.get_selected_family_names()
+
+        def add_parameters():
+            columns = {param.name for param in schedule.params}
+            choices = [
+                (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
+                for combined in self.catalog.combined_params
+            ] + [
+                (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
+                for param in self.catalog.params
+            ]
+            after = (selected("parameter") or [None])[-1]
+
+            def add(names):
+                try:
+                    self._add_schedule_parameters(schedule.name, names, after=after)
+                except ValueError as exc:
+                    messagebox.showwarning("Add Parameters", str(exc), parent=bar)
+                    return
+                on_change()
+
+            hint = (
+                f"Added to the right of {after}." if after
+                else "Added at the right end (select a column first to add to its right)."
+            )
+            return self._pick_names(
+                bar.winfo_toplevel(), f"Add Parameters to {schedule.name}", choices, add, hint,
+                disabled_names=columns,
+            )
+
+        def remove_parameters():
+            names = selected("parameter")
+            if not names:
+                messagebox.showinfo(
+                    "Remove Parameters", "Select the columns to remove first: click their headers or names.",
+                    parent=bar,
+                )
+                return
+            if not messagebox.askyesno(
+                "Remove Parameters",
+                "Remove these columns from the schedule? Their column settings and Schedule Default "
+                "Values go with them:\n\n" + "\n".join(names),
+                parent=bar,
+            ):
+                return
+            self._remove_schedule_parameters(schedule.name, names)
+            on_change()
+
+        def move(step):
+            names = selected("parameter")
+            if not names:
+                messagebox.showinfo(
+                    "Move Parameters", "Select the columns to move first: click their headers or names.",
+                    parent=bar,
+                )
+                return
+            try:
+                moved = self._move_schedule_parameters(schedule.name, names, step)
+            except ValueError as exc:
+                messagebox.showwarning("Move Parameters", str(exc), parent=bar)
+                return
+            if moved:
+                on_change(names)
+
+        def add_families():
+            linked = {fam.name for fam in schedule.fams}
+            choices = [
+                (fam.name, f"{fam.name} {fam.category or ''} {fam.description or ''}")
+                for fam in self.catalog.families if fam.name not in linked
+            ]
+
+            def add(names):
+                self._link_schedule_families(schedule.name, names)
+                on_change()
+
+            return self._pick_names(bar.winfo_toplevel(), f"Add Families to {schedule.name}", choices, add)
+
+        def remove_families():
+            names = selected("family")
+            if not names:
+                messagebox.showinfo(
+                    "Remove Families", "Select the families to remove first: click their names on the left.",
+                    parent=bar,
+                )
+                return
+            message = "Remove these families from the schedule?\n\n" + "\n".join(names)
+            if any(schedule.family_overrides.get(name) for name in names):
+                message += "\n\nTheir Schedule Default Values in this schedule are deleted with them."
+            if not messagebox.askyesno("Remove Families", message, parent=bar):
+                return
+            for name in names:
+                self._unlink_schedule_family(schedule.name, name)
+            on_change()
+
+        def add_section():
+            after = (selected("parameter") or [None])[-1]
+            return self._add_section_to_schedule(bar.winfo_toplevel(), schedule, after, on_change)
+
+        for text, command in (
+            ("Add Parameter...", add_parameters), ("Remove Parameter", remove_parameters),
+            ("◀ Move Left", lambda: move(-1)), ("Move Right ▶", lambda: move(1)),
+            ("Add Family...", add_families), ("Remove Family", remove_families),
+            ("Add Section...", add_section),
+        ):
+            ttk.Button(bar, text=text, command=command).pack(side="left", padx=(0, 6))
+        sections_label = ttk.Label(bar)
+        sections_label.pack(side="left", padx=(6, 0))
+
+        def refresh_sections():
+            used = [section.name for section, _use in schedule._used_sections()]
+            sections_label.configure(text="Sections: " + ", ".join(used) if used else "")
+
+        refresh_sections()
+        bar.refresh_sections = refresh_sections
+        # For tests.
+        bar.add_parameters, bar.remove_parameters = add_parameters, remove_parameters
+        bar.add_families, bar.remove_families = add_families, remove_families
+        bar.add_section = add_section
+        bar.move = move
+        return bar
+
+    def _open_swap_column(self, table, schedule_name, column_index, on_columns_changed, rename):
+        """Clicking a column's Name in the Schedule Builder: pick a parameter to put in its place."""
+        schedule = self._get_schedule(schedule_name)
+        old_name = table.parameter_names[column_index]
+        columns = {param.name for param in schedule.params}
+        choices = [
+            (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
+            for combined in self.catalog.combined_params
+        ] + [
+            (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
+            for param in self.catalog.params
+        ]
+        parent = table.winfo_toplevel()
+
+        def swap(names):
+            try:
+                self._swap_schedule_column(schedule_name, old_name, names[0])
+            except ValueError as exc:
+                messagebox.showwarning("Swap Parameter", str(exc), parent=parent)
+                return
+            if on_columns_changed is not None:
+                on_columns_changed("name")
+
+        hint = (f"Puts the parameter you pick in place of {old_name}, keeping the column's place, header group, "
+                "hidden setting and width. Its header override and Schedule Default Values go.")
+        return self._pick_names(
+            parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
+            other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
+        )
+
+    def _swap_schedule_column(self, schedule_name: str, old_name: str, new_name: str):
+        self._get_schedule(schedule_name).swap_column(old_name, new_name)
+        self.validate_all()
+
+    def _add_schedule_header_group(self, schedule_name: str, parameter_names: Sequence[str], caption: str):
+        group = self._get_schedule(schedule_name).add_header_group(caption, parameter_names)
+        self.validate_all()
+        return group
+
+    def _rename_schedule_header_group(self, schedule_name: str, parameter_names: Sequence[str], caption: str):
+        group = self._get_schedule(schedule_name).rename_header_group(parameter_names, caption)
+        self.validate_all()
+        return group
+
+    def _remove_schedule_header_group(self, schedule_name: str, parameter_names: Sequence[str]):
+        group = self._get_schedule(schedule_name).remove_header_group(parameter_names)
+        self.validate_all()
+        return group
+
+    # --- Schedule Builder: edits held until Apply ----------------------------------
+
+    def _builder_session(self):
+        """The open Schedule Builder's held edits, or ``None``. A dict: ``snapshot`` (the database
+        before the edits), ``name`` (the schedule's name then), ``schedule``, ``pending``, ``form``
+        and ``on_pending`` (run after each held edit)."""
+        return getattr(self, "_schedule_builder_session", None)
+
+    def _start_builder_session(self, schedule) -> dict:
+        """Hold edits for ``schedule``'s Builder; a reopen keeps the session (and its snapshot)."""
+        session = self._builder_session()
+        if session is None:
+            session = {"pending": False, "on_pending": None, "form": None}
+            self._take_builder_snapshot(session, schedule)
+            self._schedule_builder_session = session
+        session["schedule"] = schedule
+        return session
+
+    def _take_builder_snapshot(self, session: dict, schedule):
+        session["snapshot"] = copy.deepcopy(self.catalog.to_dict())
+        session["name"] = schedule.name
+        session["pending"] = False
+
+    def _apply_schedule_builder(self, keep_open: bool = True):
+        """Apply: check the whole database once and update the main tabs. Returns the issues."""
+        session = self._builder_session()
+        self._schedule_builder_session = None
+        issues = self.validate_all()
+        if session is not None and keep_open:
+            self._take_builder_snapshot(session, session["schedule"])
+            self._schedule_builder_session = session
+        return issues
+
+    def _discard_schedule_builder(self):
+        """Discard Changes: put the database back as it was when the Builder opened (or last applied)."""
+        session = self._builder_session()
+        self._schedule_builder_session = None
+        if session is None:
+            return None
+        self.catalog = Catalog.from_dict(copy.deepcopy(session["snapshot"]))
+        self.validate_all()
+        return session["name"]
+
+    def _ask_builder_close(self, parent) -> Optional[str]:
+        """Closing with unapplied edits: "apply", "discard", or ``None`` to keep editing."""
+        dialog = tk.Toplevel(parent)
+        dialog.title("Unapplied Changes")
+        dialog.transient(parent)
+        grab(dialog)
+        dialog.resizable(False, False)
+        ttk.Label(
+            dialog, text="Apply Your Schedule Builder Changes Before Closing?", style="Section.TLabel",
+        ).pack(anchor="w", padx=12, pady=(12, 4))
+        ttk.Label(
+            dialog, text="Discard puts the database back as it was when the Builder opened (or was last applied).",
+            wraplength=380, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+        choice = {"value": None}
+
+        def pick(value):
+            choice["value"] = value
+            dialog.destroy()
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=12, pady=(0, 12))
+        ttk.Button(buttons, text="Keep Editing", command=lambda: pick(None)).pack(side="right")
+        ttk.Button(buttons, text="Discard Changes", command=lambda: pick("discard")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Apply", command=lambda: pick("apply"), style="Action.TButton").pack(
+            side="right", padx=(0, 6))
+        dialog.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+        dialog.wait_window()
+        return choice["value"]
+
+    def _build_builder_buttons(self, form, session: dict, on_applied, on_discarded):
+        """The bottom bar: Unapplied Changes, Apply, Discard Changes and Close."""
+        bar = ttk.Frame(form)
+        status = ttk.Label(bar, text="", foreground="#b45309")
+        status.pack(side="left")
+        close_button = ttk.Button(bar, text="Close", style="Action.TButton")
+        close_button.pack(side="right")
+        discard_button = ttk.Button(bar, text="Discard Changes")
+        discard_button.pack(side="right", padx=(0, 6))
+        apply_button = ttk.Button(bar, text="Apply", style="Action.TButton")
+        apply_button.pack(side="right", padx=(0, 6))
+
+        def show_pending():
+            pending = session["pending"]
+            status.configure(text="Unapplied Changes: Apply Checks the Database and Updates the Main Tabs"
+                             if pending else "")
+            for button in (apply_button, discard_button):
+                button.state(["!disabled"] if pending else ["disabled"])
+
+        def apply():
+            self._apply_schedule_builder()
+            show_pending()
+            on_applied()
+
+        def discard():
+            geometry = form.geometry()
+            session["form"] = None
+            form.destroy()
+            name = self._discard_schedule_builder()
+            on_discarded(name, geometry)
+
+        def close():
+            choice = "apply"
+            if session["pending"]:
+                choice = self._ask_builder_close(form)
+                if choice is None:
+                    grab(form)  # the prompt took the grab; keep editing in the Builder
+                    return
+            session["form"] = None
+            form.destroy()
+            if choice == "discard":
+                self._discard_schedule_builder()
+            else:
+                self._apply_schedule_builder(keep_open=False)
+
+        def on_destroy(event):
+            # Closed some other way (not Close, Discard or a reopen): keep the edits and check them.
+            if event.widget is not form or session.get("form") is not form:
+                return
+            session["form"] = None
+            if self._builder_session() is session:
+                try:
+                    self._apply_schedule_builder(keep_open=False)
+                except tk.TclError:
+                    self._schedule_builder_session = None  # the app itself is closing
+
+        apply_button.configure(command=apply)
+        discard_button.configure(command=discard)
+        close_button.configure(command=close)
+        form.protocol("WM_DELETE_WINDOW", close)
+        form.bind("<Destroy>", on_destroy, add="+")
+        session["form"] = form
+        session["on_pending"] = show_pending
+        show_pending()
+        bar.apply, bar.discard, bar.close = apply, discard, close  # for tests
+        return bar
+
+    def _open_schedule_window(self, selected_name: str, view=None):
+        """The schedule window. ``view`` (from a reopen) restores its place, size, scrolling
+        and selected columns: ``{"geometry", "xview", "yview", "selected"}``."""
+        schedule = self.catalog.get_schedule(selected_name)
+        if schedule is None:
+            return
+        session = self._start_builder_session(schedule)
+
+        form = tk.Toplevel(self.root)
+        form.title(f"Schedule Builder: {selected_name}")
+        form.transient(self.root)
+        grab(form)
+        geometry = view["geometry"] if view else "1040x840"
+        form.geometry(geometry)
+
+        title_bar = ttk.Frame(form)
+        title_bar.pack(fill="x", padx=12, pady=(10, 4))
+        ttk.Label(title_bar, text="Schedule:", style="Title.TLabel").pack(side="left")
+        self._info_button(title_bar).pack(side="right")
+        self._build_schedule_name_entry(title_bar, form, schedule).pack(
+            side="left", fill="x", expand=True, padx=(8, 12)
+        )
+        status_label = ttk.Label(form, style="Section.TLabel")
+        status_label.pack(anchor="w", padx=12, pady=(0, 6))
+        validation_label = ttk.Label(form, wraplength=1000, justify="left")
+        validation_label.pack(anchor="w", padx=12, pady=(0, 8))
+
+        def show_status():
+            # The schedule's check result, as of the last Apply (edits are checked on Apply).
+            status_label.configure(text=f"Status: {schedule.status}")
+            validation_label.configure(text=f"Validation: {schedule.validation_message or 'None'}")
+
+        show_status()
+        self._build_schedule_settings(form, schedule).pack(fill="x", padx=12, pady=(0, 8))
+
+        def reopen(selected_parameters=()):
+            # Adding, removing or moving columns and families rebuilds the table, in the same place.
+            reopened_view = {"geometry": form.geometry(), "selected": list(selected_parameters)}
+            if table is not None:
+                reopened_view.update(xview=table.xview()[0], yview=table.yview()[0])
+            session["form"] = None  # a reopen keeps the held edits
+            form.destroy()
+            self._open_schedule_window(selected_name, reopened_view)
+
+        def refresh_columns(selected_parameters=()):
+            # Adding, removing or moving columns and families redraws the table in place (rebuilding
+            # the window made it flash). Going to or from no columns changes the layout: reopen then.
+            new_names = self._get_schedule_parameter_names(schedule)
+            if table is None or not new_names:
+                reopen(selected_parameters)
+                return
+            parameter_names[:] = new_names
+            table.set_columns(
+                parameter_names, rows_builder(), header_texts=header_texts(), groups=schedule.header_groups,
+                hidden_names=schedule.hidden_field_names,
+                width_cells=self._schedule_width_cells(schedule, parameter_names),
+                grid_column_widths=[self._get_schedule_grid_column_width(schedule, name) for name in parameter_names],
+                selected_names=selected_parameters,
+                format_rows=format_rows(),
+            )
+            edit_buttons.refresh_sections()
+
+        def reopen_discarded(name, discarded_geometry):
+            if name is not None and self.catalog.get_schedule(name) is not None:
+                self._open_schedule_window(name, {"geometry": discarded_geometry, "selected": []})
+
+        bottom_bar = self._build_builder_buttons(form, session, show_status, reopen_discarded)
+        form.builder_buttons = bottom_bar  # for tests
+
+        def standardize():
+            """Standardize Into Schedule Section...: a new section started from this schedule. Saving
+            it is one of the Builder's held edits (Apply or Discard Changes covers it)."""
+            window = self.open_section_window(None, on_saved=lambda _section: reopen())
+            window.transient(form)
+            grab(window)
+            window.name_var.set(schedule.name)
+            window.use_schedule([schedule.name])
+
+            def give_back(event):
+                if event.widget is window and form.winfo_exists():
+                    grab(form)
+
+            window.bind("<Destroy>", give_back, add="+")
+            return window
+
+        ttk.Button(title_bar, text="Standardize Into Schedule Section...", command=standardize).pack(
+            side="right", padx=(0, 8))
+        form.standardize = standardize  # for tests
+
+        table = None
+
+        # Header grouping sits above the table; the column and family buttons stay under it.
+        header_controls = ttk.Frame(form)
+        table_box = ttk.LabelFrame(
+            form,
+            text="Schedule Default Values (click a value to edit it; bold is the value the schedule uses; "
+                 "double-click a header for column settings; click headers or family names to select them)",
+            padding=8,
+        )
+        parameter_names = self._get_schedule_parameter_names(schedule)
+        if parameter_names:
+            header_controls.pack(fill="x", padx=12, pady=(0, 6))
+        table_box.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        if not parameter_names:
+            ttk.Label(table_box, text="No Parameters Yet: Add Parameter... Adds Columns").pack(anchor="w")
+            edit_buttons = self._build_schedule_edit_buttons(form, schedule, lambda: table, reopen)
+            # Laid out first, at the bottom: when the window is short, the space above gives way.
+            bottom_bar.pack(side="bottom", fill="x", padx=12, pady=(8, 10), before=table_box)
+            edit_buttons.pack(side="bottom", fill="x", padx=12, before=table_box)
+            self._fit_window(form, edit_buttons, geometry, margin=24)
+            return
+
+        def column_parameter(parameter_name):
+            # The column's default: its family's version, or the catalog's when no family has it.
+            return next(
+                (param for fam in schedule.fams for param in fam.resolved_params() if param.name == parameter_name),
+                None,
+            ) or self.catalog.get_column(parameter_name)
+
+        def edit_schedule_header(parameter_name):
+            # One click on a column header edits its text in this schedule in place (user, 2026-12-04:
+            # no Schedule Column Settings window). Blank goes back to the parameter's Default Header.
+            index = parameter_names.index(parameter_name)
+            current = schedule.header_text_overrides.get(parameter_name, "")
+            width_override = schedule.grid_column_width_overrides.get(parameter_name)
+
+            def commit(text):
+                if cell_text(text) == current:
+                    return
+                self._set_schedule_column(
+                    selected_name, parameter_name, text, "" if width_override is None else f"{width_override:g}")
+                table.set_header_texts(header_texts())
+
+            table.start_cell_edit(-1, index, current, commit, placeholder=column_parameter(parameter_name).header_text,
+                                  bbox=table.header_cell_bbox(index))
+
+        def format_rows():
+            return self._schedule_format_rows(schedule, parameter_names, column_parameter)
+
+        def edit_unit_format(row_index, column_index):
+            # The Unit Format rows under the headers: this schedule's own, then the parameter's default.
+            parameter_name = parameter_names[column_index]
+            parameter = column_parameter(parameter_name)
+            if row_index == 0:
+                def save(options):
+                    schedule.set_unit_format_override(parameter_name, options)
+                    self.validate_all()
+                    table.set_format_rows(format_rows())
+
+                self._open_unit_format_editor(
+                    form, parameter, schedule.unit_format_overrides.get(parameter_name),
+                    "Schedule Unit Format", save, allow_project_default=True,
+                )
+            else:
+                catalog_parameter = self.catalog.get_param(parameter_name)
+                if catalog_parameter is None:
+                    return
+
+                def save(options):
+                    catalog_parameter.unit_format = options
+                    self.validate_all()
+                    table.set_format_rows(format_rows())
+
+                self._open_unit_format_editor(
+                    form, catalog_parameter, catalog_parameter.unit_format, "Parameter Unit Format", save,
+                )
+
+        def header_texts():
+            return {name: self._get_schedule_header_text(schedule, name) for name in parameter_names}
+
+        def refresh_widths():
+            table.width_cells = self._schedule_width_cells(schedule, parameter_names)
+            table.set_rows(rows_builder())  # the Default Column Width's bold follows the override
+            table.set_grid_column_widths([
+                self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
+            ])
+
+        def toggle_hidden(parameter_name):
+            self._set_schedule_column_hidden(
+                selected_name, parameter_name, parameter_name not in schedule.hidden_field_names
+            )
+            table.set_hidden_names(schedule.hidden_field_names)
+
+        def parameter_changed(field):
+            # A Default Header or Default Column Width edit redraws in place; a rename changes the
+            # column names, so the columns are set again (selection follows the new name).
+            if field == "header_text":
+                table.set_header_texts(header_texts())
+                table.set_rows(rows_builder())
+            elif field == "grid_column_width":
+                refresh_widths()
+            else:
+                old = parameter_names[:]
+                new = self._get_schedule_parameter_names(schedule)
+                renamed = dict(zip(old, new)) if len(old) == len(new) else {}
+                refresh_columns([renamed.get(name, name) for name in table.get_selected_parameter_names()])
+
+        def rename_header_group(group):
+            # One click on a header group's caption edits it in place; Enter or clicking away keeps it.
+            if group.get("section_guid"):
+                section = self.catalog.get_section_by_guid(group["section_guid"])
+                messagebox.showinfo(
+                    "Section Header Group",
+                    "Header group '{}' comes from section '{}'; rename it there.".format(
+                        group["caption"], section.name if section is not None else "a section"),
+                    parent=form,
+                )
+                return
+            bbox = table.group_bbox(group)
+            if bbox is None:
+                return
+            names = list(group["parameter_names"])
+
+            def commit(text):
+                caption = text.strip()
+                if not caption or caption == group["caption"]:
+                    return
+                try:
+                    self._rename_schedule_header_group(selected_name, names, caption)
+                except ValueError as exc:
+                    messagebox.showwarning("Cannot Rename Header Group", str(exc), parent=form)
+                    return
+                table.set_groups(schedule.header_groups)
+
+            table.start_cell_edit(-1, -1, group["caption"], commit, placeholder="Group Name", bbox=bbox)
+
+        rows_builder = lambda: self._schedule_table_rows(schedule)  # noqa: E731 - rebuilt after each edit
+        table = self._build_override_table(
+            table_box,
+            parameter_names,
+            rows_builder(),
+            header_texts=header_texts(),
+            groups=schedule.header_groups,
+            on_header_click=edit_schedule_header,
+            on_group_click=rename_header_group,
+            hidden_names=schedule.hidden_field_names,
+            on_hidden_toggle=toggle_hidden,
+            width_cells=self._schedule_width_cells(schedule, parameter_names),
+            on_width_click=lambda column_index: self._edit_schedule_width(table, schedule, column_index, refresh_widths),
+            format_rows=format_rows(),
+            on_format_click=edit_unit_format,
+            edit_on_click=True,
+            on_cell_double_click=lambda row_index, column_index: self._edit_table_cell(
+                table, rows_builder, selected_name, row_index, column_index,
+                on_columns_changed=parameter_changed,
+            ),
+            on_cell_action=lambda row_index, column_index: self._add_parameter_from_table(
+                table, rows_builder, row_index, column_index
+            ),
+            on_family_action=lambda family_name: self._add_all_parameters_to_family(table, rows_builder, family_name),
+            grid_column_widths=[
+                self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
+            ],
+            wrap_body=True,
+        )
+
+        if view:
+            table.selected_indices = {
+                index for index, name in enumerate(parameter_names) if name in view["selected"]
+            }
+            table._draw_grid()
+            form.update_idletasks()
+            table.xview_moveto(view.get("xview", 0))
+            table.yview_moveto(view.get("yview", 0))
+
+        # Apply, Close and the column and family buttons are laid out first, at the bottom, so a
+        # short window shrinks the table rather than hiding them.
+        bottom_bar.pack(side="bottom", fill="x", padx=12, pady=(8, 10), before=table_box)
+        group_controls = ttk.Frame(form)
+        group_controls.pack(side="bottom", fill="x", padx=12, before=table_box)
+        edit_buttons = self._build_schedule_edit_buttons(group_controls, schedule, lambda: table, refresh_columns)
+        edit_buttons.pack(side="left")
+
+        def begin_header_group():
+            selected_parameters = table.get_selected_parameter_names()
+            if len(selected_parameters) < 2:
+                messagebox.showwarning(
+                    "Select headers",
+                    "Select at least two adjacent parameter headers to group.",
+                    parent=form,
+                )
+                return
+
+            editor = tk.Toplevel(form)
+            editor.title("Name Header Group")
+            editor.transient(form)
+            grab(editor)
+            editor.geometry("360x130")
+            ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(
+                anchor="w", padx=10, pady=(10, 4)
+            )
+            caption_var = tk.StringVar()
+            caption_entry = ttk.Entry(editor, textvariable=caption_var)
+            caption_entry.pack(fill="x", padx=10, pady=4)
+            caption_entry.focus_set()
+
+            def save_header_group():
+                caption = caption_var.get().strip()
+                if not caption:
+                    messagebox.showwarning(
+                        "Group name required",
+                        "Enter a name for this header group.",
+                        parent=editor,
+                    )
+                    return
+                try:
+                    self._add_schedule_header_group(selected_name, selected_parameters, caption)
+                except ValueError as exc:
+                    messagebox.showwarning("Cannot group headers", str(exc), parent=editor)
+                    return
+                table.set_groups(schedule.header_groups)
+                editor.destroy()
+
+            buttons = ttk.Frame(editor)
+            buttons.pack(fill="x", padx=10, pady=(4, 8))
+            ttk.Button(buttons, text="Group", command=save_header_group).pack(side="right")
+            ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
+            caption_entry.bind("<Return>", lambda _event: save_header_group())
+
+        def ungroup_headers():
+            try:
+                self._remove_schedule_header_group(selected_name, table.get_selected_parameter_names())
+            except ValueError as exc:
+                messagebox.showwarning("Cannot Ungroup Headers", str(exc), parent=form)
+                return
+            table.set_groups(schedule.header_groups)
+
+        ttk.Label(header_controls, text="Header Groups:").pack(side="left", padx=(0, 6))
+        ttk.Button(header_controls, text="Group Selected Headers", command=begin_header_group).pack(side="left")
+        ttk.Button(header_controls, text="Ungroup Selected Headers", command=ungroup_headers).pack(side="left", padx=(6, 0))
+        self._fit_window(form, group_controls, geometry, margin=24)

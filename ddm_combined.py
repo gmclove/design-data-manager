@@ -5,6 +5,8 @@ from tkinter import messagebox, ttk
 
 import pandas as pd
 
+from table_view import HeaderSort
+
 
 class CombinedParamWindows:
     """Mixed into ``DDMGUI``, which supplies the catalog, the root window and the message area."""
@@ -79,6 +81,8 @@ class CombinedParamWindows:
         buttons = ttk.Frame(box)
         buttons.pack(side="bottom", fill="x", padx=6, pady=6)
         tree.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        # Sorting only changes the view: the parts still combine in their own order (the Pattern line).
+        sorter = HeaderSort(tree)
 
         # Prefix, suffix and separator of the selected parts; spaces count.
         edit_vars = {key: tk.StringVar(window) for key in ("prefix", "suffix", "separator")}
@@ -99,6 +103,7 @@ class CombinedParamWindows:
                     shown(part["prefix"]), part["parameter"], shown(part["suffix"]),
                     "" if index == len(parts) - 1 and not part["separator"] else shown(part["separator"]),
                 ))
+            sorter.refreshed()
             tree.selection_set([str(index) for index in selection if index < len(parts)])
             preview = self._combined_preview(parts)
             pattern_var.set(f"Pattern: {preview}" if parts else "Pattern: Add the parameters to combine.")

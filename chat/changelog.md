@@ -2,6 +2,159 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-07: Linker tab with actions
+- User: the Linker table is now a main tab after Families (`LinkerPanel` in `ddm_linker.py`, while the Linker is on),
+  replacing the window and the Families button. ID rows open to their elements. It reloads when Revit sends and
+  comes forward on the Linker Table button (`"show"`).
+- User: buttons to fix problems and edit links: Assign Missing IDs, Renumber Duplicate Primaries, Sync Tag Values,
+  Set Linker ID..., Unlink, Select in Revit. They queue changes (`linker_table` `*_action`); **Send to Revit** writes
+  `<database>.linker-actions.json` (`write_linker_actions`). Add-in (C# not compiled on Linux):
+  `LinkerActionWatcher` notices it, asks Apply/Later/Discard in the project it was made for, applies in one
+  transaction (moves, then renumbering, assigning, syncing), selects, removes the file and sends the table back
+  (`DdmLinker.WriteTable`, shared with the Linker Table button). Full suite on Linux: 540 passed, 3 skipped.
+
+## 2026-12-07: Fix: the generated macro didn't build ("Newline in constant")
+- Reported from George's GLoveMacros module (Revit 2025), via the Revit Helpers session: the macro template is an
+  ordinary Python string, so 69465cd's `string.Join("\n", DdmDataLines)` reached the .cs file as a real line
+  break inside a C# string. Now written `\\n` in the template. The compile-against-Revit test would have caught it
+  but is skipped on Linux; `test_no_string_in_the_generated_macro_runs_onto_the_next_line` now checks every
+  generated line for an open string. After updating, Save in DDM to rewrite the macro, then rebuild the module.
+
+## 2026-12-07: Bigger check boxes in tables
+- User: the ☑/☐ marks in tables were barely readable. `CheckTable` now draws its boxes as 18 px images
+  (`check_box_image`, `CHECK_BOX_SIZE`) in the table's tree column, with taller rows in those tables only
+  (`Check.Treeview` style); windows add rows with `CheckTable.insert(item, checked, values)` (`None`: no box).
+  Column Widths From Revit, Import Schedules From Revit, Review Revit Changes and Sheet Parts use it.
+- Sheet Parts: Repeat on Every Part is the box; Starts a Part shows "Starts PART B" (click to move a break);
+  the Part column shows letters, like the part names. Full suite on Linux: 536 passed, 3 skipped.
+
+## 2026-12-07: Linker Table
+- User: a table with the Linker ID, the primary family and the linked families. In DDM (user's choice), fed by
+  the add-in; with problem rows, element counts and a tag value check (user's choices).
+- Add-in (dev only, behind `LinkerEnabled`; C# not compiled on Linux): **Linker Table** button on the Linker panel
+  (`LinkerTableCommand`, read-only) writes `<database>.linker.json` (every linker element's family, role, ID and
+  tag values, plus `unknown`: elements of families with the parameter that the database doesn't list, which
+  `DdmLinker.Read` now records) and starts the app (`OpenAppCommand.StartApp`, shared with the DDM button).
+- App: `linker_table.py` groups by ID (ignoring case) into rows with counts and problems; `ddm_linker.py` shows
+  them (search, Only Rows With Problems, header sort, details of the selected row) and opens once per send
+  (polled with the review snapshot); **Linker Table...** on the Families tab when the Linker is on. Full suite on Linux:
+  536 passed, 3 skipped.
+
+## 2026-12-07: Schedule Builder moved out of ddm_gui.py (consolidation #6)
+- Pure move, no behaviour change. `ddm_override_table.py`: the grid (`OverrideTable`), `PlaceholderEntry`,
+  `_wrap_text_segment`, `PROJECT_UNITS`. `ddm_schedule_builder.py`: `ScheduleBuilderWindows` mixin with the
+  Schedule Builder window and its held edits (Apply/Discard), column/family/header-group editing, Schedule
+  Settings, Sorting/Grouping and the unit format editor (also used by the Parameters tab). ddm_gui.py went from
+  5,814 to 3,413 lines and re-exports `OverrideTable` and `PlaceholderEntry` for the tests.
+- Kept in ddm_gui: `_fit_window` and `_pick_names` (used everywhere), delete and duplicate flows, the main
+  tables, default value rows (shared with the family window), files and updates.
+- Full suite on Linux: 530 passed, 3 skipped.
+
+## 2026-12-07: Digit grouping on by default
+- User: every number should use digit grouping by default. `column_format_options` (revit_schedule_macro_generator)
+  adds `use_digit_grouping: true` on the way to Revit for columns whose data type has Revit unit formats, unless
+  their format sets digit grouping or asks for the project's settings (`use_default`). The database is unchanged;
+  `DEFAULT_DIGIT_GROUPING` switches it. The unit format editor's unset choice for it reads "Default (On)".
+- Revit gets a format on every number column now (project units, digit grouping on). Projects built before show
+  these as database-side changes until the next save and apply.
+
+## 2026-12-07: Consolidation #2 and #3
+- #2 (add-in, C# not compiled on Linux): `DdmRoles(spec)` lists a schedule's Revit schedules (model, working,
+  finished, sheet parts) for the five places that listed them; `DdmIsCalculated(field)` for the six "skip
+  calculated columns" checks; `DdmColumnSettingsMatch` for the three header/width/format checks;
+  `DdmSnapshotFormatOptions` reuses `DdmReadFormatOptions`.
+- #3: `table_view.CheckTable` (table, scrollbars, header sorting, check column toggled by click or Space,
+  ☑/☐ marks) and `select_bar` (Select All, Deselect All, count). Column Widths From Revit, Import Schedules From
+  Revit and Review Revit Changes use them; Review now shows ☑ like the others instead of [x]. The section
+  pickers stay as they are (rich rows, not a table).
+- #4 (part): the export-folder prompt is `_choose_revit_exports`, shared by the two Revit-export windows.
+- Full suite on Linux (with digit grouping): 530 passed, 3 skipped.
+
+## 2026-12-07: The macro reads the same schedules data as the add-in (consolidation #1)
+- Bug fixed: the macro got its own C# copy of the schedule specs (`_spec_source` and helpers, about 90 lines),
+  which never passed unit formats, so macro-built schedules ignored them. Now `generate_schedule_macro_source`
+  embeds `generate_schedule_data`'s JSON (as `DdmDataLines`) and the macro parses it with the add-in's
+  `DdmScheduleData.Parse`. One format, one reader: new spec settings reach both without extra work.
+- Tests read the embedded data back with `embedded_schedule_data(source)` instead of matching C# text.
+- The compile-against-Revit test is skipped on Linux; run it on Windows. Full suite on Linux: 528 passed, 3 skipped.
+
+## 2026-12-04: No column header pop-up; unit format rows; only headers frozen
+- User: the Schedule Column Settings window (double-click a column header) is gone; it was hard to get up in
+  Revit. Its header text is now edited in place with one click on the header (it also selects the column;
+  a drag only selects: `OverrideTable.on_header_click`, `header_cell_bbox`); width and
+  Hidden Column already had rows; its two unit format buttons are now rows under the headers, **Unit Format**
+  (this schedule's, gray when following the default) and **Default Unit Format** (the parameter's), each cell
+  opening the editor (`OverrideTable.format_rows`, `DDMGUI._schedule_format_rows`).
+- User: only the header groups and column headers stay frozen (`OverrideTable.frozen_bottom`); Hidden Column,
+  Column Width and the unit format rows scroll away with the body, under a "Column Settings" section label.
+- Fix: on Linux the Schedule Builder (and any modal window) could fail to open with "grab failed: window not
+  viewable"; `ddm_windows.grab` retries the grab until the window is on screen, without blocking. Full suite on Linux:
+  528 passed, 3 skipped.
+
+## 2026-12-04: Formula rows don't grow to fit
+- User: in the Schedule Builder, wrapped values make rows taller; formulas are now the exception. Default
+  Formula rows (Parameter, family and All Families sections) carry `"wrap": False`; `OverrideTable` keeps such
+  a row one line high and cuts its text with an ellipsis. Clicking still opens the full formula. Full suite on Linux: 527 passed, 3 skipped.
+
+## 2026-12-04: Sheet parts for schedules too wide for a sheet
+- User: a wide schedule is split onto sheets in Revit by copying it and hiding, in each copy, the columns
+  of the other copies but the tag; keeping the copies in step with a master was the problem. DDM now
+  holds the master and builds the copies. Choices (user): breaks worked out from a sheet width, then
+  adjustable; repeated columns picked per schedule, the tag column by default; the full finished schedule
+  is still built; notes on the last part only.
+- Model: `Schedule.sheet_width`, `sheet_repeat_columns`, `sheet_part_breaks` (saved as `sheet_parts`),
+  `sheet_parts()`, `auto_sheet_part_breaks()`; renames/removals follow. Not in the readable CSV.
+- Schedules file: `sheet_parts: [{name, columns}]` per spec (`{name} (PART A)`, `(PART B)`, ...: user, clash-checked); the macro
+  source passes `DdmSheetPart`s too. Add-in: builds role `Part N` per part (other parts' columns hidden,
+  notes on the last), sends them for review, skips them in ExportScheduleWidths, and `CheckSaved` rebuilds
+  when a part is missing or shows the wrong columns (`DdmSheetPartsMatch`). Review Revit Changes compares
+  parts' headers, widths and formats, not what they hide.
+- Window: Schedule Builder > Schedule Settings > **Sheet Parts...** (`ddm_sheet_parts.py`).
+- C# not compiled on Linux: build the add-in on Windows and try it in Revit. Full suite on Linux: 525 passed, 3 skipped.
+
+## 2026-12-04: Every table sorts by its headers
+- User: all tables should sort when a column header is clicked. The main tabs already did; the windows' tables
+  didn't. `HeaderSort` in `table_view.py` sorts a table's rows in place (ascending, descending, own order, with
+  the mark), and keeps the sort when the window refills it. Added to Review Revit Changes (For Information
+  rows stay last), Column Widths From Revit, Import Schedules From Revit, Schedule Notes and its history, and
+  the combined parameter window's parts (view only; the parts still combine in order).
+- Not changed: the Schedule Builder grid, where a header click selects the column (by design, table_view.py).
+- Full suite on Linux: 517 passed, 3 skipped.
+
+## 2026-12-04: Accepted Revit widths no longer come back after a save
+- Bug (user): Review Revit Changes offered the same width changes on every open, though they'd been accepted and
+  saved. Accepting a width changed on the finished schedule moved the database to it, but the `3D -` and
+  `- Working` schedules kept the old width. After the save the add-in's `CheckSaved` compared only the finished
+  schedule, found it matching, and just marked it synced, so nothing gave the other two the new width; the
+  Review compares all three and offered the old width back each time.
+- Fix: `CheckSaved` also checks the model and working schedules' headers, widths and formats
+  (`DdmOtherRolesMatch`); when they differ, the schedule is offered to apply (rebuild) instead of only marked
+  synced. C# not compiled on Linux: build the add-in on Windows to check it.
+- Projects already stuck (marked synced with the old widths still on 3D/Working): run Build Schedules once for
+  those schedules, overriding existing, and the Review stops offering them.
+
+## 2026-12-04: Import Schedules From Revit
+- Schedules tab: **Import From Revit...** makes database schedules from a project's own (unconnected) Revit
+  schedules (user chose option 1: import as new schedules, not adopt in place). `revit_schedule_import.py`
+  matches columns by shared parameter GUID then name, families by name; unmatched columns are left out and
+  listed. Headings, widths, hidden columns, formats, sorting and itemize come across; the filter value is the
+  elements' shared `IPS_GROUP_Schedule_Name` when they agree on one. Window: `ddm_schedule_import.py`.
+- `ExportScheduleWidths` (shared C# routine) writes version 2: per schedule itemize, sorting, families,
+  `schedule_name_values` and filters in words; per column `format_options`. Version 1 files still import
+  (columns only). The C# couldn't be compiled on Linux; build the add-in on Windows to check it.
+- Full suite on Linux: 515 passed, 3 skipped.
+
+## 2026-12-04: Quickbase sync removed
+- Removed `quickbase_integration.py`, the toolbar's **Sync to Quickbase** button, `sync_to_quickbase`, its test,
+  the USER_GUIDE note and the now-unused `requests` dependency (user). See [decisions.md](decisions.md).
+
+## 2026-12-04: Default Unit Format column on the Parameters tab
+- The Parameters tab's unit format column (was raw JSON, not editable) is now **Default Unit Format**: a short
+  summary such as `Inches, in, 0.01`, and one or two clicks open the Parameter Unit Format editor.
+- Pasting a copied summary takes the format from a parameter with the same data type; blank or the saved
+  JSON also paste. `describe_unit_format` in `config/revit_unit_format_definitions.py` makes the summary.
+- Full suite on Linux: 509 passed, 3 skipped.
+
 ## 2026-12-04: Linux machine setup, test fix, crash dump removed
 - Third machine (Linux) set up; full suite there: 505 passed, 3 skipped.
 - `test_column_and_family_changes_redraw_the_builder_in_place` no longer depends on the platform: the
