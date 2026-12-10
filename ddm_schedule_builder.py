@@ -11,7 +11,7 @@ from config.revit_unit_format_definitions import describe_unit_format, get_forma
 from ddm_dropdown import SearchableCombobox
 from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
 from ddm_tables import text as cell_text
-from ddm_windows import grab
+from ddm_windows import grab, owned
 from revit_parameter_manager import (
     MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, normalized_sorting, totals_option,
 )
@@ -96,9 +96,8 @@ class ScheduleBuilderWindows:
 
         editor = tk.Toplevel(parent)
         editor.title(title)
-        editor.transient(parent)
+        owned(editor, parent, fixed_size=True)
         grab(editor)
-        editor.resizable(False, False)
         body = ttk.Frame(editor, padding=12)
         body.pack(fill="both", expand=True)
         ttk.Label(
@@ -439,9 +438,8 @@ class ScheduleBuilderWindows:
 
         window = tk.Toplevel(parent)
         window.title("Sorting/Grouping")
-        window.transient(parent)
+        owned(window, parent, fixed_size=True)
         grab(window)
-        window.resizable(False, False)
         body = ttk.Frame(window, padding=(12, 12, 12, 0))
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
@@ -883,9 +881,8 @@ class ScheduleBuilderWindows:
         """Closing with unapplied edits: "apply", "discard", or ``None`` to keep editing."""
         dialog = tk.Toplevel(parent)
         dialog.title("Unapplied Changes")
-        dialog.transient(parent)
+        owned(dialog, parent, fixed_size=True)
         grab(dialog)
-        dialog.resizable(False, False)
         ttk.Label(
             dialog, text="Apply Your Schedule Builder Changes Before Closing?", style="Section.TLabel",
         ).pack(anchor="w", padx=12, pady=(12, 4))
@@ -986,7 +983,7 @@ class ScheduleBuilderWindows:
 
         form = tk.Toplevel(self.root)
         form.title(f"Schedule Builder: {selected_name}")
-        form.transient(self.root)
+        owned(form, self.root)
         grab(form)
         geometry = view["geometry"] if view else "1040x840"
         form.geometry(geometry)
@@ -1049,7 +1046,7 @@ class ScheduleBuilderWindows:
             """Standardize Into Schedule Section...: a new section started from this schedule. Saving
             it is one of the Builder's held edits (Apply or Discard Changes covers it)."""
             window = self.open_section_window(None, on_saved=lambda _section: reopen())
-            window.transient(form)
+            owned(window, form)
             grab(window)
             window.name_var.set(schedule.name)
             window.use_schedule([schedule.name])
@@ -1261,7 +1258,7 @@ class ScheduleBuilderWindows:
 
             editor = tk.Toplevel(form)
             editor.title("Name Header Group")
-            editor.transient(form)
+            owned(editor, form)
             grab(editor)
             editor.geometry("360x130")
             ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(

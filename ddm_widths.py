@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 from config.app_paths import get_revit_widths_folder
 from revit_widths import apply_typical_widths, load_width_exports, typical_widths
 from table_view import CheckTable, select_bar
+from ddm_windows import owned
 
 
 def _inches(value):
@@ -63,7 +64,7 @@ class WidthReviewWindows:
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title("Column Widths From Revit")
-        window.transient(parent)
+        owned(window, parent)
         rows = [row for row in typical_widths(self.catalog, exports) if row["typical"] is not None]
         accepted = set()
 

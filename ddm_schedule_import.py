@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 
 from revit_schedule_import import free_schedule_name, import_schedule, schedule_candidates
 from table_view import CheckTable, select_bar
+from ddm_windows import owned
 TITLE = "Import Schedules From Revit"
 
 
@@ -28,7 +29,7 @@ class ScheduleImportWindows:
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(TITLE)
-        window.transient(parent)
+        owned(window, parent)
         candidates = schedule_candidates(self.catalog, exports)
         by_key = {candidate["key"]: candidate for candidate in candidates}
         names = {candidate["key"]: free_schedule_name(self.catalog, candidate["name"]) for candidate in candidates}

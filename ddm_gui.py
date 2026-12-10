@@ -14,7 +14,7 @@ import pandas as pd
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from ddm_windows import grab
+from ddm_windows import grab, owned
 
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_family_category_definitions import REVIT_FAMILY_CATEGORY_TABLE
@@ -645,7 +645,7 @@ class DDMGUI(
 
         dialog = tk.Toplevel(root)
         dialog.title("Revit Macro Settings")
-        dialog.transient(root)
+        owned(dialog, root)
         dialog.geometry("520x220")
         ttk.Label(dialog, text="Install the Schedule Macro In", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
         ttk.Label(
@@ -1129,7 +1129,7 @@ class DDMGUI(
 
         popup = tk.Toplevel(self.root)
         popup.title(f"Edit {self._humanize_column_name(field_name)}")
-        popup.transient(self.root)
+        owned(popup, self.root)
         grab(popup)
         popup.geometry("360x110")
 
@@ -1443,7 +1443,7 @@ class DDMGUI(
         owner = (parent or self.root).winfo_toplevel()
         dialog = tk.Toplevel(owner)
         dialog.title(f"Add New {label}")
-        dialog.transient(owner)
+        owned(dialog, owner)
         dialog.geometry("420x200")
         previous_grab = owner.grab_current()
 
@@ -1556,7 +1556,7 @@ class DDMGUI(
 
         window = tk.Toplevel(self.root)
         window.title("Family Name Builder")
-        window.transient(self.root)
+        owned(window, self.root)
         grab(window)
         window.geometry("720x480")
 
@@ -1672,7 +1672,7 @@ class DDMGUI(
 
         window = tk.Toplevel(self.root)
         window.title("Parameter Name Builder")
-        window.transient(self.root)
+        owned(window, self.root)
         grab(window)
         window.geometry("720x480" if param is None else "720x400")
 
@@ -1974,7 +1974,7 @@ class DDMGUI(
         heading, list_label, parameter_text = self._override_questions(param_name, value, location, attribute)
         dialog = tk.Toplevel(self.root)
         dialog.title("Override Default Value")
-        dialog.transient(self.root)
+        owned(dialog, self.root)
         grab(dialog)
         dialog.geometry("480x420" if connected else "480x220")
 
@@ -2027,7 +2027,7 @@ class DDMGUI(
         owner = parent.winfo_toplevel()
         info = tk.Toplevel(owner)
         info.title("Override Rules")
-        info.transient(owner)
+        owned(info, owner)
         info.geometry("620x560")
 
         frame = ttk.Frame(info)
@@ -2738,7 +2738,7 @@ class DDMGUI(
         parent = getattr(self, "root", None)
         dialog = tk.Toplevel(parent)
         dialog.title("Duplicate Schedule")
-        dialog.transient(parent)
+        owned(dialog, parent)
         grab(dialog)
         dialog.geometry("420x150")
         ttk.Label(dialog, text=f"Copy of: {schedule_name}").pack(anchor="w", padx=10, pady=(10, 2))
@@ -2785,7 +2785,7 @@ class DDMGUI(
         disabled_names = frozenset(disabled_names)
         picker = tk.Toplevel(parent)
         picker.title(title)
-        picker.transient(parent)
+        owned(picker, parent)
         grab(picker)
         picker.geometry("560x520")
 
@@ -3036,7 +3036,7 @@ class DDMGUI(
 
         form = tk.Toplevel(self.root)
         form.title(title)
-        form.transient(self.root)
+        owned(form, self.root)
         grab(form)
         form.geometry("960x760")
         title_bar = ttk.Frame(form)
@@ -3236,8 +3236,7 @@ class DDMGUI(
         root = self.root
         dialog = tk.Toplevel(root)
         dialog.title("Unsaved Changes")
-        dialog.transient(root)
-        dialog.resizable(False, False)
+        owned(dialog, root, fixed_size=True)
         ttk.Label(dialog, text="Unsaved Changes", style="Section.TLabel").pack(anchor="w", padx=14, pady=(12, 4))
         ttk.Label(
             dialog,

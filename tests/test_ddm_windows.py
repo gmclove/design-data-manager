@@ -1,34 +1,21 @@
-"""Window helpers."""
+"""Window setup shared by the app's windows."""
 
 import tkinter as tk
 
-from ddm_windows import grab
+from ddm_windows import owned
 
 
-def test_grab_retries_until_the_window_can_take_it():
+def test_windows_have_minimize_and_maximize_and_small_ones_can_stay_fixed():
     root = tk.Tk()
     root.withdraw()
     try:
         window = tk.Toplevel(root)
-        calls = []
-        real = window.grab_set
-
-        def refuse_twice():
-            calls.append(1)
-            if len(calls) < 3:
-                raise tk.TclError("grab failed: window not viewable")
-            return real()
-
-        window.grab_set = refuse_twice
-        grab(window, delay_ms=1)  # doesn't raise, doesn't block
-        assert len(calls) == 1
-        for _ in range(50):
-            root.update()
-            if len(calls) >= 3:
-                break
-            root.after(5)
-        assert len(calls) == 3
-        window.destroy()
-        grab(window)  # a closed window is left alone
+        owned(window, root)
+        # Not transient: Tk drops the minimize and maximize buttons from transient windows.
+        assert str(window.tk.call("wm", "transient", window._w)) == ""
+        assert window.owner is root and window.resizable() == (True, True)
+        prompt = tk.Toplevel(root)
+        owned(prompt, root, fixed_size=True)
+        assert prompt.resizable() == (False, False)
     finally:
         root.destroy()

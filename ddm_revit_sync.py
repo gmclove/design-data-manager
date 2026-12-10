@@ -12,6 +12,7 @@ from tkinter import messagebox, ttk
 from config.app_paths import get_revit_sync_path
 from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
 from table_view import CheckTable
+from ddm_windows import owned
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -56,7 +57,7 @@ class RevitSyncWindows:
         root = getattr(self, "root", None)
         window = tk.Toplevel(root)
         if root is not None:
-            window.transient(root)
+            owned(window, root)
         window.title("Review Revit Changes")
         window.geometry("1100x640")
 

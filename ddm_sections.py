@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 import pandas as pd
 
 from config.app_paths import FEATURES
-from ddm_windows import grab
+from ddm_windows import grab, owned
 from revit_parameter_manager import ScheduleSection
 from table_view import DEFAULT_TABLE_VIEW
 
@@ -153,7 +153,7 @@ class SectionWindows:
         is called with the section once it's saved and the window has closed."""
         window = tk.Toplevel(getattr(self, "root", None))
         if getattr(self, "root", None) is not None:
-            window.transient(self.root)
+            owned(window, self.root)
         window.title(f"Section: {section.name}" if section else "Add Section")
         geometry = "1320x820"
         window.geometry(geometry)
@@ -623,7 +623,7 @@ class SectionWindows:
         """The Schedule Builder's Name Header Group box; Group calls ``on_caption(text)``."""
         editor = tk.Toplevel(parent)
         editor.title("Name Header Group")
-        editor.transient(parent)
+        owned(editor, parent)
         grab(editor)
         editor.geometry("360x130")
         ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
@@ -672,8 +672,7 @@ class SectionWindows:
         window = tk.Toplevel(parent)
         window.title(title)
         window.geometry("1100x660")
-        window.transient(parent)
-
+        owned(window, parent)
         top = ttk.Frame(window)
         top.pack(fill="x", padx=10, pady=(10, 6))
         bottom = ttk.Frame(window)

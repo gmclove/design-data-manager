@@ -3665,7 +3665,7 @@ def test_standardize_into_schedule_section_opens_the_section_window_with_the_sch
         assert find_button(form, "Standardize Into Schedule Section...")
         window = form.standardize()
         root.update()
-        assert str(window.tk.call("wm", "transient", window._w)) == str(form)
+        assert window.owner is form
         assert window.name_var.get() == "Schedule A"
         assert window.names == [param.name for param in schedule.params]
         assert window.schedule_vars["Schedule A"].get() is True

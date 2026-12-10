@@ -10,6 +10,7 @@ from tkinter import messagebox, ttk
 
 from revit_schedule_macro_generator import sheet_part_letter
 from table_view import CheckTable
+from ddm_windows import owned
 TITLE = "Sheet Parts"
 
 
@@ -28,7 +29,7 @@ class SheetPartsWindows:
     def _open_sheet_parts_window(self, parent, schedule, on_saved=None):
         window = tk.Toplevel(parent)
         window.title(f"{TITLE}: {schedule.name}")
-        window.transient(parent)
+        owned(window, parent)
         columns = schedule._sheet_columns()
         widths = dict(columns)
         # The window's own copy; OK saves it, Cancel doesn't.

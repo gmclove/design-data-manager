@@ -6,6 +6,7 @@ from tkinter import messagebox, ttk
 import pandas as pd
 
 from table_view import HeaderSort
+from ddm_windows import owned
 
 
 class CombinedParamWindows:
@@ -42,7 +43,7 @@ class CombinedParamWindows:
         root = getattr(self, "root", None)
         window = tk.Toplevel(root)
         if root is not None:
-            window.transient(root)
+            owned(window, root)
         window.title(f"Combined Parameter: {combined.name}" if combined else "Add Combined Parameter")
         window.geometry("820x560")
         parts = [dict(part) for part in combined.parts] if combined else []

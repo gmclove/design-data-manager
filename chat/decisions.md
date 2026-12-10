@@ -354,3 +354,5 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   schedule's columns shown or hidden as it was; the section's hidden columns are only the default for columns
   the schedule gains from it (`Schedule.plan_section`). Before, linking applied the section's hidden set, which
   would have shown columns schedules hide on purpose (most data sections hide nothing).
+- **Every window has minimize and maximize** (user, 2026-12-10), so none is transient (Tk removes those buttons
+  from transient windows); small prompts and forms may stay fixed size. Use `ddm_windows.owned` for new windows.

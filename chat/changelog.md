@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-10: Minimize and maximize on every window
+- User: every app window gets the title bar's minimize and maximize buttons. Tk drops them from transient
+  windows, so `ddm_windows.owned(window, parent)` replaces all 29 `transient()` calls: not transient, grouped with
+  the app, raised, `window.owner` kept. A modal window is lifted once it holds its grab, so it can't hide behind
+  the app. The four small fixed-size windows stay fixed (user): Unsaved Changes, Unapplied Changes, the Unit Format
+  editor and Sorting/Grouping (`fixed_size=True`: minimize and close only).
+
 ## 2026-12-10: Header groups read back from Revit
 - User: the Revit exports didn't capture header grouping. The add-in (C# not compiled on Linux) reads each
   schedule's groups from its table (`DdmReadHeaderGroups`: the merged caption cells above the heading row,

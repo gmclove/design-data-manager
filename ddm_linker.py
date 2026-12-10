@@ -15,7 +15,7 @@ from tkinter import messagebox, ttk
 
 from config.app_paths import get_linker_actions_path, get_linker_table_path
 from ddm_dropdown import SearchableCombobox
-from ddm_windows import grab
+from ddm_windows import grab, owned
 from linker_table import (
     NO_ID, PRIMARY, LinkerTableError, assign_action, describe_action, linker_rows, linker_summary,
     read_linker_table, renumber_action, select_action, set_id_action, sync_action, write_linker_actions,
@@ -253,7 +253,7 @@ class LinkerPanel(ttk.Frame):
         known = [row["linker_id"] for row in self.rows if row["linker_id"] != NO_ID]
         dialog = tk.Toplevel(self)
         dialog.title("Set Linker ID")
-        dialog.transient(self.winfo_toplevel())
+        owned(dialog, self.winfo_toplevel())
         grab(dialog)
         ttk.Label(dialog, wraplength=420, justify="left", text=(
             f"Give {len(elements)} element(s) this Linker ID. A linked element then copies that ID's primary's tag "
