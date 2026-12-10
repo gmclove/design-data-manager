@@ -45,6 +45,16 @@ namespace DesignDataManager.Revit
                     + "It reads the schedules file the Design Data Manager writes when you Save.",
             });
             panel.AddItem(new PushButtonData(
+                "DdmWorkingSheets", "Working\nSheets", assembly, typeof(BuildWorkingSheetsCommand).FullName)
+            {
+                Image = RibbonIcons.WorkingSheet(16),
+                LargeImage = RibbonIcons.WorkingSheet(32),
+                ToolTip = "Make or update a working sheet for each database schedule: its 3D, Working and finished schedules side by side.",
+                LongDescription = "Sheets are numbered by category in the database's schedule order (W-AC-001; "
+                    + "uncategorized W-UC-001), named \"Working - name\" and grouped in a Sheet Collection per "
+                    + "category. No title block. Run Build Schedules first.",
+            });
+            panel.AddItem(new PushButtonData(
                 "DdmOpenApp", "Design Data\nManager", assembly, typeof(OpenAppCommand).FullName)
             {
                 Image = RibbonIcons.Database(16),

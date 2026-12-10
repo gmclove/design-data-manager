@@ -2,6 +2,18 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-10: Working Sheets (branch `working-sheets`, step 3)
+- `schedule_specs` gives every spec `"working_sheet": {number, name, collection}`: `W-<code>-NNN` in schedule order
+  within its category (`W-UC-NNN`, collection "Uncategorized", when it has none), `Working - <name>`. `UC` is now
+  reserved: no category can take it, and suggested codes skip it.
+- Add-in (C# not compiled on Linux): `DdmWorkingSheet` on `DdmSchedule`, kept out of `SpecJson`. New
+  `CreateWorkingSheets` routine (add-in **Working Sheets** button, `BuildWorkingSheetsCommand`; macro
+  `CreateWorkingSheets`): the Build Schedules chooser in a working-sheets mode; finds each sheet by the tracker's new
+  `Sheet` role, then by name, else `ViewSheet.Create` with no title block; renumbers through temporary numbers so
+  reorders can swap; places the 3D, Working and finished schedules left to right 1/2" apart from each placed
+  instance's bounding box; puts sheets in Sheet Collections through reflection (`SheetCollection.Create`,
+  `ViewSheet.SheetCollectionId`), so it builds whatever the API, with a note when missing. One transaction.
+
 ## 2026-12-08: Build Schedules by category (branch `schedule-categories`, step 2)
 - `schedule_specs` adds `"category": {name, code, order}` to categorized schedules (the macro gets it through the
   embedded data). Add-in (C# not compiled on Linux): `DdmCategory` on `DdmSchedule`, read from the file but kept out of

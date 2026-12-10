@@ -36,7 +36,7 @@ from pathlib import Path
 
 from config.app_paths import BUNDLE_DIR
 from config.revit_unit_format_definitions import get_format_options_definition
-from revit_parameter_manager import COMMON_PARAM_NAMES, LINKER_PARAMETER, SCHEDULE_FILTER_PARAM
+from revit_parameter_manager import COMMON_PARAM_NAMES, LINKER_PARAMETER, SCHEDULE_FILTER_PARAM, UNCATEGORIZED_SHEET_CODE
 
 FILTER_PARAMETER = SCHEDULE_FILTER_PARAM
 MODEL_PREFIX = "3D - "
@@ -48,11 +48,27 @@ WORKING_SUFFIX = " - Working"
 TRACKING_SCHEMA_GUID = "b7d4e2a6-5c1f-4f83-9a2e-6d0c8e3f1a57"
 # Characters Revit doesn't allow in view names.
 INVALID_VIEW_NAME_CHARACTERS = set('\\:{}[]|;<>?`~')
+# Working sheets: one per database schedule, its three Revit schedules side by side, numbered
+# W-<category code>-001 in the database's schedule order and kept in a Sheet Collection named after the
+# category (user, 2026-12-08). Uncategorized schedules' sheets are W-UC-001, ... in "Uncategorized".
+WORKING_SHEET_PREFIX = "W-"
+WORKING_SHEET_NAME_PREFIX = "Working - "
+UNCATEGORIZED_COLLECTION = "Uncategorized"
 
 
 def revit_schedule_names(name):
     """The three Revit schedules made for database schedule ``name``: model, working, finished."""
     return [MODEL_PREFIX + name, name + WORKING_SUFFIX, name]
+
+
+def working_sheet_number(code, number):
+    """Working sheet ``number`` (from 1) of the category with ``code``: ``W-AC-001`` (user, 2026-12-08)."""
+    return f"{WORKING_SHEET_PREFIX}{code}-{number:03d}"
+
+
+def working_sheet_name(name):
+    """The working sheet of database schedule ``name``: ``Working - name``."""
+    return WORKING_SHEET_NAME_PREFIX + name
 
 
 def sheet_part_letter(number):
@@ -98,7 +114,9 @@ def schedule_specs(catalog):
     "header_groups": [{"caption", "parameters"}]}``, plus ``"sorting"`` (``Schedule.sorting_dict``, its
     levels only on these columns) when the schedule is sorted or has grand totals, ``"sheet_parts"``
     (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts, and ``"category"``
-    (``{"name", "code", "order"}``) when it has one. Notes explain each database schedule
+    (``{"name", "code", "order"}``) when it has one. Every spec has ``"working_sheet"``
+    (``{"number", "name", "collection"}``): its working sheet, numbered in schedule order within its
+    category (``W-AC-001``; uncategorized ``W-UC-001``). Notes explain each database schedule
     left out, and are shown in Revit when the macro runs.
     """
     specs = []
@@ -186,6 +204,18 @@ def schedule_specs(catalog):
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting
         specs.append(spec)
+    # Working sheets, numbered in schedule order within each category. Category codes are unique and
+    # none is UC, so the numbers are too.
+    counts = {}
+    for spec in specs:
+        category = spec.get("category")
+        code = category["code"] if category else UNCATEGORIZED_SHEET_CODE
+        counts[code] = counts.get(code, 0) + 1
+        spec["working_sheet"] = {
+            "number": working_sheet_number(code, counts[code]),
+            "name": working_sheet_name(spec["name"]),
+            "collection": category["name"] if category else UNCATEGORIZED_COLLECTION,
+        }
     return specs, notes
 
 
@@ -317,7 +347,7 @@ def _macro_template():
     return (
         GENERATED_HEADER + """ from /*SOURCE*/. Saving the database rewrites this file;
 // don't edit it by hand. Build its macro module in the Macro Manager, then run
-// CreateSchedulesFromDatabase (or SendSchedulesToDatabase, ExportScheduleWidths). The routine itself is the Revit add-in's
+// CreateSchedulesFromDatabase (or CreateWorkingSheets, SendSchedulesToDatabase, ExportScheduleWidths). The routine itself is the Revit add-in's
 // (revit-addin/Shared in the Design Data Manager), copied in below.
 """ + "\n".join(usings) + """
 
@@ -352,6 +382,15 @@ namespace /*NAMESPACE*/
         public void CreateSchedulesFromDatabase()
         {
             new DdmScheduleRoutine(DdmSchedules, DdmGeneratorNotes).CreateSchedules(ActiveUIDocument?.Document, MainWindowHandle);
+        }
+
+        /// <summary>
+        /// Make or update a working sheet for each database schedule chosen: its 3D, Working and
+        /// finished schedules side by side, numbered by category (W-AC-001).
+        /// </summary>
+        public void CreateWorkingSheets()
+        {
+            new DdmScheduleRoutine(DdmSchedules, DdmGeneratorNotes).CreateWorkingSheets(ActiveUIDocument?.Document, MainWindowHandle);
         }
 
         /// <summary>

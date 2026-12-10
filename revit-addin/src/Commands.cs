@@ -17,23 +17,58 @@ namespace DesignDataManager.Revit
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIApplication application = commandData.Application;
-            string? path = AddinSettings.FindScheduleData(application.MainWindowHandle);
-            if (path == null)
+            DdmScheduleData? data = LoadScheduleData(application, "Build Schedules", out Result failure);
+            if (data == null)
             {
-                return Result.Cancelled;
-            }
-            DdmScheduleData data;
-            try
-            {
-                data = DdmScheduleData.Load(path);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
-            {
-                TaskDialog.Show("Build Schedules", $"Couldn't read the schedules file:\n{path}\n\n{ex.Message}");
-                return Result.Failed;
+                return failure;
             }
             new DdmScheduleRoutine(data.Schedules, data.Notes)
                 .CreateSchedules(application.ActiveUIDocument?.Document, application.MainWindowHandle);
+            return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// The schedules file the Design Data Manager writes on Save, or null (``failure`` says why:
+        /// cancelled when it was never found, failed when it couldn't be read).
+        /// </summary>
+        internal static DdmScheduleData? LoadScheduleData(UIApplication application, string title, out Result failure)
+        {
+            failure = Result.Cancelled;
+            string? path = AddinSettings.FindScheduleData(application.MainWindowHandle);
+            if (path == null)
+            {
+                return null;
+            }
+            try
+            {
+                return DdmScheduleData.Load(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                TaskDialog.Show(title, $"Couldn't read the schedules file:\n{path}\n\n{ex.Message}");
+                failure = Result.Failed;
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Working Sheets: one sheet per database schedule with its 3D, Working and finished schedules
+    /// side by side, numbered by category (W-AC-001) and grouped in Sheet Collections.
+    /// </summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class BuildWorkingSheetsCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            UIApplication application = commandData.Application;
+            DdmScheduleData? data = BuildSchedulesCommand.LoadScheduleData(application, "Working Sheets", out Result failure);
+            if (data == null)
+            {
+                return failure;
+            }
+            new DdmScheduleRoutine(data.Schedules, data.Notes)
+                .CreateWorkingSheets(application.ActiveUIDocument?.Document, application.MainWindowHandle);
             return Result.Succeeded;
         }
     }

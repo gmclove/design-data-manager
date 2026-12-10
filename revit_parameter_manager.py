@@ -37,6 +37,8 @@ DEFAULT_SCHEDULE_CATEGORIES = (
 	('Waterside Distribution', 'WD'),
 )
 MAX_SCHEDULE_CATEGORY_CODE_LENGTH = 6
+# The code in uncategorized schedules' working sheet numbers (W-UC-001); no category can have it.
+UNCATEGORIZED_SHEET_CODE = 'UC'
 
 # Families name a client, a country, a Category 1 and a Category 2, each picked from a list
 # the user adds to; the catalog keeps one code (abbreviation) for each, unique per kind.
@@ -2815,6 +2817,9 @@ class Catalog(object):
 		return code
 
 	def _check_category_free(self, name, code, ignore=None):
+		if code == UNCATEGORIZED_SHEET_CODE:
+			raise ValueError('The code {} is kept for uncategorized schedules\' working sheets (W-{}-001).'.format(
+				UNCATEGORIZED_SHEET_CODE, UNCATEGORIZED_SHEET_CODE))
 		for category in self.schedule_categories:
 			if category is ignore:
 				continue
@@ -2828,7 +2833,7 @@ class Catalog(object):
 		words = [word for word in str(name).replace('-', ' ').split() if word[:1].isalnum()]
 		base = ''.join(word[0] for word in words).upper()[:MAX_SCHEDULE_CATEGORY_CODE_LENGTH - 1] or 'C'
 		base = ''.join(char for char in base if char.isalnum() and char.isascii()) or 'C'
-		taken = {category['code'] for category in self.schedule_categories}
+		taken = {category['code'] for category in self.schedule_categories} | {UNCATEGORIZED_SHEET_CODE}
 		code, number = base, 2
 		while code in taken:
 			code = '{}{}'.format(base, number)

@@ -185,12 +185,31 @@ namespace DesignDataManager.Schedules
         public int Order { get; }
     }
 
+    /// <summary>
+    /// A schedule's working sheet: its number (W-AC-001), name (Working - name) and the Sheet
+    /// Collection it goes in (its category, or Uncategorized). Worked out by the Design Data Manager.
+    /// </summary>
+    public sealed class DdmWorkingSheet
+    {
+        public DdmWorkingSheet(string number, string name, string collection)
+        {
+            Number = number;
+            Name = name;
+            Collection = collection;
+        }
+
+        public string Number { get; }
+        public string Name { get; }
+        public string Collection { get; }
+    }
+
     public sealed class DdmSchedule
     {
         public DdmSchedule(
             string name, string guid, string filterValue, bool itemize, string viewTemplate,
             DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null,
-            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null, DdmCategory? category = null)
+            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null, DdmCategory? category = null,
+            DdmWorkingSheet? workingSheet = null)
         {
             Name = name;
             Guid = guid;
@@ -203,6 +222,7 @@ namespace DesignDataManager.Schedules
             Comments = comments ?? Array.Empty<DdmComment>();
             SheetParts = sheetParts ?? Array.Empty<DdmSheetPart>();
             Category = category;
+            WorkingSheet = workingSheet;
         }
 
         public string Name { get; }
@@ -218,6 +238,8 @@ namespace DesignDataManager.Schedules
         public DdmSheetPart[] SheetParts { get; }
         // Null when uncategorized. Not in SpecJson: a new category isn't a change to the schedule in Revit.
         public DdmCategory? Category { get; }
+        // Null in schedules files saved before working sheets. Not in SpecJson either.
+        public DdmWorkingSheet? WorkingSheet { get; }
     }
 
     /// <summary>A parameter by name and shared-parameter GUID (blank when the database has none).</summary>
@@ -593,6 +615,9 @@ namespace DesignDataManager.Schedules
                 spec.TryGetProperty("category", out JsonElement category) && category.ValueKind == JsonValueKind.Object
                     ? new DdmCategory(Text(category, "name"), Text(category, "code"),
                         category.TryGetProperty("order", out JsonElement order) && order.ValueKind == JsonValueKind.Number ? order.GetInt32() : 0)
+                    : null,
+                spec.TryGetProperty("working_sheet", out JsonElement sheet) && sheet.ValueKind == JsonValueKind.Object
+                    ? new DdmWorkingSheet(Text(sheet, "number"), Text(sheet, "name"), Text(sheet, "collection"))
                     : null);
         }
 

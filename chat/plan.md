@@ -13,7 +13,7 @@ Plan (user's choices included): [schedule-categories-plan.md](schedule-categorie
 - Branch `schedule-categories` off `dev`: - [x] Step 1: categories in the database (2026-12-08). - [x] Step 2: categories reach
   Revit (Build Schedules by category; 2026-12-08, add-in untested in Revit).
 - Branch `working-sheets`, started from `schedule-categories` (its sheet numbers use category codes), merged after it:
-  - [ ] Step 3: Build Working Sheets (one sheet per schedule, `W-<code>-001`, Sheet Collections per category, no
+  - [x] Step 3: Build Working Sheets (2026-12-10, add-in untested in Revit) (one sheet per schedule, `W-<code>-001`, Sheet Collections per category, no
     title block). The `working_sheet` fields in the schedules file belong to this branch, not step 2.
 - [ ] Possible future development: pick a title block per project for working sheets; group schedules in the
       Project Browser with a project parameter; lay out final schedules on drawing sheets.

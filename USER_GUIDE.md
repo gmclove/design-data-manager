@@ -220,6 +220,19 @@ module, the .NET SDK or the Macro Manager:
   - **By category:** when schedules have categories, the dialog has a **Category** drop-down. Pick one to list only
     its schedules (or **Uncategorized**), then **Select All** to build the whole category. The macro's dialog is
     the same.
+- **Working Sheets:** makes or updates one sheet per database schedule, with its three Revit schedules (`3D - name`,
+  `name - Working` and `name`) side by side along the top, 1/2" apart, to check them together. Run **Build
+  Schedules** first; schedules not built yet are listed and skipped. The macro's `CreateWorkingSheets` does the same.
+  - **Numbers and names:** `W-<category code>-001`, `-002`, ... in the database's schedule order within each
+    category (uncategorized: `W-UC-001`, ...; no category can use the code `UC`), named `Working - <name>`.
+    Reordering, recategorizing or renaming schedules in the app and running Working Sheets again renumbers and
+    renames the same sheets. A number already used by another sheet is left with it, and the summary says so.
+  - **Sheet Collections:** each sheet goes in a Sheet Collection named after its category (or **Uncategorized**),
+    made if missing (Revit 2025 and later).
+  - **Choosing:** the same dialog as Build Schedules (all, one category, or checked schedules); `✓` marks schedules
+    that already have a working sheet.
+  - Each run re-places the three schedules; anything else added to a working sheet stays. No title block yet.
+    Sheets of schedules deleted from the database aren't removed.
 - **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
   on **Review Revit Changes**: the changes made in Revit since the last sync, to accept into the database.
   The app has to have been opened once, so Revit knows where it is.

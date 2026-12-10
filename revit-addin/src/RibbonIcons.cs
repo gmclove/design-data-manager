@@ -32,6 +32,9 @@ namespace DesignDataManager.Revit
         /// <summary>Sync Linked Elements: a filled box copying to an outlined one.</summary>
         public static BitmapSource SyncLinked(int size) => Render(size, DrawSyncLinked);
 
+        /// <summary>Working Sheets: a sheet with three small tables side by side.</summary>
+        public static BitmapSource WorkingSheet(int size) => Render(size, DrawWorkingSheet);
+
         private static BitmapSource Render(int size, Action<DrawingContext> draw)
         {
             var visual = new DrawingVisual();
@@ -64,6 +67,23 @@ namespace DesignDataManager.Revit
                 dc.DrawLine(rule, new Point(x, 5.5), new Point(x, 13.5));
             }
             dc.DrawRectangle(null, Line(Ink), table);
+        }
+
+        private static void DrawWorkingSheet(DrawingContext dc)
+        {
+            var sheet = new Rect(new Point(0.5, 2.5), new Point(15.5, 13.5));
+            dc.DrawRectangle(Brushes.White, Line(Ink), sheet);
+            Pen rule = Line(Rule);
+            foreach (double left in new[] { 1.5, 6.5, 11.5 })
+            {
+                var table = new Rect(new Point(left, 4.5), new Point(left + 3, 11.5));
+                dc.DrawRectangle(new SolidColorBrush(Blue), null, new Rect(new Point(left, 4.5), new Point(left + 3, 6)));
+                foreach (double y in new[] { 8.5, 10 })
+                {
+                    dc.DrawLine(rule, new Point(left, y), new Point(left + 3, y));
+                }
+                dc.DrawRectangle(null, Line(Ink), table);
+            }
         }
 
         private static void DrawDatabase(DrawingContext dc)

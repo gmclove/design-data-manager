@@ -41,6 +41,10 @@ namespace DesignDataManager.Schedules
         // Sheet part N of a schedule too wide for a sheet, in the project's record: "Part 1", "Part 2", ...
         // (its Revit name, "name (PART A)", comes from the schedules file).
         private static string DdmPartRole(int number) => "Part " + number;
+        // A schedule's working sheet, in the project's record.
+        private const string DdmSheetRole = "Sheet";
+        // The gap between the schedules on a working sheet: 1/2", in feet.
+        private const double DdmWorkingSheetGap = 0.5 / 12;
 
         // The database's schedules, and the notes on database schedules left out.
         private readonly DdmSchedule[] DdmSchedules;
@@ -121,6 +125,227 @@ namespace DesignDataManager.Schedules
                 message += "\n\nProblems:\n" + string.Join("\n", problems);
             }
             return message;
+        }
+
+        // --- working sheets -------------------------------------------------------------
+
+        /// <summary>
+        /// Make or update a working sheet for each database schedule chosen: its model, working and
+        /// finished schedules side by side, numbered W-AC-001 and so on in the category's schedule
+        /// order, in a Sheet Collection named after its category. No title block. The project records
+        /// each schedule's sheet, so a rename or reorder updates the same sheet.
+        /// </summary>
+        public void CreateWorkingSheets(Document? doc, IntPtr owner)
+        {
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                TaskDialog.Show(DdmTitle, "Open a Revit project first.");
+                return;
+            }
+            if (DdmSchedules.All(spec => spec.WorkingSheet == null))
+            {
+                TaskDialog.Show(DdmTitle, "The schedules file has no working sheets yet. Save the database in the Design Data Manager and try again.");
+                return;
+            }
+            var tracker = new DdmTracker(doc, DdmSchedules);
+            DdmChoice? choice = DdmAskWhatToBuild(doc, tracker, owner, workingSheets: true);
+            if (choice == null)
+            {
+                return;
+            }
+            TaskDialog.Show(DdmTitle, DdmBuildWorkingSheets(doc, tracker, DdmSchedules.Where(spec => choice.Names.Contains(spec.Name))));
+        }
+
+        private string DdmBuildWorkingSheets(Document doc, DdmTracker tracker, IEnumerable<DdmSchedule> specs)
+        {
+            var made = new List<string>();
+            var updated = new List<string>();
+            var notBuilt = new List<string>();
+            var problems = new List<string>();
+            List<ViewSheet> allSheets = new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(sheet => !sheet.IsTemplate).ToList();
+
+            using var tx = new Transaction(doc, "Working Sheets");
+            tx.Start();
+            var work = new List<(DdmSchedule Spec, ViewSheet Sheet, ViewSchedule[] Schedules)>();
+            foreach (DdmSchedule spec in specs)
+            {
+                if (spec.WorkingSheet == null)
+                {
+                    continue;
+                }
+                ViewSchedule?[] schedules = DdmRoles(spec, withParts: false)
+                    .Select(role => DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, role.Role), role.Name)).ToArray();
+                if (schedules.Any(schedule => schedule == null))
+                {
+                    notBuilt.Add(spec.Name);
+                    continue;
+                }
+                // The recorded sheet; otherwise one with its name that isn't another schedule's.
+                string key = DdmTracker.Key(spec, DdmSheetRole);
+                ViewSheet? sheet = tracker.FindSheet(key) ?? allSheets.FirstOrDefault(candidate =>
+                    candidate.Name == spec.WorkingSheet.Name && !tracker.IsAnothersSchedule(candidate, key));
+                if (sheet == null)
+                {
+                    sheet = ViewSheet.Create(doc, ElementId.InvalidElementId);
+                    allSheets.Add(sheet);
+                    made.Add(spec.WorkingSheet.Number + " " + spec.WorkingSheet.Name);
+                }
+                else
+                {
+                    updated.Add(spec.WorkingSheet.Number + " " + spec.WorkingSheet.Name);
+                }
+                tracker.Record(key, sheet);
+                work.Add((spec, sheet, schedules.Select(schedule => schedule!).ToArray()));
+            }
+
+            // Numbers: when schedules are reordered, numbers swap between sheets, so each sheet whose
+            // number changes gets a temporary one first. A number held by a sheet not being made now
+            // (a sheet of its own, or a schedule not chosen) is left with it.
+            var ours = new HashSet<ElementId>(work.Select(entry => entry.Sheet.Id));
+            var heldByOthers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ViewSheet sheet in allSheets.Where(sheet => !ours.Contains(sheet.Id)))
+            {
+                heldByOthers[sheet.SheetNumber] = sheet.Name;
+            }
+            var renumber = work.Where(entry => !string.Equals(entry.Sheet.SheetNumber, entry.Spec.WorkingSheet!.Number, StringComparison.Ordinal)
+                && !heldByOthers.ContainsKey(entry.Spec.WorkingSheet.Number)).ToList();
+            foreach (var entry in renumber)
+            {
+                entry.Sheet.SheetNumber = "DDM-TEMP-" + entry.Sheet.UniqueId;
+            }
+            foreach (var entry in renumber)
+            {
+                try
+                {
+                    entry.Sheet.SheetNumber = entry.Spec.WorkingSheet!.Number;
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+                {
+                    problems.Add($"{entry.Spec.Name}: couldn't number its working sheet {entry.Spec.WorkingSheet!.Number}: {ex.Message}");
+                }
+            }
+            foreach (var entry in work)
+            {
+                DdmWorkingSheet wanted = entry.Spec.WorkingSheet!;
+                if (heldByOthers.TryGetValue(wanted.Number, out string? holder) && entry.Sheet.SheetNumber != wanted.Number)
+                {
+                    problems.Add($"{entry.Spec.Name}: sheet number {wanted.Number} is taken by \"{holder}\"; its working sheet is {entry.Sheet.SheetNumber}.");
+                }
+                if (entry.Sheet.Name != wanted.Name)
+                {
+                    entry.Sheet.Name = wanted.Name;
+                }
+                try
+                {
+                    DdmPlaceSideBySide(doc, entry.Sheet, entry.Schedules);
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+                {
+                    problems.Add($"{entry.Spec.Name}: couldn't place its schedules: {ex.Message}");
+                }
+            }
+            string? collectionNote = DdmPutInCollections(doc, work.Select(entry => (entry.Sheet, entry.Spec.WorkingSheet!.Collection)));
+            tx.Commit();
+
+            string message = $"Made {made.Count} working sheet(s), updated {updated.Count}.";
+            if (made.Count > 0)
+            {
+                message += "\n\nNew:\n" + DdmShortList(made);
+            }
+            if (notBuilt.Count > 0)
+            {
+                message += $"\n\n{notBuilt.Count} schedule(s) aren't built in this project yet; run Build Schedules first:\n" + DdmShortList(notBuilt);
+            }
+            if (collectionNote != null)
+            {
+                problems.Add(collectionNote);
+            }
+            if (problems.Count > 0)
+            {
+                message += "\n\nProblems:\n" + string.Join("\n", problems);
+            }
+            return message;
+        }
+
+        /// <summary>
+        /// Place <paramref name="schedules"/> left to right along the top of <paramref name="sheet"/>,
+        /// 1/2" apart, after taking them off it. Anything else on the sheet stays.
+        /// </summary>
+        private static void DdmPlaceSideBySide(Document doc, ViewSheet sheet, ViewSchedule[] schedules)
+        {
+            var ids = new HashSet<ElementId>(schedules.Select(schedule => schedule.Id));
+            List<ElementId> old = new FilteredElementCollector(doc, sheet.Id)
+                .OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+                .Where(instance => !instance.IsTitleblockRevisionSchedule && ids.Contains(instance.ScheduleId))
+                .Select(instance => instance.Id).ToList();
+            if (old.Count > 0)
+            {
+                doc.Delete(old);
+            }
+            double left = 0;
+            const double top = 0;
+            foreach (ViewSchedule schedule in schedules)
+            {
+                ScheduleSheetInstance instance = ScheduleSheetInstance.Create(doc, sheet.Id, schedule.Id, new XYZ(left, top, 0));
+                doc.Regenerate();
+                BoundingBoxXYZ? box = instance.get_BoundingBox(sheet);
+                if (box == null)
+                {
+                    left += schedule.Definition.GetFieldOrder().Select(id => schedule.Definition.GetField(id))
+                        .Where(field => !field.IsHidden).Sum(field => field.GridColumnWidth) + DdmWorkingSheetGap;
+                    continue;
+                }
+                // Line its top left corner up exactly, whatever point Revit placed it by.
+                instance.Point = instance.Point + new XYZ(left - box.Min.X, top - box.Max.Y, 0);
+                left += box.Max.X - box.Min.X + DdmWorkingSheetGap;
+            }
+        }
+
+        /// <summary>
+        /// Put each sheet in its Sheet Collection, made if missing. Sheet Collections came with Revit
+        /// 2025 and are reached by name here, so this builds for any version; returns a note when this
+        /// Revit has none.
+        /// </summary>
+        private static string? DdmPutInCollections(Document doc, IEnumerable<(ViewSheet Sheet, string Collection)> sheets)
+        {
+            Type? collectionType = typeof(ViewSheet).Assembly.GetType("Autodesk.Revit.DB.SheetCollection");
+            System.Reflection.MethodInfo? create = collectionType?.GetMethod("Create", new[] { typeof(Document), typeof(string) });
+            System.Reflection.PropertyInfo? collectionId = typeof(ViewSheet).GetProperty("SheetCollectionId");
+            if (collectionType == null || create == null || collectionId == null || !collectionId.CanWrite)
+            {
+                return "This Revit has no Sheet Collections (they came with Revit 2025), so the working sheets aren't grouped by category.";
+            }
+            var byName = new Dictionary<string, ElementId>(StringComparer.OrdinalIgnoreCase);
+            foreach (Element collection in new FilteredElementCollector(doc).OfClass(collectionType))
+            {
+                byName[collection.Name] = collection.Id;
+            }
+            try
+            {
+                foreach (var (sheet, name) in sheets)
+                {
+                    if (name.Length == 0)
+                    {
+                        continue;
+                    }
+                    if (!byName.TryGetValue(name, out ElementId? id))
+                    {
+                        var made = (Element)create.Invoke(null, new object[] { doc, name })!;
+                        id = made.Id;
+                        byName[name] = id;
+                    }
+                    if (!id.Equals(collectionId.GetValue(sheet)))
+                    {
+                        collectionId.SetValue(sheet, id);
+                    }
+                }
+            }
+            catch (System.Reflection.TargetInvocationException ex)
+            {
+                return "Couldn't put the working sheets in Sheet Collections: " + (ex.InnerException?.Message ?? ex.Message);
+            }
+            return null;
         }
 
         // --- a save in the Design Data Manager --------------------------------------------
@@ -913,9 +1138,11 @@ namespace DesignDataManager.Schedules
 
         /// <summary>
         /// Ask which schedules to build (all, or those checked in a searchable list) and whether
-        /// to override Revit schedules that already exist. Returns null if the user cancels.
+        /// to override Revit schedules that already exist. Returns null if the user cancels. With
+        /// <paramref name="workingSheets"/>, asks which schedules' working sheets to make instead.
         /// </summary>
-        private DdmChoice? DdmAskWhatToBuild(Document doc, DdmTracker tracker, IntPtr owner, IEnumerable<string>? preselected = null)
+        private DdmChoice? DdmAskWhatToBuild(Document doc, DdmTracker tracker, IntPtr owner, IEnumerable<string>? preselected = null,
+            bool workingSheets = false)
         {
             var inProject = new HashSet<string>(new FilteredElementCollector(doc)
                 .OfClass(typeof(ViewSchedule))
@@ -923,9 +1150,12 @@ namespace DesignDataManager.Schedules
                 .Where(view => !view.IsTemplate)
                 .Select(view => view.Name));
             var alreadyBuilt = new HashSet<string>(DdmSchedules
-                .Where(spec => DdmRevitNames(spec.Name).Any(inProject.Contains) || tracker.HasAny(spec))
+                .Where(spec => workingSheets
+                    ? tracker.FindSheet(DdmTracker.Key(spec, DdmSheetRole)) != null
+                    : DdmRevitNames(spec.Name).Any(inProject.Contains) || tracker.HasAny(spec))
                 .Select(spec => spec.Name));
-            List<string> names = DdmSchedules.Select(spec => spec.Name).ToList();
+            List<string> names = DdmSchedules.Where(spec => !workingSheets || spec.WorkingSheet != null)
+                .Select(spec => spec.Name).ToList();
             var chosen = new HashSet<string>(preselected ?? Enumerable.Empty<string>());
             // Schedule categories, in the database's order, to show one category's schedules at a time.
             const string AllCategories = "All Categories";
@@ -952,8 +1182,21 @@ namespace DesignDataManager.Schedules
                 MaximizeBox = false,
                 ShowInTaskbar = false,
             };
-            var allRadio = new WinForms.RadioButton { Text = $"Rebuild All Schedules ({names.Count})", Checked = true, AutoSize = true };
-            var selectedRadio = new WinForms.RadioButton { Text = "Rebuild Selected Schedules:", AutoSize = true };
+            if (workingSheets)
+            {
+                form.Text = "Working Sheets";
+            }
+            var allRadio = new WinForms.RadioButton
+            {
+                Text = workingSheets ? $"Working Sheets for All Schedules ({names.Count})" : $"Rebuild All Schedules ({names.Count})",
+                Checked = true,
+                AutoSize = true,
+            };
+            var selectedRadio = new WinForms.RadioButton
+            {
+                Text = workingSheets ? "Working Sheets for Selected Schedules:" : "Rebuild Selected Schedules:",
+                AutoSize = true,
+            };
             var search = new WinForms.TextBox { PlaceholderText = "Search", Dock = WinForms.DockStyle.Fill };
             var categoryPick = new WinForms.ComboBox { DropDownStyle = WinForms.ComboBoxStyle.DropDownList, Width = 260 };
             categoryPick.Items.Add(AllCategories);
@@ -964,7 +1207,7 @@ namespace DesignDataManager.Schedules
             categoryRow.Controls.Add(categoryPick);
             categoryRow.Controls.Add(new WinForms.Label
             {
-                Text = "Pick one, then Select All, to build a whole category.",
+                Text = workingSheets ? "Pick one, then Select All, for a whole category's sheets." : "Pick one, then Select All, to build a whole category.",
                 AutoSize = true,
                 ForeColor = Drawing.SystemColors.GrayText,
                 Padding = new WinForms.Padding(6, 6, 0, 0),
@@ -974,7 +1217,9 @@ namespace DesignDataManager.Schedules
             var clear = new WinForms.Button { Text = "Clear", AutoSize = true };
             var note = new WinForms.Label
             {
-                Text = "\u2713 = already in this project (its 3 Revit schedules, or some of them).",
+                Text = workingSheets
+                    ? "\u2713 = already has a working sheet in this project."
+                    : "\u2713 = already in this project (its 3 Revit schedules, or some of them).",
                 AutoSize = true,
                 ForeColor = Drawing.SystemColors.GrayText,
             };
@@ -994,9 +1239,13 @@ namespace DesignDataManager.Schedules
             buttons.Controls.AddRange(new WinForms.Control[] { cancel, build });
             var layout = new WinForms.TableLayoutPanel { Dock = WinForms.DockStyle.Fill, ColumnCount = 1, Padding = new WinForms.Padding(10) };
             layout.ColumnStyles.Add(new WinForms.ColumnStyle(WinForms.SizeType.Percent, 100));
-            WinForms.Control[] rows = categories.Count > 0
-                ? new WinForms.Control[] { allRadio, selectedRadio, categoryRow, search, list, listButtons, overrideBox, buttons }
-                : new WinForms.Control[] { allRadio, selectedRadio, search, list, listButtons, overrideBox, buttons };
+            // Working sheets have nothing to override: a sheet is always updated.
+            WinForms.Control[] rows = new WinForms.Control?[]
+                {
+                    allRadio, selectedRadio, categories.Count > 0 ? categoryRow : null, search, list, listButtons,
+                    workingSheets ? null : overrideBox, buttons,
+                }
+                .Where(control => control != null).Select(control => control!).ToArray();
             foreach (WinForms.Control control in rows)
             {
                 layout.RowStyles.Add(control == list
@@ -1011,7 +1260,8 @@ namespace DesignDataManager.Schedules
             bool filling = false;
             void UpdateBuildButton()
             {
-                build.Text = allRadio.Checked ? $"Build All ({names.Count})" : $"Build Selected ({chosen.Count})";
+                string verb = workingSheets ? "Make" : "Build";
+                build.Text = allRadio.Checked ? $"{verb} All ({names.Count})" : $"{verb} Selected ({chosen.Count})";
                 build.Enabled = allRadio.Checked || chosen.Count > 0;
             }
             void FillList()
@@ -1683,15 +1933,21 @@ namespace DesignDataManager.Schedules
             /// the database. Keys of schedules no longer in the database don't count: re-importing
             /// the workbook gives its schedules new GUIDs, and they take over by name.
             /// </summary>
-            public bool IsAnothersSchedule(ViewSchedule schedule, string key)
+            public bool IsAnothersSchedule(Element schedule, string key)
             {
                 return _ids.Any(pair => pair.Key != key
                     && pair.Value == schedule.UniqueId
                     && _databaseGuids.Contains(pair.Key.Split('|')[0]));
             }
 
-            /// <summary>Record a Revit schedule; needs an open transaction.</summary>
-            public void Record(string key, ViewSchedule schedule)
+            /// <summary>The recorded working sheet, or null if none or it has been deleted.</summary>
+            public ViewSheet? FindSheet(string key)
+            {
+                return _ids.TryGetValue(key, out string? id) ? _doc.GetElement(id) as ViewSheet : null;
+            }
+
+            /// <summary>Record a Revit schedule or working sheet; needs an open transaction.</summary>
+            public void Record(string key, Element schedule)
             {
                 _ids[key] = schedule.UniqueId;
                 Schema schema = Schema.Lookup(SchemaId) ?? BuildSchema();
