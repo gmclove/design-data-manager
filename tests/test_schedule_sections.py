@@ -92,14 +92,18 @@ def test_applying_twice_changes_nothing(catalog, electrical):
 	assert len(schedule.header_groups) == 1
 
 
-def test_section_sets_which_columns_are_hidden(catalog):
+def test_section_hides_only_the_columns_it_adds(catalog):
+	# A schedule decides what it shows (user, 2026-12-10): its own columns keep their state, and the
+	# section's hidden columns are the default for the ones it gains.
 	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'])
-	schedule = catalog.add_schedule('Fan', field_names=['Tag', 'Notes'], hidden_field_names=['Notes'])
-	change = schedule.plan_section(admin)
-	assert change.hidden_now == ['Linker']
-	assert change.shown_now == ['Notes']
-	schedule.apply_section_change(change)
-	assert schedule.hidden_field_names == {'Linker'}
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Notes', 'Linker'], hidden_field_names=['Notes'])
+	change = fan.plan_section(admin)
+	assert change.hidden_now == [] and change.shown_now == []
+	fan.apply_section_change(change)
+	assert fan.hidden_field_names == {'Notes'}
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	pump.apply_section(admin)
+	assert pump.hidden_field_names == {'Linker'}
 
 
 def test_section_without_a_caption_makes_no_header_group(catalog):

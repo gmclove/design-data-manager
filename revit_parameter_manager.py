@@ -1930,7 +1930,11 @@ class Schedule(object):
 					'top_row': 0, 'bottom_row': 0, 'section_guid': section.guid,
 				})
 
-		hidden = (self.hidden_field_names - set(removed) - block_names) | (section.hidden_parameter_names & block_names)
+		# A section doesn't decide what its schedules show (user, 2026-12-10): a column the schedule
+		# already has keeps its shown/hidden state, and the section's hidden columns are only the
+		# default for columns the schedule gains from it.
+		gained = block_names - set(current)
+		hidden = (self.hidden_field_names - set(removed)) | (section.hidden_parameter_names & gained)
 		kept = [name for name in current if name in order]
 		new_kept = [name for name in order if name in current]
 		local_headers = []

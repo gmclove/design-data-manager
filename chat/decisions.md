@@ -350,3 +350,7 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   finished schedule with the other parts' columns hidden (the user's Revit method), so rows line up; DDM keeps
   the one master and rebuilds every part from it. Breaks are worked out from a sheet width and can be moved by
   hand; repeated columns are per schedule (tag by default); the full schedule stays; notes on the last part.
+- **Sections don't decide what a schedule shows** (user, 2026-12-10). Linking a section keeps each of the
+  schedule's columns shown or hidden as it was; the section's hidden columns are only the default for columns
+  the schedule gains from it (`Schedule.plan_section`). Before, linking applied the section's hidden set, which
+  would have shown columns schedules hide on purpose (most data sections hide nothing).

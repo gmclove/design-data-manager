@@ -489,9 +489,11 @@ A section is a standard block of columns that many schedules share, such as elec
 the section and every schedule using it changes. Sections only change a schedule's columns: they never
 add a parameter to the Revit project.
 
-- **What a section decides:** which columns travel together, their order, their header groups and
-  which columns are hidden. Headers and widths still come from each parameter, and a schedule can
-  still override a header.
+- **What a section decides:** which columns travel together, their order and their header groups.
+  Headers and widths still come from each parameter, and a schedule can still override a header.
+- **What it doesn't decide:** which columns a schedule shows. A schedule's own columns keep their shown or
+  hidden state when it links a section; the section's hidden columns are only the default for columns the
+  schedule gains from it.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
   like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with

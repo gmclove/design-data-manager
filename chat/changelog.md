@@ -2,6 +2,10 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-10: Sections no longer decide visibility
+- User: a schedule's columns keep their shown/hidden state when it links (or re-applies) a section; the section's
+  hidden columns only seed columns the schedule gains. `plan_section` changed; two tests rewritten for the rule.
+
 ## 2026-12-10: Schedule-name values in Revit exports
 - User: future Revit exports say which IPS_GROUP_Schedule_Name each family's elements carry. The snapshot the Design
   Data Manager button sends (`<database>.revit-sync.json`) and the ExportScheduleWidths file get a top-level
