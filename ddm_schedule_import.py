@@ -41,7 +41,7 @@ class ScheduleImportWindows:
             top, wraplength=1000, justify="left",
             text=(f"From {folder}. Each schedule checked becomes a new database schedule with the columns "
                   "that are in the database (matched by shared parameter GUID, then name), its families, "
-                  "headings, widths, hidden columns, formats and sorting. Columns not in the database and "
+                  "headings, widths, hidden columns, formats, sorting and header groups. Columns not in the database and "
                   "Revit's filters are left out; see the notes. The new schedule lists the elements whose "
                   "IPS_GROUP_Schedule_Name is its filter value."),
         ).pack(anchor="w", pady=(2, 0))

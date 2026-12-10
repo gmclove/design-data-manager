@@ -15,6 +15,8 @@ schedule (user, 2026-12-04: option 1, not adopting the Revit schedule in place):
 - Revit's filters (Level equals L1 and so on) aren't imported; they're listed for the person
   importing.
 - A heading, width or format that differs from the parameter's default becomes the schedule's own.
+- Header groups come across over the columns that do (files from 2026-12-10 on); a group over a
+  left-out column is listed instead.
 """
 
 from revit_parameter_manager import Param
@@ -116,6 +118,19 @@ def schedule_candidates(catalog, exports):
                 levels.append(dict(level, parameter=parameter))
             sorting["sort_group_fields"] = levels
 
+            # Header groups, innermost first, over the matched columns. A group that lost a shown
+            # column it covered would mean something else, so it's left out and listed.
+            header_groups, dropped_groups = [], []
+            for group in schedule.get("header_groups") or []:
+                names = [revit_to_catalog.get(name) for name in group.get("parameters") or []]
+                caption = (group.get("caption") or "").strip()
+                if not caption:
+                    continue
+                if any(name is None for name in names):
+                    dropped_groups.append(caption)
+                else:
+                    header_groups.append({"caption": caption, "parameters": names})
+
             values = [value for value in schedule.get("schedule_name_values") or [] if value]
             filter_value = values[0] if len(values) == 1 else None
 
@@ -131,6 +146,8 @@ def schedule_candidates(catalog, exports):
                              f"({', '.join(values)}); the schedule's name is used")
             elif not values and schedule.get("families"):
                 notes.append("Its elements have no IPS_GROUP_Schedule_Name value yet; the schedule's name is used")
+            if dropped_groups:
+                notes.append(f"Header groups over left-out columns not imported: {', '.join(dropped_groups)}")
             if schedule.get("filters"):
                 notes.append(f"Revit filters not imported: {'; '.join(schedule['filters'])}")
             if "families" not in schedule:
@@ -152,6 +169,7 @@ def schedule_candidates(catalog, exports):
                 "sorting": sorting,
                 "dropped_sorts": dropped_sorts,
                 "filters": list(schedule.get("filters") or []),
+                "header_groups": header_groups,
                 "notes": notes,
                 "importable": bool(columns),
             })
@@ -208,6 +226,13 @@ def import_schedule(catalog, candidate, name=None):
             options = Param._coerce_unit_format(options)
             if options != getattr(default, "unit_format", None):
                 schedule.set_unit_format_override(column["parameter"], options)
+    # Inner groups first, as Revit groups them. The columns keep Revit's order, so a group stays
+    # contiguous; one that somehow isn't is skipped rather than stopping the import.
+    for group in sorted(candidate.get("header_groups") or [], key=lambda group: len(group["parameters"])):
+        try:
+            schedule.add_header_group(group["caption"], group["parameters"])
+        except ValueError:
+            continue
     sorting = candidate.get("sorting") or {}
     schedule.set_sorting(
         sorting.get("sort_group_fields") or [],

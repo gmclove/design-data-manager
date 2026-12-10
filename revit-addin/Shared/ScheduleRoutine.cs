@@ -655,6 +655,7 @@ namespace DesignDataManager.Schedules
                 comments = comments.Comments,
                 comments_error = comments.Error,
                 unavailable,
+                header_groups = DdmReadHeaderGroups(schedule, field => DdmFieldName(doc, field)),
             };
         }
 
@@ -724,6 +725,10 @@ namespace DesignDataManager.Schedules
                 .Cast<ViewSchedule>()
                 .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule)
                 .OrderBy(view => view.Name);
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
             foreach (ViewSchedule view in views)
             {
                 if (recorded.Contains(view.UniqueId) || databaseNames.Contains(view.Name))
@@ -748,7 +753,13 @@ namespace DesignDataManager.Schedules
                     schedule_name_values = elements.ScheduleNames,
                     filters = DdmDescribeFilters(doc, view.Definition),
                     columns,
+                    header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
                 });
+            }
+
+            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+            {
+                reading.RollBack();
             }
 
             string fileName = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
@@ -903,6 +914,84 @@ namespace DesignDataManager.Schedules
                 counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
             }
             return counts.Select(pair => (object)new { value = pair.Key.Value, family = pair.Key.Family, count = pair.Value }).ToList();
+        }
+
+        /// <summary>
+        /// The schedule's header groups, read from the table: the captions in the rows above the
+        /// column headings, each with the columns under it, innermost first, as the schedules file
+        /// lists them: <c>[{"caption", "parameters"}]</c>. A group's columns run from its first to its
+        /// last shown column, with any hidden columns between (Revit groups ranges of fields).
+        /// Empty if the headings can't be found. Reading table cells needs an open transaction.
+        /// </summary>
+        private static List<object> DdmReadHeaderGroups(ViewSchedule schedule, Func<ScheduleField, string> nameOf)
+        {
+            ScheduleDefinition definition = schedule.Definition;
+            List<ScheduleField> fields = definition.GetFieldOrder().Select(id => definition.GetField(id)).ToList();
+            List<ScheduleField> shown = fields.Where(field => !field.IsHidden).ToList();
+            var groups = new List<(int Row, int Span, string Caption, List<string> Parameters)>();
+            if (shown.Count == 0)
+            {
+                return new List<object>();
+            }
+            TableData table = schedule.GetTableData();
+            // The headings are in the body section's first rows; look in the header section too.
+            foreach (SectionType type in new[] { SectionType.Body, SectionType.Header })
+            {
+                TableSectionData? section = table.GetSectionData(type);
+                if (section == null || section.NumberOfColumns != shown.Count)
+                {
+                    continue;
+                }
+                int firstRow = section.FirstRowNumber;
+                int firstColumn = section.FirstColumnNumber;
+                int lastColumn = firstColumn + shown.Count - 1;
+                // The heading row: most cells read the columns' headings.
+                int headingRow = -1;
+                for (int row = firstRow; row <= Math.Min(section.LastRowNumber, firstRow + 12) && headingRow < 0; row++)
+                {
+                    int matches = 0;
+                    for (int index = 0; index < shown.Count; index++)
+                    {
+                        if (section.GetCellText(row, firstColumn + index).Trim() == shown[index].ColumnHeading.Trim())
+                        {
+                            matches++;
+                        }
+                    }
+                    if (matches * 2 > shown.Count)
+                    {
+                        headingRow = row;
+                    }
+                }
+                if (headingRow < 0)
+                {
+                    continue;
+                }
+                for (int row = firstRow; row < headingRow; row++)
+                {
+                    int column = firstColumn;
+                    while (column <= lastColumn)
+                    {
+                        TableMergedCell merged = section.GetMergedCell(row, column);
+                        int left = Math.Max(Math.Min(merged.Left, column), firstColumn);
+                        int right = Math.Min(Math.Max(merged.Right, column), lastColumn);
+                        // A caption cell starts on this row and ends above the headings; an ungrouped
+                        // column's heading cell reaches down to the heading row instead.
+                        string caption = merged.Top == row || merged.Top > row ? section.GetCellText(row, left).Trim() : "";
+                        if (caption.Length > 0 && Math.Max(merged.Bottom, row) < headingRow)
+                        {
+                            int start = fields.IndexOf(shown[left - firstColumn]);
+                            int end = fields.IndexOf(shown[right - firstColumn]);
+                            groups.Add((row, right - left, caption,
+                                fields.GetRange(start, end - start + 1).Select(nameOf).ToList()));
+                        }
+                        column = right + 1;
+                    }
+                }
+                break;
+            }
+            // Innermost (lowest, then narrowest) first, as the database lists them.
+            return groups.OrderByDescending(group => group.Row).ThenBy(group => group.Span)
+                .Select(group => (object)new { caption = group.Caption, parameters = group.Parameters }).ToList();
         }
 
         /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>

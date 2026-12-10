@@ -100,3 +100,16 @@ def test_a_schedule_without_database_columns_cant_be_imported(catalog):
     assert not candidate["importable"]
     with pytest.raises(ValueError, match="no columns"):
         import_schedule(catalog, candidate)
+
+
+def test_header_groups_come_across_over_matched_columns(catalog):
+    exports = fan_schedule(catalog, header_groups=[
+        {"caption": "FAN", "parameters": ["Tag", "Air Flow"]},
+        {"caption": "ID", "parameters": ["Mark", "Tag"]},  # Mark isn't in the database
+    ])
+    [candidate] = schedule_candidates(catalog, exports)
+    assert candidate["header_groups"] == [{"caption": "FAN", "parameters": ["Tag", "Airflow"]}]
+    assert any("ID" in note for note in candidate["notes"])
+    schedule = import_schedule(catalog, candidate)
+    assert [(g["caption"], g["parameter_names"]) for g in schedule.header_groups] == [("FAN", ["Tag", "Airflow"])]
+

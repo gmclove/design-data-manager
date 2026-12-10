@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-10: Header groups read back from Revit
+- User: the Revit exports didn't capture header grouping. The add-in (C# not compiled on Linux) reads each
+  schedule's groups from its table (`DdmReadHeaderGroups`: the merged caption cells above the heading row,
+  innermost first, each over its first-to-last shown column with hidden ones between) into the sync snapshot and
+  the ExportScheduleWidths file (`header_groups`, same shape as the schedules file). The widths export now reads in
+  a rolled-back transaction, since table cells need one.
+- Review Revit Changes: a Header Groups row (`revit_sync.HEADER_GROUPS`) compares groups by the shown columns
+  they cover; accepting replaces the schedule's own groups (section groups can't change: a problem). Older
+  add-ins send none: not compared.
+- Import Schedules From Revit brings groups over matched columns; a group over a left-out column is noted.
+
 ## 2026-12-10: Sections no longer decide visibility
 - User: a schedule's columns keep their shown/hidden state when it links (or re-applies) a section; the section's
   hidden columns only seed columns the schedule gains. `plan_section` changed; two tests rewritten for the rule.

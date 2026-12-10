@@ -6,6 +6,7 @@ from config.app_paths import get_revit_sync_path
 from revit_parameter_manager import SCHEDULE_FILTER_PARAM, Catalog, normalized_sorting
 from revit_schedule_macro_generator import schedule_specs
 from revit_sync import (
+    HEADER_GROUPS,
     COLUMN_ADDED,
     COLUMN_ORDER,
     COLUMN_REMOVED,
@@ -62,6 +63,8 @@ def sent_from(catalog, role="Finished", name=None):
         "comments": [comment["text"] for comment in spec.get("comments", [])],
         "columns": columns,
         "unavailable": [],
+        # Add-ins from 2026-12-10 read the header groups back.
+        "header_groups": [dict(group) for group in spec["header_groups"]],
     }
 
 
@@ -559,3 +562,48 @@ def test_without_a_last_sync_it_is_a_plain_comparison():
     column(sent, "DDM_Airflow")["heading"] = "AIRFLOW (REVIT)"
     differences = schedule_differences(catalog, file_with(sent))
     assert [(d.kind, d.origin) for d in differences] == [(HEADING, "")]
+
+
+def test_header_groups_changed_in_revit_can_be_accepted():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # In Revit: renamed, and grown over the hidden Notes column too (it still shows over the same two).
+    sent["header_groups"] = [{"caption": "PERF.", "parameters": ["DDM_Airflow", "DDM_Capacity", "DDM_Notes"]}]
+    [difference] = schedule_differences(catalog, file_with(sent))
+    assert (difference.kind, difference.database_value, difference.revit_value) == (
+        HEADER_GROUPS, "PERFORMANCE (2 columns)", "PERF. (2 columns)")
+    applied, problems = apply_differences(catalog, [difference])
+    assert problems == [] and applied
+    assert [(g["caption"], g["parameter_names"]) for g in schedule.header_groups] == [
+        ("PERF.", ["DDM_Airflow", "DDM_Capacity"])]
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # Ungrouped in Revit.
+    sent["header_groups"] = []
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert problems == [] and schedule.header_groups == []
+
+
+def test_an_older_add_in_without_header_groups_compares_none():
+    catalog = make_catalog()
+    catalog.schedules[0].add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    del sent["header_groups"]
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+
+def test_a_section_header_group_changed_in_revit_is_a_problem():
+    catalog = make_catalog()
+    section = catalog.add_section("Perf", ["DDM_Airflow", "DDM_Capacity"], caption="PERFORMANCE")
+    schedule = catalog.schedules[0]
+    schedule.apply_section(section)
+    sent = sent_from(catalog)
+    sent["header_groups"] = []
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert applied == [] and "section" in problems[0]
+    assert [g["caption"] for g in schedule.header_groups] == ["PERFORMANCE"]
+

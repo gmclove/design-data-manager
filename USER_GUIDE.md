@@ -181,7 +181,8 @@ Each import is a new database schedule with:
   and listed in the notes. Add them as parameters first and import again to keep them.
 - the families that are in the database, matched by name.
 - the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
-  they differ from the parameter's default; and its sorting/grouping and itemize setting.
+  they differ from the parameter's default; its sorting/grouping and itemize setting; and its header groups
+  (exports from 2026-12-10 on). A group over a column that's left out isn't imported and is listed in the notes.
 - its Schedule Filter: like every database schedule, it lists the elements whose
   `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
   value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
@@ -447,7 +448,9 @@ Each schedule in the database becomes three Revit schedules:
     - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
       schedule is left out and listed as a problem. Removing or renaming a column updates its level.
     - **Review Revit Changes:** sorting changed in Revit shows as a Sorting/Grouping row; accepting
-      it takes Revit's settings.
+      it takes Revit's settings. Header groups changed in Revit (added, renamed, regrouped or removed)
+      show as a Header Groups row; accepting it makes the schedule's groups Revit's. A group that comes
+      from a section can't be changed this way: change the section. Needs the add-in from 2026-12-10.
   - **View Template:** the name of a schedule view template in the Revit project. It's applied
     to all three schedules after they're built. If the template controls fields or filters, its
     settings win. A name the project doesn't have is listed as a problem.
