@@ -579,6 +579,8 @@ namespace DesignDataManager.Schedules
                     review,
                     schedules = found,
                     unlinked,
+                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
+                    schedule_name_values = DdmScheduleNameValues(doc),
                     // What was last synced, per schedule GUID, for a three-way comparison.
                     synced = tracker.AllSynced().ToDictionary(
                         pair => pair.Key, pair => System.Text.Json.Nodes.JsonNode.Parse(pair.Value)),
@@ -761,6 +763,8 @@ namespace DesignDataManager.Schedules
                     exported_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
                     skipped_database_schedules = skipped,
                     schedules,
+                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
+                    schedule_name_values = DdmScheduleNameValues(doc),
                 }, new JsonSerializerOptions { WriteIndented = true });
                 // Through a temporary file, so the app never reads a half-written one.
                 string temporary = target + ".tmp";
@@ -872,6 +876,33 @@ namespace DesignDataManager.Schedules
                 }
             }
             return (families.ToList(), scheduleNames.ToList());
+        }
+
+        /// <summary>
+        /// Every IPS_GROUP_Schedule_Name value the project's family instances carry (on the
+        /// instance, else its type), with how many elements of each family have it, so the Design
+        /// Data Manager can tell which schedule each family's elements are set up for:
+        /// <c>[{"value", "family", "count"}]</c>, by value then family. Blank values are counted as "".
+        /// </summary>
+        private static List<object> DdmScheduleNameValues(Document doc)
+        {
+            var counts = new SortedDictionary<(string Value, string Family), int>();
+            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                Parameter? parameter = instance.LookupParameter(DdmFilterParameter) ?? instance.Symbol?.LookupParameter(DdmFilterParameter);
+                if (parameter == null)
+                {
+                    continue;
+                }
+                string value = parameter.AsString() ?? "";
+                if (value.Length == 0 && instance.Symbol?.LookupParameter(DdmFilterParameter)?.AsString() is string typeValue)
+                {
+                    value = typeValue;
+                }
+                var key = (value, instance.Symbol?.FamilyName ?? "");
+                counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
+            }
+            return counts.Select(pair => (object)new { value = pair.Key.Value, family = pair.Key.Family, count = pair.Value }).ToList();
         }
 
         /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>

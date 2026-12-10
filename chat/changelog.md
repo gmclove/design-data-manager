@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-10: Schedule-name values in Revit exports
+- User: future Revit exports say which IPS_GROUP_Schedule_Name each family's elements carry. The snapshot the Design
+  Data Manager button sends (`<database>.revit-sync.json`) and the ExportScheduleWidths file get a top-level
+  `schedule_name_values: [{value, family, count}]` over the project's family instances (instance value, else type).
+  Readers ignore it so far; no version bump. Prompted by merging the Makeup Air Unit parts: the AMAT export (version 1)
+  couldn't say which value the AHUs carry. C# not compiled on Linux.
+- Cleanup list for later (user): Text parameters that hold numbers, in the IPS database folder
+  (`cleanup-text-to-number.md`).
+
 ## 2026-12-07: Linker tab with actions
 - User: the Linker table is now a main tab after Families (`LinkerPanel` in `ddm_linker.py`, while the Linker is on),
   replacing the window and the Families button. ID rows open to their elements. It reloads when Revit sends and
