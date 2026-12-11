@@ -1303,4 +1303,9 @@ class ScheduleBuilderWindows:
         ttk.Label(header_controls, text="Header Groups:").pack(side="left", padx=(0, 6))
         ttk.Button(header_controls, text="Group Selected Headers", command=begin_header_group).pack(side="left")
         ttk.Button(header_controls, text="Ungroup Selected Headers", command=ungroup_headers).pack(side="left", padx=(6, 0))
+        ttk.Button(
+            header_controls, text="Header Groups From Revit...",
+            command=lambda: self.open_header_groups_from_revit(
+                schedule, on_applied=lambda: table.set_groups(schedule.header_groups), parent=form),
+        ).pack(side="left", padx=(6, 0))
         self._fit_window(form, group_controls, geometry, margin=24)

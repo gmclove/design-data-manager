@@ -80,6 +80,19 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [x] Workbook mistakes corrected on import (`chat/workbook-fixes.md`).
 - [x] Macro install/build works on any machine (user picks their module; .NET retarget).
 
+## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11: future)
+Streamline Revit import and export at some point: bring every data transfer under one "sync" workflow, instead of
+today's separate paths:
+- the schedules file and the macro (DDM to Revit);
+- Review Revit Changes, through the Design Data Manager button's snapshot;
+- ExportScheduleWidths, with Column Widths From Revit, Import Schedules From Revit and Header Groups From Revit;
+- the Linker table and Linker actions files;
+- the save-then-apply prompt in Revit.
+
+Ideally one export from Revit carries everything (DDM schedules, the project's other schedules, schedule-name values,
+Linker elements), and one review in DDM sorts it into accept, import or ignore. The export gaps below belong to that
+work.
+
 ## Revit-to-DDM export gaps (user, 2026-12-11: saved for later)
 Found 2026-12-10 after header groups were added to both exports. Filters and the view template are the riskiest.
 - Review Revit Changes (the snapshot the Design Data Manager button sends) doesn't pick up:

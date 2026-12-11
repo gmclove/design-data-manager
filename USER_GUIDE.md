@@ -114,6 +114,18 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   Headers** removes the innermost group around them; a group that comes from a section is changed
   in that section instead. To rename a group, click its name once and type over it: Enter or clicking
   away keeps the new name, Escape cancels.
+- **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
+  this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
+  Changes can't compare, such as one built by hand in Revit or a new master.
+  - **Where the groups come from:** the ExportScheduleWidths files, from macros and add-ins built 2026-12-10
+    or later. Older exports have no groups.
+  - **Picking:** the left list shows the exported Revit schedules that have groups, starting on the one
+    whose name is closest. The right list shows what changes.
+  - **What it copies:** Revit's groups replace this schedule's own groups, over the columns this schedule
+    has (matched by shared parameter GUID, then name). A group with none of this schedule's shown columns
+    is skipped, and so is one a section already makes or one that would cut across a section's group.
+    Groups from sections stay.
+  - **Keeping it:** **Copy Header Groups**, then **Apply** in the Builder.
 - **Add Family...** does the same for families not yet in the schedule. Each linked family is a
   row in the table.
 - **Remove Parameter** and **Remove Family** act on the selection and ask first. A removed column

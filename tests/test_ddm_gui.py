@@ -4416,3 +4416,36 @@ def test_schedule_builder_formula_rows_stay_one_line_while_long_values_wrap(monk
         assert all(table.row_heights[index] == table.row_height for index in formula_rows)
     finally:
         root.destroy()
+
+
+def test_header_groups_from_revit_copies_one_revit_schedules_groups_onto_a_schedule(tmp_path):
+    import json
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        first, second = gui.catalog.params[0], gui.catalog.params[1]
+        schedule = gui.catalog.add_schedule("Grouped", field_names=[first.name, second.name])
+        columns = [{"parameter": first.name}, {"parameter": second.name}]
+        schedules = [
+            {"name": "Grouped (MASTER)", "columns": columns,
+             "header_groups": [{"caption": "BOTH", "parameters": [first.name, second.name]}]},
+            {"name": "No Groups", "columns": columns},
+        ]
+        (tmp_path / "Project.widths.json").write_text(json.dumps(
+            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        applied = []
+
+        window = gui.open_header_groups_from_revit(schedule, on_applied=lambda: applied.append(True), folder=tmp_path)
+
+        assert list(window.tree.get_children()) == ["Project: Grouped (MASTER)"]  # only ones with groups
+        assert window.tree.selection() == ("Project: Grouped (MASTER)",)  # closest name picked
+        assert [window.preview.set(item, "caption") for item in window.preview.get_children()] == ["BOTH"]
+        assert window.do_copy()
+        assert [(g["caption"], g["parameter_names"]) for g in schedule.header_groups] == [
+            ("BOTH", [first.name, second.name])]
+        assert applied == [True] and not window.winfo_exists()
+    finally:
+        root.destroy()

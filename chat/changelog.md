@@ -2,6 +2,16 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Header Groups From Revit
+- User: copy header groups made in Revit onto an existing schedule without taking anything else; Review Revit
+  Changes can't compare schedules it doesn't track (the new MAU master, ones built by hand in Revit). Schedule
+  Builder > **Header Groups From Revit...** (`open_header_groups_from_revit` in `ddm_schedule_import.py`) reads the
+  ExportScheduleWidths files; `revit_schedule_import.plan_header_groups` / `apply_header_groups` match columns by
+  GUID then name, replace the schedule's own groups and keep section groups (skipping ones a section makes or that
+  cut across one). A held Builder edit. Chosen over a Revit Helpers macro: the export already carries the groups,
+  and the merge needs the database's rules.
+- Plan: one "sync" workflow for all Revit <-> DDM data, for the future (user).
+
 ## 2026-12-10: Minimize and maximize on every window
 - User: every app window gets the title bar's minimize and maximize buttons. Tk drops them from transient
   windows, so `ddm_windows.owned(window, parent)` replaces all 29 `transient()` calls: not transient, grouped with

@@ -243,3 +243,89 @@ def import_schedule(catalog, candidate, name=None):
     )
     schedule.validate()
     return schedule
+
+
+# --- Header Groups From Revit: one Revit schedule's groups onto an existing schedule ----------
+
+
+def revit_header_group_sources(exports):
+    """The Revit schedules in ``exports`` that have header groups, as ``(key, project, schedule)``."""
+    sources = []
+    for path, data in exports:
+        project = data.get("project") or (path.stem if path is not None else "")
+        if project.endswith(".widths"):
+            project = project[: -len(".widths")]
+        for schedule in data.get("schedules", []):
+            if schedule.get("header_groups"):
+                sources.append((_key(project, schedule.get("name") or ""), project, schedule))
+    return sources
+
+
+def plan_header_groups(catalog, schedule, revit_schedule):
+    """What copying ``revit_schedule``'s header groups onto ``schedule`` would do: ``(groups, skipped)``.
+
+    ``groups`` are ``{"caption", "parameter_names", "note"}``, innermost first. Columns match by shared
+    parameter GUID, then name. A group covers this schedule's columns from the first to the last
+    shown one it has, hidden ones between included. ``skipped`` lists ``(caption, reason)`` for groups
+    with none of this schedule's shown columns, ones a section already makes, and ones that would
+    cut across a section's group.
+    """
+    by_guid = {(param.guid or "").lower(): param for param in catalog.params if param.guid}
+    revit_to_catalog = {}
+    for column in revit_schedule.get("columns", []):
+        found, _how = _match_column(catalog, column, by_guid)
+        if found is not None:
+            revit_to_catalog[column.get("parameter") or ""] = found.name
+    order = [param.name for param in schedule.params]
+    shown = [name for name in order if name not in schedule.hidden_field_names]
+    section_spans = [
+        (group["caption"], set(group["parameter_names"]))
+        for group in schedule.header_groups if group.get("section_guid")
+    ]
+    groups, skipped = [], []
+    for group in revit_schedule.get("header_groups") or []:
+        caption = (group.get("caption") or "").strip()
+        if not caption:
+            continue
+        revit_names = group.get("parameters") or []
+        names = {revit_to_catalog.get(name) for name in revit_names} - {None}
+        covered = [name for name in shown if name in names]
+        if not covered:
+            skipped.append((caption, "none of its columns are shown in this schedule"))
+            continue
+        first, last = order.index(covered[0]), order.index(covered[-1])
+        columns = order[first:last + 1]
+        span = set(columns)
+        shown_span = span & set(shown)
+        if any(caption == section_caption and shown_span == section_names & set(shown)
+               for section_caption, section_names in section_spans):
+            skipped.append((caption, "a section already makes it"))
+            continue
+        crossing = [section_caption for section_caption, section_names in section_spans
+                    if span & section_names and not (span <= section_names or section_names <= span)]
+        if crossing:
+            skipped.append((caption, "it would cut across section group(s) " + ", ".join(crossing)))
+            continue
+        notes = []
+        left_out = [name for name in revit_names if revit_to_catalog.get(name) not in order]
+        if left_out:
+            notes.append("leaves out " + ", ".join(left_out) + " (not in this schedule)")
+        extra = [name for name in shown[shown.index(covered[0]):shown.index(covered[-1]) + 1] if name not in names]
+        if extra:
+            notes.append("also covers " + ", ".join(extra) + " (between its columns here)")
+        groups.append({"caption": caption, "parameter_names": columns, "note": "; ".join(notes)})
+    groups.sort(key=lambda group: len(group["parameter_names"]))
+    return groups, skipped
+
+
+def apply_header_groups(schedule, groups):
+    """Replace ``schedule``'s own header groups with ``groups`` (from ``plan_header_groups``). Groups a
+    section makes stay. Nothing else changes; on a problem, nothing changes at all."""
+    before = [dict(group) for group in schedule.header_groups]
+    schedule.header_groups = [group for group in schedule.header_groups if group.get("section_guid")]
+    try:
+        for group in groups:
+            schedule.add_header_group(group["caption"], group["parameter_names"])
+    except ValueError:
+        schedule.header_groups = before
+        raise

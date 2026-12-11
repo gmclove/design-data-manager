@@ -113,3 +113,68 @@ def test_header_groups_come_across_over_matched_columns(catalog):
     schedule = import_schedule(catalog, candidate)
     assert [(g["caption"], g["parameter_names"]) for g in schedule.header_groups] == [("FAN", ["Tag", "Airflow"])]
 
+
+
+# --- Header Groups From Revit --------------------------------------------------------
+
+
+def grouped_schedule(catalog):
+    for name in ("Flow", "Static", "Volts", "Notes"):
+        catalog.add_param(name, "Text")
+    schedule = catalog.add_schedule("AHU", field_names=["Tag", "Flow", "Static", "Volts", "Notes"])
+    schedule.set_field_hidden("Notes", True)
+    schedule.add_header_group("OLD", ["Flow", "Static"])
+    return schedule
+
+
+def revit_ahu(catalog, header_groups):
+    return {"name": "AHU (MASTER)", "columns": [
+        {"parameter": "Tag"}, {"parameter": "Air Flow", "guid": catalog.get_param("Flow").guid},
+        {"parameter": "Static"}, {"parameter": "Mark"}, {"parameter": "Volts"}, {"parameter": "Notes"}],
+        "header_groups": header_groups}
+
+
+def test_header_groups_from_revit_replace_only_the_schedules_own_groups(catalog):
+    from revit_schedule_import import apply_header_groups, plan_header_groups, revit_header_group_sources
+
+    schedule = grouped_schedule(catalog)
+    before = schedule.to_dict()
+    revit = revit_ahu(catalog, [
+        {"caption": "FAN", "parameters": ["Air Flow", "Static", "Mark"]},   # Mark isn't in this schedule
+        {"caption": "ELEC", "parameters": ["Volts", "Notes"]},             # Notes is hidden here
+        {"caption": "SUPPLY", "parameters": ["Air Flow", "Static", "Mark", "Volts", "Notes"]},
+        {"caption": "OTHER", "parameters": ["Mark"]},
+    ])
+    [(key, project, source)] = revit_header_group_sources([(None, {"project": "AMAT", "schedules": [revit]})])
+    assert key == "AMAT: AHU (MASTER)" and source is revit
+    groups, skipped = plan_header_groups(catalog, schedule, revit)
+    assert [(g["caption"], g["parameter_names"]) for g in groups] == [
+        ("ELEC", ["Volts"]), ("FAN", ["Flow", "Static"]), ("SUPPLY", ["Flow", "Static", "Volts"])]
+    assert "Mark" in groups[1]["note"]
+    assert skipped == [("OTHER", "none of its columns are shown in this schedule")]
+
+    apply_header_groups(schedule, groups)
+    assert [g["caption"] for g in schedule.header_groups] == ["ELEC", "FAN", "SUPPLY"]
+    after = schedule.to_dict()
+    for key in before:
+        if key != "header_groups":
+            assert after[key] == before[key], key   # nothing else changes
+
+
+def test_header_groups_from_revit_leave_section_groups(catalog):
+    from revit_schedule_import import apply_header_groups, plan_header_groups
+
+    schedule = grouped_schedule(catalog)
+    schedule.header_groups = []
+    section = catalog.add_section("Elec", ["Volts", "Notes"], caption="ELEC")
+    schedule.apply_section(section)
+    revit = revit_ahu(catalog, [
+        {"caption": "ELEC", "parameters": ["Volts", "Notes"]},
+        {"caption": "ACROSS", "parameters": ["Static", "Volts"]},
+        {"caption": "FAN", "parameters": ["Air Flow", "Static"]},
+    ])
+    groups, skipped = plan_header_groups(catalog, schedule, revit)
+    assert [g["caption"] for g in groups] == ["FAN"]
+    assert [caption for caption, _reason in skipped] == ["ELEC", "ACROSS"]
+    apply_header_groups(schedule, groups)
+    assert sorted(g["caption"] for g in schedule.header_groups) == ["ELEC", "FAN"]
