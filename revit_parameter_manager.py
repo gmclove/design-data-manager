@@ -2988,6 +2988,95 @@ class Catalog(object):
 				found[fam.name] = info
 		return found
 
+	# --- section edits started from a schedule (user, 2026-12-11) ----------------
+
+	def section_owning(self, section, param_name):
+		"""The section, ``section`` or one inside it at any depth, that lists ``param_name`` itself."""
+		if param_name in section.own_parameter_names:
+			return section
+		for inner in section.included_sections():
+			found = self.section_owning(inner, param_name)
+			if found is not None:
+				return found
+		return None
+
+	def section_of_column(self, schedule, param_name):
+		"""The section ``schedule`` uses that holds its column ``param_name`` (the one listing it
+		itself, inside the linked one), or ``None``."""
+		for section, use in schedule._used_sections():
+			if param_name in section.parameter_names and param_name not in use['excluded']:
+				return self.section_owning(section, param_name)
+		return None
+
+	def set_section_header(self, section, param_name, text):
+		"""Give ``param_name`` the header ``text`` in ``section`` (blank, or the parameter's own
+		header, removes the section's), and update every schedule using it."""
+		texts = dict(section.own_header_texts)
+		text = '' if text is None else str(text).strip()
+		if text and text != self.get_column(param_name).header_text:
+			texts[param_name] = text
+		else:
+			texts.pop(param_name, None)
+		self.update_section(section, header_texts=texts)
+
+	def move_in_section(self, section, param_names, step, shown=None):
+		"""Move ``param_names``, which ``section`` lists itself, one place left (``step`` -1) or right
+		(+1) in the section, and update every schedule using it. ``shown`` are the columns a
+		schedule has: the move passes one of those (or an included section), not a column the
+		schedule leaves out. Returns ``False`` when they're already at that end of the section."""
+		moving = [name for name in param_names if name in section.own_parameter_names]
+		if not moving or len(moving) != len(set(param_names)):
+			raise ValueError("Only columns that section '{}' lists itself can be moved in it.".format(section.name))
+		members = list(section.members)
+		indices = [index for index, member in enumerate(members) if member in moving]
+		ends = (indices[0], indices[-1])
+		edge = ends[0] if step < 0 else ends[1]
+		neighbors = range(edge - 1, -1, -1) if step < 0 else range(edge + 1, len(members))
+		target = next((index for index in neighbors
+					   if members[index] not in moving
+					   and (shown is None or isinstance(members[index], dict) or members[index] in shown)), None)
+		if target is None:
+			return False
+		block = [members[index] for index in indices]
+		rest = [member for member in members if member not in moving]
+		anchor = members[target]
+		position = rest.index(anchor) + (0 if step < 0 else 1)
+		self.update_section(section, members=rest[:position] + block + rest[position:])
+		return True
+
+	def section_group_source(self, section, caption, param_names):
+		"""Where a schedule's header group ``caption`` over ``param_names`` comes from in
+		``section``: ``(section it's in, None)`` for a caption over a whole section, or ``(section,
+		group)`` for one of its own groups. ``(None, None)`` if it isn't found."""
+		names = set(param_names)
+		if section.caption == caption and names <= set(section.parameter_names):
+			return section, None
+		for group in section.header_groups:
+			if group['caption'] == caption and names <= set(group['parameter_names']):
+				return section, group
+		if section.caption is None:
+			for inner in section.included_sections():
+				found = self.section_group_source(inner, caption, param_names)
+				if found[0] is not None:
+					return found
+		return None, None
+
+	def change_section_group(self, section, group, caption):
+		"""Rename a header group in ``section`` (``group`` ``None`` means its caption over all
+		columns), or remove it when ``caption`` is blank, and update every schedule using it."""
+		caption = (caption or '').strip() or None
+		if group is None:
+			self.update_section(section, caption=caption)
+			return
+		groups = []
+		for own in section.header_groups:
+			if own is group:
+				if caption is None:
+					continue
+				own = dict(own, caption=caption)
+			groups.append(dict(own, parameter_names=list(own['parameter_names'])))
+		self.update_section(section, header_groups=groups)
+
 	def schedules_using(self, section):
 		"""The schedules that use ``section``, directly or through a section that includes it."""
 		return [schedule for schedule in self.schedules if schedule.sections_through(section)]

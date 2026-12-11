@@ -346,7 +346,10 @@ def test_the_section_window_looks_like_the_schedule_builder(app):
 	assert table.hidden_names == {'Hertz'}
 	labels = [row['label'] for row in table.rows]
 	assert labels[:4] == ['Included From', 'Name', 'Default Header', 'Default Column Width (in)']
-	assert not any(cell['editable'] for row in table.rows for cell in row['cells'])
+	# The Parameter rows edit the parameters themselves, as in the Schedule Builder (user, 2026-12-11).
+	assert not any(cell['editable'] for cell in table.rows[0]['cells'])
+	assert all(cell['editable'] for cell in table.rows[1]['cells'])
+	assert table.wrap_body
 	table.on_hidden_toggle('Volts')
 	assert window.hidden == {'Hertz', 'Volts'}
 
@@ -580,3 +583,181 @@ def test_clearing_a_header_in_the_builder_goes_back_to_the_sections(app):
 	finish(True)
 	assert fan.header_text_overrides == {'Volts': 'V'}
 	assert table.header_texts['Volts'] == 'V'
+
+
+def open_builder_table(app, name):
+	from ddm_override_table import OverrideTable
+	app._open_detail_window('schedule', name)
+	app.root.update()
+	popup = next(w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel) and name in w.title())
+	stack = [popup]
+	while stack:
+		widget = stack.pop()
+		if isinstance(widget, OverrideTable):
+			return popup, widget
+		stack.extend(widget.winfo_children())
+
+
+def click_header(app, table, name):
+	from types import SimpleNamespace
+	index = table.parameter_names.index(name)
+	click = SimpleNamespace(x=table.column_offsets[index] + 5, y=table.header_top + 10, state=0)
+	table._on_mouse_down(click)
+	table._on_mouse_up(click)
+	app.root.update()
+	return table._cell_editor
+
+
+def test_a_builder_header_edit_on_a_section_column_asks_schedule_or_section(app, monkeypatch):
+	# User, 2026-12-11: a Builder edit to a section's columns asks whether it's for this schedule only.
+	section = app.catalog.add_section('Electrical', ELECTRICAL)
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	asked = []
+	answer = {'value': 'schedule'}
+	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: asked.append(args[3].name) or answer['value'])
+	_popup, table = open_builder_table(app, 'Fan')
+	entry, finish = click_header(app, table, 'Volts')
+	entry.insert(0, 'V')
+	finish(True)
+	assert asked == ['Electrical']
+	assert fan.header_text_overrides == {'Volts': 'V'} and pump.header_text_overrides == {}
+	answer['value'] = 'section'
+	entry, finish = click_header(app, table, 'Volts')
+	entry.delete(0, tk.END)
+	entry.insert(0, 'VOLTAGE')
+	finish(True)
+	assert section.own_header_texts == {'Volts': 'VOLTAGE'}
+	assert fan.header_text_overrides == {'Volts': 'VOLTAGE'} and pump.header_text_overrides == {'Volts': 'VOLTAGE'}
+	answer['value'] = None  # cancel changes nothing
+	entry, finish = click_header(app, table, 'Volts')
+	entry.delete(0, tk.END)
+	entry.insert(0, 'X')
+	finish(True)
+	assert fan.header_text_overrides == {'Volts': 'VOLTAGE'}
+
+
+def test_a_builder_move_inside_a_section_offers_to_reorder_the_section(app, monkeypatch):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: 'section')
+	from types import SimpleNamespace
+	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Hertz'], get_selected_family_names=lambda: [])
+	changed = []
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
+	bar.move(-1)
+	assert changed == [(['Hertz'],)]
+	assert section.members == ['Volts', 'Hertz', 'Phase']
+	assert columns(app, 'Pump')[-3:] == ['Volts', 'Hertz', 'Phase']
+
+
+def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: 'section')
+	popup, table = open_builder_table(app, 'Fan')
+	source, group = popup.section_group(fan.header_groups[0])
+	assert source is section and group is None
+	table.selected_indices = {table.parameter_names.index('Volts')}
+	ungroup = next(w for w in all_widgets(popup) if w.winfo_class() == 'TButton' and w.cget('text') == 'Ungroup Selected Headers')
+	ungroup.invoke()
+	assert section.caption is None
+	assert fan.header_groups == [] and pump.header_groups == []
+
+
+def all_widgets(root):
+	stack, found = [root], []
+	while stack:
+		widget = stack.pop()
+		found.append(widget)
+		stack.extend(widget.winfo_children())
+	return found
+
+
+def test_the_section_window_edits_parameters_swaps_columns_and_renames_groups(app, monkeypatch):
+	section = app.catalog.add_section(
+		'Electrical', ELECTRICAL, caption='ELEC DATA', hidden_parameter_names=['Phase'],
+		header_groups=[{'caption': 'POWER', 'parameter_names': ['Volts', 'Phase']}], header_texts={'Phase': 'PH'})
+	window = app.open_section_window(section)
+	table = window.table()
+	# A Default Header cell edits the parameter.
+	row = next(index for index, row in enumerate(table.rows) if row.get('param_field') == 'header_text')
+	window.edit_cell(row, table.parameter_names.index('Hertz'))
+	entry, finish = window.table()._cell_editor
+	entry.delete(0, tk.END)
+	entry.insert(0, 'HZ')
+	finish(True)
+	assert app.catalog.get_param('Hertz').header_text == 'HZ'
+	# The Name cell swaps the column for another parameter, keeping its place, groups and hidden state.
+	picked = {}
+	monkeypatch.setattr(app, '_pick_names', lambda parent, title, choices, on_pick, *args, **kw: picked.update(
+		on_pick=on_pick, disabled=kw.get('disabled_names')))
+	name_row = next(index for index, row in enumerate(table.rows) if row.get('param_field') == 'name')
+	window.edit_cell(name_row, window.table().parameter_names.index('Phase'))
+	assert picked['disabled'] == set(ELECTRICAL)
+	picked['on_pick'](['Flow'])
+	assert window.names == ['Volts', 'Flow', 'Hertz']
+	assert window.hidden == {'Flow'} and window.headers == {}
+	assert window.table().groups and 'POWER' in [group['caption'] for group in window.table().groups]
+	# One click on a group's caption renames it.
+	group = next(group for group in window.table().groups if group['caption'] == 'POWER')
+	window.rename_group(group)
+	entry, finish = window.table()._cell_editor
+	entry.delete(0, tk.END)
+	entry.insert(0, 'SUPPLY')
+	finish(True)
+	assert [group['caption'] for group in window.table().groups] == ['ELEC DATA', 'SUPPLY']
+	group = next(group for group in window.table().groups if group['caption'] == 'ELEC DATA')
+	window.rename_group(group)
+	entry, finish = window.table()._cell_editor
+	entry.delete(0, tk.END)
+	entry.insert(0, 'ELECTRICAL')
+	finish(True)
+	assert window.caption_var.get() == 'ELECTRICAL'
+
+
+def test_moving_in_the_section_window_keeps_the_view_and_follows_the_column(app):
+	names = [f'P{index:02d}' for index in range(40)]
+	for name in names:
+		app.catalog.add_param(name, 'Text', header_text=name)
+	window = app.open_section_window(app.catalog.add_section('Big', names))
+	app.root.update()
+	window.table().xview_moveto(0.5)
+	app.root.update()
+	window.select(['P25'])
+	window.move(1)
+	app.root.update()
+	assert window.table().xview()[0] == pytest.approx(0.5, abs=0.01)
+	for _ in range(15):
+		window.move(1)
+	app.root.update()
+	table = window.table()
+	index = table.parameter_names.index('P25')
+	left = table.column_offsets[index] - table.canvasx(0)
+	assert table.left <= left and left + table.column_widths[index] <= table.winfo_width() + 1
+
+
+def test_moving_in_the_builder_keeps_the_view_and_follows_the_column(app):
+	names = [f'P{index:02d}' for index in range(40)]
+	for name in names:
+		app.catalog.add_param(name, 'Text', header_text=name)
+	app.catalog.add_schedule('Big', field_names=names)
+	popup, table = open_builder_table(app, 'Big')
+	bar = next(w for w in all_widgets(popup) if hasattr(w, 'move') and hasattr(w, 'add_section'))
+	table.xview_moveto(0.5)
+	app.root.update()
+	table.selected_indices = {25}
+	bar.move(1)
+	app.root.update()
+	assert table.xview()[0] == pytest.approx(0.5, abs=0.01)
+	for _ in range(15):
+		bar.move(1)
+	app.root.update()
+	index = table.parameter_names.index('P25')
+	left = table.column_offsets[index] - table.canvasx(0)
+	assert table.left <= left and left + table.column_widths[index] <= table.winfo_width() + 1

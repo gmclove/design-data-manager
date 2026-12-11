@@ -2,6 +2,23 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: The section window catches up with the Schedule Builder
+- User: the section window didn't wrap text, its Parameter rows were grayed out, and a parameter couldn't be
+  swapped by clicking its name. Now every table window wraps text, except formula rows. The section window's
+  Parameter rows can be edited, its Name cell swaps the column (part of the section draft), and clicking a
+  header group's caption renames it.
+- User: moving a column scrolled the view back to the far left. The section window now keeps its scroll
+  position when it redraws. Both it and the Builder follow a moved column once it leaves the view
+  (`OverrideTable.see_columns`).
+
+## 2026-12-11: The Schedule Builder asks before changing a section
+- User: editing a section's columns in the Builder didn't say whether it reached the section. Header edits
+  on a section column now ask: This Schedule Only, or Update Section, which lists the schedules using it.
+  Moves inside a section and renaming or ungrouping a section's header group, which were refused, now offer
+  to make the change in the section. New `Catalog` helpers: `section_of_column`, `set_section_header`,
+  `move_in_section`, `section_group_source` and `change_section_group`. Fixed the user guide, which said
+  ungrouping a section's group changed the section when the Builder actually refused it.
+
 ## 2026-12-11: Sections can set column headers
 - User: under a section's header group, short headers like `QTY` and `FPI` give enough context. A section now
   has its own headers (`ScheduleSection.own_header_texts`, saved as `header_texts` and in the CSV as

@@ -727,3 +727,52 @@ def test_section_headers_save_and_follow_renames_and_includes(catalog, tmp_path)
 	# Deleting an included section hands its headers to the section that included it.
 	loaded.remove_section('Coil')
 	assert loaded.get_section('Unit').own_header_texts == {'Tag': 'NO.', 'Water_Flow': 'FLOW'}
+
+
+# --- section edits started from a schedule (user, 2026-12-11) -------------
+
+def test_a_schedule_can_change_its_sections_header_for_every_schedule(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], caption='COIL')
+	unit = catalog.add_section('Unit', ['Tag', {'section': coil.guid}])
+	fan = catalog.add_schedule('Fan', field_names=['Notes'])
+	pump = catalog.add_schedule('Pump', field_names=['Notes'])
+	fan.apply_section(unit)
+	pump.apply_section(coil)
+	owner = catalog.section_of_column(fan, 'Flow')
+	assert owner is coil and catalog.section_of_column(fan, 'Notes') is None
+	catalog.set_section_header(owner, 'Flow', 'GPM')
+	assert coil.own_header_texts == {'Flow': 'GPM'}
+	assert fan.header_text_overrides == {'Flow': 'GPM'} and pump.header_text_overrides == {'Flow': 'GPM'}
+	catalog.set_section_header(owner, 'Flow', 'FLOW')  # the parameter's own: no section header
+	assert coil.own_header_texts == {} and fan.header_text_overrides == {}
+
+
+def test_a_schedule_can_reorder_its_section_for_every_schedule(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(electrical)
+	pump.apply_section(electrical, excluded=['Phase'])
+	assert catalog.move_in_section(electrical, ['Hertz'], -1) is True
+	assert electrical.members == ['Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
+	assert columns(fan) == ['Tag', 'Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
+	# A move from Pump, which leaves Phase out, passes a column Pump shows.
+	assert catalog.move_in_section(electrical, ['Hertz'], 1, shown=set(columns(pump))) is True
+	assert electrical.members == ['Volts', 'Phase', 'FLA', 'Hertz', 'MCA']
+	assert catalog.move_in_section(electrical, ['Volts'], -1) is False
+	with pytest.raises(ValueError, match='lists itself'):
+		catalog.move_in_section(electrical, ['Tag'], 1)
+
+
+def test_a_schedule_can_rename_or_remove_its_sections_header_groups(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height', 'Width'], caption='COIL',
+							   header_groups=[{'caption': 'SIZE', 'parameter_names': ['Height', 'Width']}])
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(coil, excluded=['Width'])
+	section, group = catalog.section_group_source(coil, 'SIZE', ['Height'])
+	assert section is coil and group['caption'] == 'SIZE'
+	catalog.change_section_group(section, group, 'DIMENSIONS')
+	assert groups(fan) == {'COIL': ['Flow', 'Height'], 'DIMENSIONS': ['Height']}
+	section, group = catalog.section_group_source(coil, 'COIL', ['Flow', 'Height'])
+	assert group is None
+	catalog.change_section_group(section, None, '')
+	assert groups(fan) == {'DIMENSIONS': ['Height']}

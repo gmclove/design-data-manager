@@ -107,13 +107,14 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   one or several. They go to the right of the selected column (the rightmost one, if several
   are selected), or at the right end with none selected.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
-  so click again to keep moving. A move that would split a header group is refused: select all
-  of the group's columns to move the group.
+  so click again to keep moving. The view stays where it is until a moved column would go out of sight;
+  then it scrolls along with it. A move that would split a header group is refused: select all of the
+  group's columns to move the group.
 - **Group Selected Headers** (above the table, in the Header Groups row) puts a header group over the
   selected columns. **Ungroup Selected
-  Headers** removes the innermost group around them; a group that comes from a section is changed
-  in that section instead. To rename a group, click its name once and type over it: Enter or clicking
-  away keeps the new name, Escape cancels.
+  Headers** removes the innermost group around them. To rename a group, click its name once and type over
+  it: Enter or clicking away keeps the new name, Escape cancels. A group that comes from a section can only
+  change in the section, so DDM asks first (see **Editing a section's columns in the Schedule Builder**).
 - **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
   this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
   Changes can't compare, such as one built by hand in Revit or a new master.
@@ -520,7 +521,16 @@ add a parameter to the Revit project.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
   like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
-  the most of its columns are listed first.
+  the most of its columns are listed first. Long text wraps and rows grow to fit, except formulas, as in
+  every table window.
+- **Editing in the section window,** as in the Schedule Builder:
+  - **Parameter rows:** click a cell to edit the parameter itself, such as its Default Header, Default Column
+    Width or formula. This changes it everywhere, at once.
+  - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
+    groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
+  - **Header group name:** click it once to rename it.
+  - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you save,
+    after the preview.
 - **Start From Schedule...:** builds a section from an existing schedule. Pick a schedule, and the section gets:
   - its columns, in its order (columns the section already has stay where they are),
   - which of them are hidden,
@@ -544,7 +554,17 @@ add a parameter to the Revit project.
   the parameter's, a check lets you go back to the parameter's.
 - **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column, and a label
   names the sections in use. Remove a section's column to leave it out of that schedule; add it back and it
-  returns to its place. A section's columns move only together, and only the section can reorder them.
+  returns to its place. A section's columns move only together.
+- **Editing a section's columns in the Schedule Builder:** when an edit touches a section, DDM says which
+  section it is and which schedules use it, then asks:
+  - **Header text:** **This Schedule Only** gives this schedule its own header. **Update Section** changes the
+    section's header for every schedule using it. Clearing a header doesn't ask: it goes back to the
+    section's header.
+  - **Moving columns inside the section, or renaming or ungrouping one of its header groups:** only the
+    section can change these, so you choose **Update Section** or **Cancel**.
+  - **No question:** hiding or showing a column, and removing one, are for this schedule only.
+  - **Discard:** Update Section changes other schedules too, but it's still one of the Builder's held edits,
+    so Discard undoes it everywhere.
 - **Rules:** a parameter can be in only one section of a schedule. If you don't accept an edit for a schedule,
   it keeps its columns and stops using its section. Deleting a section leaves its columns as ordinary ones,
   and any section including it lists them directly. Adding a section takes over any section inside it that

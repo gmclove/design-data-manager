@@ -723,7 +723,26 @@ class ScheduleBuilderWindows:
             try:
                 moved = self._move_schedule_parameters(schedule.name, names, step)
             except ValueError as exc:
-                messagebox.showwarning("Move Parameters", str(exc), parent=bar)
+                # A move inside one section can only be made in the section: offer that.
+                sections = {self.catalog.section_of_column(schedule, name) for name in names}
+                section = sections.pop() if len(sections) == 1 else None
+                if section is None or not set(names) <= set(section.own_parameter_names):
+                    messagebox.showwarning("Move Parameters", str(exc), parent=bar)
+                    return
+                if self._ask_section_scope(
+                    bar.winfo_toplevel(), "Move Section Columns",
+                    f"These columns are in section '{section.name}', which sets their order. Move them in the "
+                    f"section, for every schedule using it?", section, schedule_only=False,
+                ) != "section":
+                    return
+                result = {}
+
+                def change():
+                    result["moved"] = self.catalog.move_in_section(
+                        section, names, step, shown={param.name for param in schedule.params})
+
+                if self._section_edit(bar, "Move Section Columns", change) and result.get("moved"):
+                    on_change(names)
                 return
             if moved:
                 on_change(names)
@@ -814,6 +833,51 @@ class ScheduleBuilderWindows:
             parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
             other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
         )
+
+    # --- section edits from the Schedule Builder (user, 2026-12-11) ---------------
+
+    def _ask_section_scope(self, parent, title, what, section, schedule_only=True):
+        """Ask whether an edit to a section's columns is for this schedule only or for the section and
+        every schedule using it. Returns "schedule", "section" or ``None`` (cancelled)."""
+        using = [schedule.name for schedule in self.catalog.schedules_using(section)]
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title(title)
+        listed = ", ".join(using[:8]) + (f" and {len(using) - 8} more" if len(using) > 8 else "")
+        message = f"{what}\n\nSection '{section.name}' is used by {len(using)} schedule(s): {listed}."
+        if not schedule_only:
+            message += "\n\nOnly the section can change this."
+        ttk.Label(dialog, text=message, wraplength=520, justify="left").pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(
+            buttons, text=f"Update Section ({len(using)} Schedules)", command=lambda: choose("section"),
+            style="Action.TButton",
+        ).pack(side="right", padx=(0, 6))
+        if schedule_only:
+            ttk.Button(buttons, text="This Schedule Only", command=lambda: choose("schedule")).pack(
+                side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        grab(dialog)
+        dialog.wait_window()
+        return answer["value"]
+
+    def _section_edit(self, parent, title, action):
+        """Run ``action`` (a section change), warning instead if it can't be made. ``True`` if made."""
+        try:
+            action()
+        except ValueError as exc:
+            messagebox.showwarning(title, str(exc), parent=parent)
+            return False
+        self.validate_all()
+        return True
 
     def _swap_schedule_column(self, schedule_name: str, old_name: str, new_name: str):
         self._get_schedule(schedule_name).swap_column(old_name, new_name)
@@ -1033,6 +1097,7 @@ class ScheduleBuilderWindows:
                 selected_names=selected_parameters,
                 format_rows=format_rows(),
             )
+            table.see_columns(selected_parameters)
             edit_buttons.refresh_sections()
 
         def reopen_discarded(name, discarded_geometry):
@@ -1105,6 +1170,30 @@ class ScheduleBuilderWindows:
             def commit(text):
                 if cell_text(text) == current:
                     return
+                section = self.catalog.section_of_column(schedule, parameter_name)
+                # Blank goes back to the section's header in this schedule: nothing to ask.
+                if section is not None and cell_text(text) and \
+                        cell_text(text) != (schedule.section_header_text(parameter_name) or ""):
+                    scope = self._ask_section_scope(
+                        form, "Section Column Header",
+                        f"'{parameter_name}' is in section '{section.name}'. Change its header in this schedule "
+                        f"only, or in the section for every schedule using it?", section)
+                    if scope is None:
+                        return
+                    if scope == "section":
+                        # The schedule follows the section, so its own header goes.
+                        def change():
+                            saved = schedule.header_text_overrides.pop(parameter_name, None)
+                            try:
+                                self.catalog.set_section_header(section, parameter_name, cell_text(text))
+                            except ValueError:
+                                if saved is not None:
+                                    schedule.header_text_overrides[parameter_name] = saved
+                                raise
+                        if self._section_edit(form, "Section Column Header", change):
+                            table.set_header_texts(header_texts())
+                            table.set_rows(rows_builder())
+                        return
                 if not cell_text(text):
                     text = schedule.section_header_text(parameter_name) or ""
                 self._set_schedule_column(
@@ -1176,17 +1265,31 @@ class ScheduleBuilderWindows:
                 renamed = dict(zip(old, new)) if len(old) == len(new) else {}
                 refresh_columns([renamed.get(name, name) for name in table.get_selected_parameter_names()])
 
+        def section_group(group):
+            """``(section, its group or None)`` a schedule header group comes from, or ``(None, None)``."""
+            linked = self.catalog.get_section_by_guid(group["section_guid"])
+            if linked is None:
+                return None, None
+            return self.catalog.section_group_source(linked, group["caption"], group["parameter_names"])
+
+        def rename_section_group(group, caption):
+            section, own = section_group(group)
+            if section is None:
+                return
+            if self._ask_section_scope(
+                form, "Section Header Group",
+                f"Header group '{group['caption']}' comes from section '{section.name}'. Rename it to "
+                f"'{caption}' in the section, for every schedule using it?", section, schedule_only=False,
+            ) != "section":
+                return
+            if self._section_edit(form, "Section Header Group",
+                                  lambda: self.catalog.change_section_group(section, own, caption)):
+                table.set_groups(schedule.header_groups)
+
+        form.section_group = section_group  # for tests
+
         def rename_header_group(group):
             # One click on a header group's caption edits it in place; Enter or clicking away keeps it.
-            if group.get("section_guid"):
-                section = self.catalog.get_section_by_guid(group["section_guid"])
-                messagebox.showinfo(
-                    "Section Header Group",
-                    "Header group '{}' comes from section '{}'; rename it there.".format(
-                        group["caption"], section.name if section is not None else "a section"),
-                    parent=form,
-                )
-                return
             bbox = table.group_bbox(group)
             if bbox is None:
                 return
@@ -1195,6 +1298,9 @@ class ScheduleBuilderWindows:
             def commit(text):
                 caption = text.strip()
                 if not caption or caption == group["caption"]:
+                    return
+                if group.get("section_guid"):
+                    rename_section_group(group, caption)
                     return
                 try:
                     self._rename_schedule_header_group(selected_name, names, caption)
@@ -1232,7 +1338,6 @@ class ScheduleBuilderWindows:
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
-            wrap_body=True,
         )
 
         if view:
@@ -1299,6 +1404,23 @@ class ScheduleBuilderWindows:
             caption_entry.bind("<Return>", lambda _event: save_header_group())
 
         def ungroup_headers():
+            names = set(table.get_selected_parameter_names())
+            around = [group for group in schedule.header_groups if names and names <= set(group["parameter_names"])]
+            innermost = min(around, key=lambda group: (len(group["parameter_names"]), -group["top_row"]), default=None)
+            if innermost is not None and innermost.get("section_guid"):
+                section, own = section_group(innermost)
+                if section is None:
+                    return
+                if self._ask_section_scope(
+                    form, "Section Header Group",
+                    f"Header group '{innermost['caption']}' comes from section '{section.name}'. Remove it from "
+                    f"the section, for every schedule using it?", section, schedule_only=False,
+                ) != "section":
+                    return
+                if self._section_edit(form, "Section Header Group",
+                                      lambda: self.catalog.change_section_group(section, own, None)):
+                    table.set_groups(schedule.header_groups)
+                return
             try:
                 self._remove_schedule_header_group(selected_name, table.get_selected_parameter_names())
             except ValueError as exc:
