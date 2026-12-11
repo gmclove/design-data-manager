@@ -650,6 +650,8 @@ class OverrideTable(tk.Canvas):
 
     def _on_mouse_down(self, event):
         self.finish_cell_edit(commit=True)
+        if not self.winfo_exists():
+            return "break"  # committing the edit redrew the window with a new table (the section window)
         # Keys go to the table, for Ctrl+C and Ctrl+V; an editor opened below takes them instead.
         self.focus_set()
         self.current_cell = self._cell_at(event)

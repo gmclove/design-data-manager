@@ -761,3 +761,17 @@ def test_moving_in_the_builder_keeps_the_view_and_follows_the_column(app):
 	index = table.parameter_names.index('P25')
 	left = table.column_offsets[index] - table.canvasx(0)
 	assert table.left <= left and left + table.column_widths[index] <= table.winfo_width() + 1
+
+
+def test_clicking_away_from_a_header_edit_in_the_section_window_is_safe(app):
+	# Committing the edit redraws the section window with a new table; the click mustn't touch the old one.
+	from types import SimpleNamespace
+	section = app.catalog.add_section('Electrical', ELECTRICAL)
+	window = app.open_section_window(section)
+	window.edit_header('Volts')
+	table = window.table()
+	entry, _finish = table._cell_editor
+	entry.insert(0, 'V')
+	table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 5, y=table.header_top + 10, state=0))
+	assert window.headers == {'Volts': 'V'}
+	assert window.table() is not table

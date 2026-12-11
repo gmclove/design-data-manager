@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Clicking away from a section header edit no longer errors
+- The DDM log showed a Tk error: saving a section window edit by clicking elsewhere redrew the window with a new
+  table, and the click then reached for the old one. `OverrideTable._on_mouse_down` now stops when its table is
+  gone.
+
 ## 2026-12-11: The section window catches up with the Schedule Builder
 - User: the section window didn't wrap text, its Parameter rows were grayed out, and a parameter couldn't be
   swapped by clicking its name. Now every table window wraps text, except formula rows. The section window's
