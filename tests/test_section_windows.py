@@ -531,3 +531,52 @@ def test_linker_tag_set_checkbox_saves_and_sets_linker_roles_on_the_families_tab
 	window.preview()
 	assert section.linker_tag_set is False
 	assert roles()['Pump Copy 2D'] == 'Primary (PUMP)'
+
+
+def test_the_section_window_edits_the_sections_headers(app):
+	# One click on a header edits the section's header (user, 2026-12-11); blank goes back to the parameter's.
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(section)
+	window = app.open_section_window(section)
+	window.edit_header('Volts')
+	entry, finish = window.table()._cell_editor
+	assert entry.placeholder == 'VOLTS'
+	entry.insert(0, 'V')
+	finish(True)
+	assert window.headers == {'Volts': 'V'}
+	assert window.table().header_texts['Volts'] == 'V'
+	preview = window.preview()
+	accept(preview, 'Fan')
+	assert section.own_header_texts == {'Volts': 'V'}
+	assert fan.header_text_overrides == {'Volts': 'V'}
+
+
+def test_clearing_a_header_in_the_builder_goes_back_to_the_sections(app):
+	from types import SimpleNamespace
+	from ddm_override_table import OverrideTable
+	section = app.catalog.add_section('Electrical', ELECTRICAL, header_texts={'Volts': 'V'})
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(section)
+	fan.override_param('Volts', header_text='VOLTAGE')
+	app._open_detail_window('schedule', 'Fan')
+	app.root.update()
+	popup = next(w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel) and 'Fan' in w.title())
+	stack = [popup]
+	while stack:
+		widget = stack.pop()
+		if isinstance(widget, OverrideTable):
+			table = widget
+			break
+		stack.extend(widget.winfo_children())
+	index = table.parameter_names.index('Volts')
+	click = SimpleNamespace(x=table.column_offsets[index] + 5, y=table.header_top + 10, state=0)
+	table._on_mouse_down(click)
+	table._on_mouse_up(click)
+	app.root.update()
+	entry, finish = table._cell_editor
+	assert entry.placeholder == 'V'
+	entry.delete(0, tk.END)
+	finish(True)
+	assert fan.header_text_overrides == {'Volts': 'V'}
+	assert table.header_texts['Volts'] == 'V'

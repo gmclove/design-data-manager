@@ -356,3 +356,10 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   would have shown columns schedules hide on purpose (most data sections hide nothing).
 - **Every window has minimize and maximize** (user, 2026-12-10), so none is transient (Tk removes those buttons
   from transient windows); small prompts and forms may stay fixed size. Use `ddm_windows.owned` for new windows.
+- **Sections can set column headers** (user, 2026-12-11). Under a section's header group a short header is
+  enough (e.g. `QTY` under COOLING COIL), so a section can override the parameter's Default Header for its
+  columns (`ScheduleSection.own_header_texts`). The result is still kept in each schedule's
+  `header_text_overrides`, so nothing downstream needs to know about sections. A schedule header counts as the
+  schedule's own unless it matches the parameter's header or what the section said before. Section edits don't
+  overwrite a schedule's own headers. Saved as `header_texts` within format 6 (format 7 is taken by categories),
+  so an older DDM drops the section's headers when it saves, but keeps the schedules' headers.

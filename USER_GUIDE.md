@@ -504,8 +504,16 @@ A section is a standard block of columns that many schedules share, such as elec
 the section and every schedule using it changes. Sections only change a schedule's columns: they never
 add a parameter to the Revit project.
 
-- **What a section decides:** which columns travel together, their order and their header groups.
-  Headers and widths still come from each parameter, and a schedule can still override a header.
+- **What a section decides:** which columns travel together, their order, their header groups and,
+  optionally, their headers. Widths come from each parameter.
+- **Section headers:** under a header group a short header is often enough, such as `QTY` under
+  `COOLING COIL`. Click a column header in the section window to give the section its own header; leave it
+  blank to use the parameter's Default Header.
+  - Every schedule using the section shows the section's header, and a change to it reaches them all.
+  - A schedule can still have its own header for a column, such as the MAU's `DESCRIPTION`. A change to the
+    section's header doesn't overwrite it. When you link a section, the preview lists those headers; tick one
+    to use the section's header instead.
+  - In the Schedule Builder, clearing a header on a section column goes back to the section's header.
 - **What it doesn't decide:** which columns a schedule shows. A schedule's own columns keep their shown or
   hidden state when it links a section; the section's hidden columns are only the default for columns the
   schedule gains from it.

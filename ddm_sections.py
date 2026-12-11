@@ -35,6 +35,7 @@ def change_summary(change):
         ("Header Groups Replaced", change.replaced), ("Header Groups Trimmed", change.trimmed),
         ("Header Groups Dropped", change.dropped),
         ("Sections It Takes Over", [section.name for section in change.absorbs]),
+        ("Headers Changed", getattr(change, "headers_changed", [])),
     )
     return [f"{label}: {', '.join(names)}" for label, names in parts if names]
 
@@ -126,6 +127,7 @@ class SectionWindows:
                 proposed.name, proposed.members, caption=proposed.caption,
                 hidden_parameter_names=proposed.own_hidden, guid=proposed.guid,
                 header_groups=proposed.header_groups, linker_tag_set=proposed.linker_tag_set,
+                header_texts=proposed.own_header_texts,
             )
         else:
             self.catalog.commit_section_update(section, proposed, kept, clear_headers)
@@ -159,6 +161,8 @@ class SectionWindows:
         window.geometry(geometry)
         members = list(section.members) if section else []
         hidden = set(section.own_hidden) if section else set()
+        # The section's own column headers, in place of the parameters' (user, 2026-12-11).
+        headers = dict(section.own_header_texts) if section else {}
 
         def member_id(member):
             return f"section:{member['section']}" if isinstance(member, dict) else member
@@ -198,7 +202,7 @@ class SectionWindows:
 
         # Left: the section's columns, laid out like the Schedule Builder.
         left = ttk.LabelFrame(
-            panes, text="Columns, in Order (click headers to select them; click Hidden Column to hide one)",
+            panes, text="Columns, in Order (click a header to select it and edit the section's header; click Hidden Column to hide one)",
         )
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
         left_buttons = ttk.Frame(left)
@@ -225,13 +229,16 @@ class SectionWindows:
                         found[name] = included.name
             return found
 
+        def own_headers():
+            return {name: text for name, text in headers.items() if name in members}
+
         def draft():
             """The section as it stands in the window, or ``None`` while it can't be built."""
             try:
                 drafted = ScheduleSection(
                     name_var.get().strip() or "Section", list(members), caption=caption_var.get().strip() or None,
                     hidden_parameter_names=set(hidden), header_groups=own_groups,
-                    guid=section.guid if section else None,
+                    guid=section.guid if section else None, header_texts=own_headers(),
                 )
             except ValueError:
                 return None
@@ -254,9 +261,43 @@ class SectionWindows:
                     picked.append(member)
             return picked
 
-        def header_text(name):
+        def parameter_header(name):
             column = self.catalog.get_column(name)
             return column.header_text if column is not None else name
+
+        def inherited_header(name):
+            """The header without this section's own: an included section's, else the parameter's."""
+            for member in members:
+                if isinstance(member, dict):
+                    included = self.catalog.get_section_by_guid(member["section"])
+                    if name in included.header_texts:
+                        return included.header_texts[name]
+            return parameter_header(name)
+
+        def header_text(name):
+            return headers.get(name) if name in members and headers.get(name) else inherited_header(name)
+
+        def edit_header(name):
+            # One click on a header edits the section's header in place; blank goes back to the
+            # parameter's (or an included section's).
+            table = view["table"]
+            if name not in members:
+                found = origins().get(name)
+                messagebox.showinfo(
+                    "Section Header", f"'{name}' comes from section '{found}'; set its header there.", parent=window)
+                return
+            index = resolved_names().index(name)
+
+            def commit(text):
+                text = text.strip()
+                if text and text != inherited_header(name):
+                    headers[name] = text
+                else:
+                    headers.pop(name, None)
+                render_columns()
+
+            table.start_cell_edit(-1, index, headers.get(name, ""), commit, placeholder=inherited_header(name),
+                                  bbox=table.header_cell_bbox(index))
 
         def column_width(name):
             column = self.catalog.get_column(name)
@@ -296,6 +337,7 @@ class SectionWindows:
                 table_box, names, rows,
                 header_texts={name: header_text(name) for name in names},
                 groups=groups,
+                on_header_click=edit_header,
                 hidden_names=drafted.hidden_parameter_names if drafted is not None else set(hidden),
                 on_hidden_toggle=toggle_hidden_column,
                 grid_column_widths=[column_width(name) for name in names],
@@ -544,7 +586,7 @@ class SectionWindows:
                 name=name_var.get(), members=list(members), caption=caption_var.get().strip() or None,
                 hidden_parameter_names=set(hidden),
                 header_groups=[dict(group, parameter_names=list(group["parameter_names"])) for group in own_groups],
-                linker_tag_set=linker_var.get(),
+                linker_tag_set=linker_var.get(), header_texts=own_headers(),
             )
             if section is not None:
                 return section.edited(**changes)
@@ -600,6 +642,7 @@ class SectionWindows:
         window.name_var, window.caption_var = name_var, caption_var
         window.linker_var = linker_var
         window.names, window.hidden = members, hidden
+        window.headers, window.edit_header = headers, edit_header
         window.schedule_vars = schedule_vars
         window.only_existing_var = only_existing_var
         window.preview, window.delete = preview, delete
@@ -725,12 +768,13 @@ class SectionWindows:
                 cell(row_number, 1, "\n".join(summary), foreground="#4b5563", columnspan=2)
                 row_number += 1
             for name, local, standard in change.local_headers:
+                source = "Section's" if name in getattr(change, "section_headers", {}) else "Parameter's"
                 header_var = tk.BooleanVar(window, value=False)
                 header_vars.append((row, name, header_var))
                 tk.Checkbutton(
                     grid, variable=header_var, background="#fef3c7", activebackground="#fef3c7", font=_BODY_FONT,
-                    anchor="w", text=f"Use the Parameter's Header for {name}: this schedule shows '{local}', "
-                    f"the parameter says '{standard or ''}'",
+                    anchor="w", text=f"Use the {source} Header for {name}: this schedule shows '{local}', "
+                    f"the {source[:-2].lower()} says '{standard or ''}'",
                 ).grid(row=row_number, column=1, columnspan=2, sticky="ew", padx=1, pady=1)
                 row_number += 1
         if problems:

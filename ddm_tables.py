@@ -55,7 +55,7 @@ CSV_COLUMNS = [
     "header_text_override", "grid_column_width_override", "unit_format_override", "hidden", "override_entry",
     "schedule_filter", "itemize", "sorting", "view_template", "schedule_guid", "caption",
     "parameter_names", "top_row", "bottom_row", "hidden_parameter_names", "parts", "header_groups",
-    "linker_tag_set", "linker_role_setting",
+    "linker_tag_set", "linker_role_setting", "section_header_texts",
 ] + PARAM_TERM_COLUMNS
 _CSV_RECORD_TYPES = {
     "parameter": "params",
@@ -184,6 +184,7 @@ def _load_sections(catalog, rows, issues):
                 catalog=catalog,
                 header_groups=_json_names(row.get("header_groups"), f"section '{name}'"),
                 linker_tag_set=bool(text(row.get("linker_tag_set"))) and parse_bool(row.get("linker_tag_set")),
+                header_texts=json.loads(text(row.get("section_header_texts")) or "{}"),
             )
         except ValueError as exc:
             issues.append(f"Section '{name}': {exc} Skipped.")
@@ -638,6 +639,8 @@ def write_database_csv(catalog, csv_path):
             "hidden_parameter_names": json.dumps(section.to_dict()["hidden_parameter_names"]),
             "header_groups": json.dumps(section.to_dict()["header_groups"]) if section.header_groups else "",
             "linker_tag_set": "true" if section.linker_tag_set else "",
+            "section_header_texts": (
+                json.dumps(section.to_dict()["header_texts"]) if section.own_header_texts else ""),
         })
     for combined in catalog.combined_params:
         records.append({

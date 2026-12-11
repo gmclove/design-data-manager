@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Sections can set column headers
+- User: under a section's header group, short headers like `QTY` and `FPI` give enough context. A section now
+  has its own headers (`ScheduleSection.own_header_texts`, saved as `header_texts` and in the CSV as
+  `section_header_texts`). Linking writes them into the schedule's header overrides, a change to the section
+  reaches every schedule still showing its old header, and a schedule's own header is kept and listed in the
+  preview. The section window edits a header with one click on it. In the Builder, clearing a section
+  column's header goes back to the section's header.
+
 ## 2026-12-11: Default Header bold updates when a header is cleared
 - User: clearing a schedule column header didn't bold the Default Header until something else redrew. The header
   edit now redraws the rows too, as a width edit already did.

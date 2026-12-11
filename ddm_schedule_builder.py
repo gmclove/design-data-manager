@@ -1099,15 +1099,20 @@ class ScheduleBuilderWindows:
             current = schedule.header_text_overrides.get(parameter_name, "")
             width_override = schedule.grid_column_width_overrides.get(parameter_name)
 
+            # A section's header stands in for the parameter's (blank goes back to it).
+            standard = schedule.section_header_text(parameter_name) or column_parameter(parameter_name).header_text
+
             def commit(text):
                 if cell_text(text) == current:
                     return
+                if not cell_text(text):
+                    text = schedule.section_header_text(parameter_name) or ""
                 self._set_schedule_column(
                     selected_name, parameter_name, text, "" if width_override is None else f"{width_override:g}")
                 table.set_header_texts(header_texts())
                 table.set_rows(rows_builder())  # the Default Header's bold follows the override
 
-            table.start_cell_edit(-1, index, current, commit, placeholder=column_parameter(parameter_name).header_text,
+            table.start_cell_edit(-1, index, current, commit, placeholder=standard,
                                   bbox=table.header_cell_bbox(index))
 
         def format_rows():

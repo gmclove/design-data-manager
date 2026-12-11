@@ -1082,7 +1082,9 @@ class ScheduleSection(object):
 	Schedules link to a section, and their own columns, header groups and hidden columns hold
 	the result, so nothing downstream needs to know sections exist. Changing a section changes
 	every schedule that uses it. A section decides which columns travel together, their order,
-	their caption and which are hidden; headers and widths still come from the parameters.
+	their caption and which are hidden. Headers come from the parameters unless the section sets
+	its own (user, 2026-12-11: under a header group a short header is enough, e.g. "QTY" under
+	COOLING COIL); widths always come from the parameters.
 
 	``members`` are the section's contents, in order: parameter names and other sections, so
 	Pump can include Electric Motor, which includes Electrical Data. ``parameter_names`` is the
@@ -1090,7 +1092,7 @@ class ScheduleSection(object):
 	"""
 
 	def __init__(self, name, members=(), caption=None, hidden_parameter_names=(), guid=None, catalog=None,
-				 header_groups=(), linker_tag_set=False):
+				 header_groups=(), linker_tag_set=False, header_texts=None):
 		self.catalog = None
 		# Its parameters are tag values: Revit copies them from a primary to its linked elements.
 		self.linker_tag_set = bool(linker_tag_set)
@@ -1113,6 +1115,16 @@ class ScheduleSection(object):
 		strays = sorted(self.own_hidden - set(own))
 		if strays:
 			raise ValueError("Section '{}' hides a parameter it doesn't list: {}".format(self.name, ', '.join(strays)))
+		# Column headers for its own columns, in place of the parameters' (``{parameter: text}``).
+		self.own_header_texts = {}
+		for param_name, text in (header_texts or {}).items():
+			param_name, text = _clean_name(param_name), _clean_optional(text)
+			if text:
+				self.own_header_texts[param_name] = text
+		strays = sorted(set(self.own_header_texts) - set(own))
+		if strays:
+			raise ValueError("Section '{}' has a header for a parameter it doesn't list: {}".format(
+				self.name, ', '.join(strays)))
 		if catalog is not None:
 			catalog._register_section(self)
 
@@ -1181,6 +1193,15 @@ class ScheduleSection(object):
 			hidden |= section.hidden_parameter_names
 		return hidden
 
+	@property
+	def header_texts(self):
+		"""``{parameter: header}`` for every column with a section header, included sections' too."""
+		texts = {}
+		for section in self.included_sections():
+			texts.update(section.header_texts)
+		texts.update(self.own_header_texts)
+		return texts
+
 	def bands(self):
 		"""``(caption, columns)`` for each header group, outermost first. The outermost caption wins:
 		a section with a caption covers everything inside it, so its included sections' header groups
@@ -1229,7 +1250,7 @@ class ScheduleSection(object):
 		fields = dict(
 			name=self.name, members=self.members, caption=self.caption,
 			hidden_parameter_names=self.own_hidden, guid=self.guid, header_groups=self.header_groups,
-			linker_tag_set=self.linker_tag_set,
+			linker_tag_set=self.linker_tag_set, header_texts=self.own_header_texts,
 		)
 		fields.update(changes)
 		proposed = ScheduleSection(**fields)
@@ -1250,6 +1271,11 @@ class ScheduleSection(object):
 				for group in self.header_groups
 			],
 			'linker_tag_set': self.linker_tag_set,
+			# Added within format 6 (2026-12-11); a file without it has no section headers.
+			'header_texts': {
+				param_name: self.own_header_texts[param_name]
+				for param_name in self.own_parameter_names if param_name in self.own_header_texts
+			},
 		}
 
 	@classmethod
@@ -1263,6 +1289,7 @@ class ScheduleSection(object):
 			catalog=catalog,
 			header_groups=data.get('header_groups', []),
 			linker_tag_set=bool(data.get('linker_tag_set', False)),
+			header_texts=data.get('header_texts') or {},
 		)
 
 
@@ -1289,6 +1316,7 @@ class SectionChange(object):
 		return bool(
 			self.added or self.moved or self.removed or self.hidden_now or self.shown_now
 			or self.replaced or self.trimmed or self.dropped or self.caption_changed or self.absorbs
+			or getattr(self, 'headers_changed', None)
 		)
 
 
@@ -1812,6 +1840,15 @@ class Schedule(object):
 	def _section_groups(self, section_guid):
 		return [group for group in self.header_groups if group.get('section_guid') == section_guid]
 
+	def section_header_text(self, param_name):
+		"""The header a section this schedule uses gives ``param_name``, or ``None``."""
+		for section, use in self._used_sections():
+			if param_name in section.parameter_names and param_name not in use['excluded']:
+				text = section.header_texts.get(param_name)
+				if text:
+					return text
+		return None
+
 	def sections_through(self, section):
 		"""The sections used here that are ``section`` or include it."""
 		return [
@@ -1852,14 +1889,18 @@ class Schedule(object):
 				for caption, names in bands:
 					self.add_header_group(caption, names, section_guid=section.guid)
 
-	def plan_section(self, section, excluded=None, after=None, previous=None):
+	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None):
 		"""Work out what applying ``section`` would do here, changing nothing.
 
 		``excluded`` lists the section's columns this schedule leaves out; by default, what it
 		leaves out already. The block goes where its first column already is, otherwise after
 		column ``after`` or at the end. A section used here that ``section`` includes is absorbed
-		into it. ``previous`` is the section's columns before an edit, when they've changed.
-		Raises ``ValueError`` if it can't be applied.
+		into it. ``previous`` is the section's columns before an edit, when they've changed, and
+		``previous_headers`` its headers then. Raises ``ValueError`` if it can't be applied.
+
+		Headers: a column shows the section's header (or, with none, the parameter's) unless this
+		schedule has its own. A schedule header that is the parameter's, or what the section said
+		before, isn't its own: it follows the section.
 		"""
 		if self.catalog is None:
 			raise ValueError('A schedule needs a catalog to use a section.')
@@ -1888,9 +1929,14 @@ class Schedule(object):
 				raise ValueError("Schedule '{}' already has {} in section '{}'.".format(
 					self.name, ', '.join(sorted(shared)), other.name))
 
+		linked = self.catalog.get_section_by_guid(section.guid) if use else None
 		if previous is None:
-			linked = self.catalog.get_section_by_guid(section.guid) if use else None
 			previous = set(linked.parameter_names) if linked is not None else set()
+		if previous_headers is None:
+			previous_headers = dict(linked.header_texts) if linked is not None else {}
+		for other in absorbs:
+			for name, text in other.header_texts.items():
+				previous_headers.setdefault(name, text)
 		removed = [name for name in current if name in previous and name not in block]
 		others = [name for name in current if name not in removed and name not in block]
 		first = next((name for name in current if name in block), None)
@@ -1938,11 +1984,17 @@ class Schedule(object):
 		kept = [name for name in current if name in order]
 		new_kept = [name for name in order if name in current]
 		local_headers = []
+		header_texts = {}
+		section_headers = section.header_texts
 		for name in block:
 			local = self.header_text_overrides.get(name)
 			param = self.catalog.get_column(name)
-			if local is not None and local != param.header_text:
-				local_headers.append((name, local, param.header_text))
+			standard = section_headers.get(name) or param.header_text
+			if local is None or local in (param.header_text, previous_headers.get(name), standard):
+				header_texts[name] = section_headers.get(name)
+			else:
+				header_texts[name] = local
+				local_headers.append((name, local, standard))
 		return SectionChange(
 			self, section,
 			order=order,
@@ -1966,6 +2018,11 @@ class Schedule(object):
 			captions=captions,
 			absorbs=absorbs,
 			local_headers=local_headers,
+			header_texts=header_texts,
+			section_headers={name: section_headers[name] for name in block if name in section_headers},
+			headers_changed=[
+				name for name in block if (header_texts.get(name) or None) != self.header_text_overrides.get(name)
+			],
 		)
 
 	def _check_section_blocks_except(self, section, order):
@@ -1988,8 +2045,17 @@ class Schedule(object):
 			family_name: param_overrides
 			for family_name, param_overrides in self.family_overrides.items() if param_overrides
 		}
+		section_headers = getattr(change, 'section_headers', {})
+		for name, text in getattr(change, 'header_texts', {}).items():
+			if name in clear_headers:
+				text = section_headers.get(name)
+			if text:
+				self.header_text_overrides[name] = text
+			else:
+				self.header_text_overrides.pop(name, None)
 		for name in clear_headers:
-			self.header_text_overrides.pop(name, None)
+			if name not in getattr(change, 'header_texts', {}):
+				self.header_text_overrides.pop(name, None)
 		self.field_names = list(change.order)
 		self.header_groups = [dict(group, parameter_names=list(group['parameter_names'])) for group in change.header_groups]
 		self.hidden_field_names = set(change.hidden)
@@ -2955,6 +3021,7 @@ class Catalog(object):
 		``change.section`` says which that is. Changes nothing."""
 		self._check_section_name_free(proposed.name, ignore=section)
 		previous = {other.guid: set(other.parameter_names) for other in self.sections}
+		previous_headers = {other.guid: dict(other.header_texts) for other in self.sections}
 		changes = []
 		with self.proposing(proposed):
 			self._check_section_definition(proposed)
@@ -2962,7 +3029,8 @@ class Catalog(object):
 				self._check_section_definition(other)
 			for schedule in self.schedules:
 				for used in schedule.sections_through(section):
-					changes.append(schedule.plan_section(used, previous=previous[used.guid]))
+					changes.append(schedule.plan_section(
+						used, previous=previous[used.guid], previous_headers=previous_headers[used.guid]))
 		return changes
 
 	def commit_section_update(self, section, proposed, changes, clear_headers=None):
@@ -2981,6 +3049,7 @@ class Catalog(object):
 		section.own_hidden = set(proposed.own_hidden)
 		section.header_groups = [dict(group, parameter_names=list(group['parameter_names'])) for group in proposed.header_groups]
 		section.linker_tag_set = proposed.linker_tag_set
+		section.own_header_texts = dict(proposed.own_header_texts)
 		for change in changes:
 			change.schedule.apply_section_change(change, (clear_headers or {}).get(change.schedule.name, ()))
 
@@ -3004,6 +3073,8 @@ class Catalog(object):
 				if member == {'section': section.guid}:
 					members.extend(section.members)
 					other.own_hidden |= section.own_hidden
+					for param_name, text in section.own_header_texts.items():
+						other.own_header_texts.setdefault(param_name, text)
 					if not other.caption:
 						other.header_groups.extend(
 							{'caption': caption, 'parameter_names': list(columns)}
@@ -3126,6 +3197,7 @@ class Catalog(object):
 			if name in section.members:
 				section.members.remove(name)
 				section.own_hidden.discard(name)
+				section.own_header_texts.pop(name, None)
 			for group in section.header_groups:
 				if name in group['parameter_names']:
 					group['parameter_names'].remove(name)
@@ -3357,6 +3429,8 @@ class Catalog(object):
 			if old_name in section.own_hidden:
 				section.own_hidden.discard(old_name)
 				section.own_hidden.add(new_name)
+			if old_name in section.own_header_texts:
+				section.own_header_texts[new_name] = section.own_header_texts.pop(old_name)
 		known_names = self.known_names() | {old_name}
 		for param in self.params:
 			if param.formula:

@@ -396,7 +396,8 @@ def test_a_use_of_an_unknown_section_is_refused(catalog):
 
 
 def test_sections_survive_the_csv(catalog, electrical, tmp_path):
-	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'])
+	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'],
+								header_texts={'Notes': 'REMARKS'})
 	fan = catalog.add_schedule('Fan', field_names=['Tag'])
 	fan.apply_section(electrical, excluded=['MCA'])
 	fan.apply_section(admin)
@@ -670,3 +671,59 @@ def test_ungroup_refuses_a_group_from_a_section(catalog, electrical):
 	with pytest.raises(ValueError, match="section 'Electrical'"):
 		schedule.remove_header_group(['Volts'])
 	assert groups(schedule) == {'ELEC DATA': ELECTRICAL}
+
+
+# --- section headers (user, 2026-12-11) -----------------------------------
+
+def test_a_section_header_shows_in_every_schedule_that_uses_it(catalog):
+	# Under a header group a short header is enough, so the section can set one in place of the parameter's.
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], caption='COOLING COIL', header_texts={'Flow': 'FLOW'})
+	assert coil.header_texts == {'Flow': 'FLOW'}
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(coil)
+	assert fan.header_text_overrides == {'Flow': 'FLOW'}
+	assert fan.section_header_text('Flow') == 'FLOW' and fan.section_header_text('Height') is None
+	with pytest.raises(ValueError, match="doesn't list"):
+		catalog.add_section('Stray', ['Volts'], header_texts={'Tag': 'T'})
+
+
+def test_a_schedule_keeps_its_own_header_and_can_take_the_sections(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Height'])
+	fan.override_param('Flow', header_text='DESIGN FLOW')
+	fan.override_param('Height', header_text='HEIGHT')  # the parameter's own: not the schedule's
+	change = fan.plan_section(coil)
+	assert change.local_headers == [('Flow', 'DESIGN FLOW', 'FLOW')]
+	fan.apply_section_change(change)
+	assert fan.header_text_overrides == {'Flow': 'DESIGN FLOW'}
+	fan.apply_section_change(fan.plan_section(coil), clear_headers=['Flow'])
+	assert fan.header_text_overrides == {'Flow': 'FLOW'}
+
+
+def test_changing_a_section_header_reaches_its_schedules_but_not_their_own_headers(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(coil)
+	pump.apply_section(coil)
+	pump.override_param('Flow', header_text='PUMP FLOW')
+	catalog.update_section(coil, header_texts={'Flow': 'GPM', 'Height': 'HT.'})
+	assert fan.header_text_overrides == {'Flow': 'GPM', 'Height': 'HT.'}
+	assert pump.header_text_overrides == {'Flow': 'PUMP FLOW', 'Height': 'HT.'}
+	catalog.update_section(coil, header_texts={})
+	assert fan.header_text_overrides == {}
+
+
+def test_section_headers_save_and_follow_renames_and_includes(catalog, tmp_path):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	unit = catalog.add_section('Unit', ['Tag', {'section': coil.guid}], header_texts={'Tag': 'NO.'})
+	assert unit.header_texts == {'Flow': 'FLOW', 'Tag': 'NO.'}
+	catalog.rename_param('Flow', 'Water_Flow')
+	assert coil.own_header_texts == {'Water_Flow': 'FLOW'}
+	path = tmp_path / 'db.ddm.json'
+	catalog.save(path)
+	loaded, _ = Catalog.load(path)
+	assert loaded.get_section('Coil').own_header_texts == {'Water_Flow': 'FLOW'}
+	# Deleting an included section hands its headers to the section that included it.
+	loaded.remove_section('Coil')
+	assert loaded.get_section('Unit').own_header_texts == {'Tag': 'NO.', 'Water_Flow': 'FLOW'}
