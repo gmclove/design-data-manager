@@ -11,20 +11,76 @@ from ddm_dropdown import SearchableCombobox
 from table_view import DEFAULT_TABLE_VIEW
 
 
+# Text widths, measured once: Tk's font measuring takes about 1 ms a call on some desktops (Linux on
+# Wayland), and a big schedule wraps the same words tens of thousands of times (user, 2026-12-11: the
+# Schedule Builder took over a minute to open the Makeup Air Unit master). Keyed by the font's actual
+# family, size and style, so every table shares it; the tables never change a font's size.
+_FONT_KEYS = {}
+_WIDTHS = {}
+_LINESPACES = {}
+_CACHE_LIMIT = 500000
+
+
+def _font_key(font):
+    if not isinstance(font, tkfont.Font):
+        return ("object", id(font))  # a stand-in font (tests): measured as itself
+    name = str(font)
+    key = _FONT_KEYS.get(name)
+    if key is None:
+        key = tuple(sorted(font.actual().items()))
+        _FONT_KEYS[name] = key
+    return key
+
+
+def text_width(font, text):
+    """About ``font.measure(text)``: the sum of its characters' widths, each measured once per font.
+    Ignores kerning (a pixel or so), which only matters for where a line wraps."""
+    font_key = _font_key(font)
+    width = 0
+    for character in str(text):
+        key = (font_key, character)
+        character_width = _WIDTHS.get(key)
+        if character_width is None:
+            if len(_WIDTHS) > _CACHE_LIMIT:
+                _WIDTHS.clear()
+            character_width = font.measure(character)
+            _WIDTHS[key] = character_width
+        width += character_width
+    return width
+
+
+def font_line_height(font):
+    """``font.metrics("linespace")``, remembered."""
+    key = _font_key(font)
+    height = _LINESPACES.get(key)
+    if height is None:
+        height = font.metrics("linespace")
+        _LINESPACES[key] = height
+    return height
+
+
+def _longest_fitting_prefix(text, max_width, font, suffix=""):
+    """The length of the longest start of ``text`` that (with ``suffix``) fits ``max_width``: a
+    binary search, since a longer start is never narrower."""
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if text_width(font, text[:middle] + suffix) <= max_width:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
 def _wrap_text_segment(text, max_width, font):
     remaining = str(text)
     lines = []
     while remaining:
-        if font.measure(remaining) <= max_width:
+        if text_width(font, remaining) <= max_width:
             lines.append(remaining)
             break
 
-        end = 0
-        for index in range(1, len(remaining) + 1):
-            if font.measure(remaining[:index]) > max_width:
-                break
-            end = index
-        end = max(1, end)
+        end = max(1, _longest_fitting_prefix(remaining, max_width, font))
 
         break_at = max(
             remaining.rfind(" ", 0, end),
@@ -701,7 +757,7 @@ class OverrideTable(tk.Canvas):
                 self._wrapped_header_text(name, max(1, self.column_widths[index] - 14))
                 for index, name in enumerate(self.parameter_names)
             ]
-            line_height = self.header_font.metrics("linespace")
+            line_height = font_line_height(self.header_font)
             self.header_height = max(58, max(len(lines) for lines in wrapped_headers) * line_height + 20)
         else:
             wrapped_headers = []
@@ -730,7 +786,7 @@ class OverrideTable(tk.Canvas):
         for row in self.rows:
             height = self.row_height
             if self.wrap_body and row.get("wrap", True):
-                line_height = self.body_font.metrics("linespace")
+                line_height = font_line_height(self.body_font)
                 line_count = len(self._wrap_body_text(
                     row.get("label", ""), self.label_width - 12, self.label_font,
                 ))
@@ -740,7 +796,7 @@ class OverrideTable(tk.Canvas):
                     font = self.body_bold_font if cell.get("bold") else self.body_font
                     wrapped = self._wrap_body_text(cell["text"], self.column_widths[index] - 12, font)
                     line_count = max(line_count, len(wrapped))
-                    line_height = max(line_height, font.metrics("linespace"))
+                    line_height = max(line_height, font_line_height(font))
                 height = max(height, line_count * line_height + 8)
             self.row_offsets.append(offset)
             self.row_heights.append(height)
@@ -1058,11 +1114,9 @@ class OverrideTable(tk.Canvas):
     def _fit_text(self, text: str, max_width: int, font=None) -> str:
         """``text`` on one line, cut short with an ellipsis if it is wider than ``max_width``."""
         font = font or self.body_font
-        if font.measure(text) <= max_width:
+        if text_width(font, text) <= max_width:
             return text
-        while text and font.measure(text + "…") > max_width:
-            text = text[:-1]
-        return text + "…"
+        return text[:_longest_fitting_prefix(text, max_width, font, "…")] + "…"
 
 
 class PlaceholderEntry(ttk.Entry):

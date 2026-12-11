@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Schedule Builder fast on big schedules
+- User: the Builder took over a minute to open the Makeup Air Unit master (160 columns) and froze on every click.
+  Profiled: 80 of 94 s were 82,648 `Font.measure` calls (about 1 ms each on Linux/Wayland) from wrapping headers
+  and cells, and every click redraws the grid. `ddm_override_table.text_width` now sums per-character widths,
+  each measured once per font (kerning ignored: a pixel or so, only where lines wrap); line breaks are found by
+  binary search; `font_line_height` is cached. Opening the MAU: 94 s -> 3 s; a click's redraw: ~23 s -> 0.26 s.
+
 ## 2026-12-11: New windows open in front again
 - User: the Schedule Builder didn't show. Since windows stopped being transient (for minimize/maximize), GNOME on
   Wayland opened them behind the app. `ddm_windows.owned` now puts a new window on top for a moment when it first
