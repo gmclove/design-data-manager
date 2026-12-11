@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: New windows open in front again
+- User: the Schedule Builder didn't show. Since windows stopped being transient (for minimize/maximize), GNOME on
+  Wayland opened them behind the app. `ddm_windows.owned` now puts a new window on top for a moment when it first
+  shows and gives it the focus. The binding has to come before `lift()`, which shows an unshown window at once.
+
 ## 2026-12-11: Header Groups From Revit
 - User: copy header groups made in Revit onto an existing schedule without taking anything else; Review Revit
   Changes can't compare schedules it doesn't track (the new MAU master, ones built by hand in Revit). Schedule

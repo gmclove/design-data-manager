@@ -31,5 +31,23 @@ def owned(window, parent, fixed_size=False):
         window.group(parent.winfo_toplevel())
     except tk.TclError:
         pass
+
+    # A transient window always opened in front of the app; an ordinary one may open behind it (GNOME
+    # won't raise a new window over the one in use). So when it first shows, put it on top for a moment
+    # and give it the focus.
+    def bring_forward(event):
+        if event.widget is not window:
+            return  # a widget inside it showing
+        window.unbind("<Map>", binding)
+        try:
+            window.lift()
+            window.attributes("-topmost", True)
+            window.focus_force()
+            window.after(300, lambda: window.winfo_exists() and window.attributes("-topmost", False))
+        except tk.TclError:
+            pass
+
+    binding = window.bind("<Map>", bring_forward, add="+")
+    # After the binding: raising a window that isn't showing yet shows it at once.
     window.lift()
 
