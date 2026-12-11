@@ -371,3 +371,8 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **The section window edits like the Schedule Builder** (user, 2026-12-11): editable Parameter rows, Name
   swaps the column, and a click on a group caption renames it. Schedule-only rows (width, unit format,
   families) stay out: sections don't hold them.
+- **Moved columns join and leave header groups** (user, 2026-12-11), so the database groups what the table shows.
+  A moved column joins a group when it lands between the group's columns that stayed put. A group's own column
+  stays while it stays next to the rest of the group, and leaves when it moves past the edge
+  (`regroup_after_move`, used by `Schedule.move_columns` and the section window). Before, these moves were
+  refused. Section groups still change only in the section.

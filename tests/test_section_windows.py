@@ -775,3 +775,16 @@ def test_clicking_away_from_a_header_edit_in_the_section_window_is_safe(app):
 	table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 5, y=table.header_top + 10, state=0))
 	assert window.headers == {'Volts': 'V'}
 	assert window.table() is not table
+
+
+def test_a_column_moved_in_the_section_window_joins_the_group_it_lands_under(app):
+	section = app.catalog.add_section(
+		'Electrical', ELECTRICAL + ['Flow'], header_groups=[{'caption': 'POWER', 'parameter_names': ['Phase', 'Hertz']}])
+	window = app.open_section_window(section)
+	window.select(['Volts'])
+	window.move(1)
+	assert window.names == ['Phase', 'Volts', 'Hertz', 'Flow']
+	assert [group['parameter_names'] for group in window.own_groups] == [['Phase', 'Volts', 'Hertz']]
+	window.select(['Hertz'])
+	window.move(1)
+	assert [group['parameter_names'] for group in window.own_groups] == [['Phase', 'Volts']]

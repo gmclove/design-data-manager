@@ -753,13 +753,14 @@ def test_schedule_columns_move_left_and_right_without_splitting_header_groups(sc
 	assert schedule.move_columns(['Depth', 'Height'], -1) and names() == ['Depth', 'Height', 'Width']
 
 	schedule.add_header_group('Pair', ['Depth', 'Height'])
-	with pytest.raises(ValueError, match="split header group 'Pair'"):
-		schedule.move_columns(['Width'], -1)
-	assert names() == ['Depth', 'Height', 'Width']
-	# Inside the group, or the whole group together, is fine.
-	assert schedule.move_columns(['Height'], -1) and names() == ['Height', 'Depth', 'Width']
-	assert schedule.header_groups[0]['parameter_names'] == ['Height', 'Depth']
-	assert schedule.move_columns(['Height', 'Depth'], 1) and names() == ['Width', 'Height', 'Depth']
+	# Moved under the group, a column joins it (user, 2026-12-11); moved out past its edge, it leaves.
+	assert schedule.move_columns(['Width'], -1) and names() == ['Depth', 'Width', 'Height']
+	assert schedule.header_groups[0]['parameter_names'] == ['Depth', 'Width', 'Height']
+	assert schedule.move_columns(['Depth'], 1) and names() == ['Width', 'Depth', 'Height']
+	assert schedule.header_groups[0]['parameter_names'] == ['Width', 'Depth', 'Height']
+	assert schedule.move_columns(['Height'], -1) and names() == ['Width', 'Height', 'Depth']
+	assert schedule.header_groups[0]['parameter_names'] == ['Width', 'Height', 'Depth']
+	assert schedule.move_columns(['Width', 'Height', 'Depth'], 1) is False  # the whole group, at the end
 
 
 def test_columns_added_inside_a_header_group_join_it(scheduled):

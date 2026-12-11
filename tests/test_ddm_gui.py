@@ -2866,16 +2866,15 @@ def test_schedule_window_moves_selected_columns_and_keeps_them_selected(tmp_path
         root.update()
         assert [param.name for param in schedule.params] == names
 
-        # Already at the left end: nothing changes. A move that would split a header group is refused.
+        # Already at the left end: nothing changes. A column moved under a header group joins it
+        # (user, 2026-12-11), so the database groups what the table shows.
         table, bar = schedule_window_parts(root, schedule)
         bar.move(-1)
         assert [param.name for param in schedule.params] == names
         schedule.add_header_group("Pair", names[1:3])
-        warnings = []
-        monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warnings.append(message))
         bar.move(1)
-        assert [param.name for param in schedule.params] == names
-        assert warnings and "split header group 'Pair'" in warnings[0]
+        assert [param.name for param in schedule.params] == [names[1], names[0]] + names[2:]
+        assert schedule.header_groups[0]["parameter_names"] == [names[1], names[0], names[2]]
     finally:
         root.destroy()
 

@@ -6,7 +6,7 @@ import pandas as pd
 
 from config.app_paths import FEATURES
 from ddm_windows import grab, owned
-from revit_parameter_manager import ScheduleSection
+from revit_parameter_manager import ScheduleSection, regroup_after_move
 from table_view import DEFAULT_TABLE_VIEW
 
 _WHITE = "#ffffff"
@@ -537,9 +537,20 @@ class SectionWindows:
             indices = [index for index, member in enumerate(members) if member in chosen]
             if not indices or (step < 0 and indices[0] == 0) or (step > 0 and indices[-1] == len(members) - 1):
                 return
+            before = list(members)
             for index in (indices if step < 0 else reversed(indices)):
                 if members[index + step] not in chosen:
                     members[index], members[index + step] = members[index + step], members[index]
+            # A column moved under one of the section's header groups joins it; moved out, it leaves.
+            try:
+                regrouped = regroup_after_move(
+                    resolved_names(), selection, [group["parameter_names"] for group in own_groups])
+            except ValueError as exc:
+                members[:] = before
+                messagebox.showwarning("Move Columns", str(exc), parent=window)
+                return
+            for group, names in zip(own_groups, regrouped):
+                group["parameter_names"] = list(names)
             render_columns(selection, follow=True)
 
         def toggle_hidden_column(name):
@@ -736,7 +747,7 @@ class SectionWindows:
         window.name_var, window.caption_var = name_var, caption_var
         window.linker_var = linker_var
         window.names, window.hidden = members, hidden
-        window.headers, window.edit_header = headers, edit_header
+        window.headers, window.edit_header, window.own_groups = headers, edit_header, own_groups
         window.edit_cell, window.swap_member, window.rename_group = edit_cell, swap_member, rename_group
         window.schedule_vars = schedule_vars
         window.only_existing_var = only_existing_var

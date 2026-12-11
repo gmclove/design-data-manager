@@ -776,3 +776,44 @@ def test_a_schedule_can_rename_or_remove_its_sections_header_groups(catalog):
 	assert group is None
 	catalog.change_section_group(section, None, '')
 	assert groups(fan) == {'DIMENSIONS': ['Height']}
+
+
+# --- moving columns into and out of header groups (user, 2026-12-11) -------
+
+def test_a_column_moved_under_a_header_group_joins_it_and_one_moved_out_leaves(catalog):
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Notes', 'Height', 'Width'])
+	fan.add_header_group('SIZE', ['Height', 'Width'])
+	fan.move_columns(['Notes'], 1)  # Tag Flow Height Notes Width: between SIZE's columns
+	assert columns(fan) == ['Tag', 'Flow', 'Height', 'Notes', 'Width']
+	assert groups(fan) == {'SIZE': ['Height', 'Notes', 'Width']}
+	fan.move_columns(['Notes'], 1)  # still inside, at the end of the group
+	assert groups(fan) == {'SIZE': ['Height', 'Width', 'Notes']}
+	fan.move_columns(['Width'], 1)  # inside the group: stays in it
+	assert groups(fan) == {'SIZE': ['Height', 'Notes', 'Width']}
+	fan.move_columns(['Height'], -1)  # past the group's edge: leaves it
+	assert columns(fan) == ['Tag', 'Height', 'Flow', 'Notes', 'Width']
+	assert groups(fan) == {'SIZE': ['Notes', 'Width']}
+	fan.move_columns(['Notes', 'Width'], -1)  # the whole group moves with its columns
+	assert groups(fan) == {'SIZE': ['Notes', 'Width']}
+
+
+def test_a_moved_column_joins_every_group_it_lands_inside(catalog):
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Notes', 'Height', 'Width'])
+	fan.add_header_group('INNER', ['Flow', 'Notes'])
+	fan.add_header_group('OUTER', ['Flow', 'Notes', 'Height'])
+	fan.move_columns(['Tag'], 1)
+	assert columns(fan) == ['Flow', 'Tag', 'Notes', 'Height', 'Width']
+	assert groups(fan) == {'INNER': ['Flow', 'Tag', 'Notes'], 'OUTER': ['Flow', 'Tag', 'Notes', 'Height']}
+	fan.move_columns(['Tag'], 1)  # to the end of INNER, still inside it
+	assert groups(fan) == {'INNER': ['Flow', 'Notes', 'Tag'], 'OUTER': ['Flow', 'Notes', 'Tag', 'Height']}
+	# Moving Height out of OUTER would leave it over INNER's columns: refused.
+	with pytest.raises(ValueError, match='same columns'):
+		fan.move_columns(['Height'], 1)
+
+
+def test_a_column_cant_move_into_a_section_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	with pytest.raises(ValueError):
+		fan.move_columns(['Tag'], 1)
+	assert groups(fan) == {'ELEC DATA': ELECTRICAL}

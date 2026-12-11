@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Moved columns join and leave header groups
+- User: a column moved left or right should join the header group it ends up under, so the database groups
+  what the GUI shows. `regroup_after_move` does this in `Schedule.move_columns` and in the section window's
+  move. Moves that would overlap two groups, or leave two over the same columns, are refused. Tests updated
+  for the old "split header group" refusal.
+
 ## 2026-12-11: Clicking away from a section header edit no longer errors
 - The DDM log showed a Tk error: saving a section window edit by clicking elsewhere redrew the window with a new
   table, and the click then reached for the old one. `OverrideTable._on_mouse_down` now stops when its table is

@@ -1044,6 +1044,49 @@ class CombinedParam(object):
 		)
 
 
+def regroup_after_move(order, moving, groups, fixed=lambda group: False):
+	"""The header groups' columns after the columns ``moving`` moved, so the database groups what the
+	table shows (user, 2026-12-11). ``order`` is the new column order; ``groups`` are lists of column
+	names, which aren't changed. Returns the new lists, in ``order``.
+
+	A moved column joins a group when it lands between the group's columns that stayed put; one of
+	the group's own columns stays in it while nothing outside the group comes between them, and
+	leaves it when it moves past the group's edge. A group whose columns all moved moves with them.
+	A ``fixed`` group (a section's) keeps its columns. Raises ``ValueError`` if a group would no
+	longer be side by side, two groups would overlap without one inside the other, or two that
+	covered different columns would cover the same ones.
+	"""
+	position = {name: index for index, name in enumerate(order)}
+	moving = set(moving)
+	result = []
+	for group in groups:
+		names = [name for name in group if name in position]
+		stayed = [name for name in names if name not in moving]
+		if fixed(group) or not stayed:
+			result.append(sorted(names, key=position.get))
+			continue
+		low = min(position[name] for name in stayed)
+		high = max(position[name] for name in stayed)
+		while low > 0 and order[low - 1] in moving and order[low - 1] in names:
+			low -= 1
+		while high + 1 < len(order) and order[high + 1] in moving and order[high + 1] in names:
+			high += 1
+		result.append(order[low:high + 1])
+	for names in result:
+		indices = sorted(position[name] for name in names)
+		if indices and indices[-1] - indices[0] + 1 != len(indices):
+			raise ValueError('That would split a header group. Select all of its columns to move it, or remove the group first.')
+	spans = [set(names) for names in result]
+	for first in range(len(spans)):
+		for second in range(first + 1, len(spans)):
+			a, b = spans[first], spans[second]
+			if a & b and not (a <= b or b <= a):
+				raise ValueError('That would make two header groups overlap. Select all of their columns to move them.')
+			if a and a == b and spans[first] is not spans[second] and set(groups[first]) != set(groups[second]):
+				raise ValueError('That would leave two header groups over the same columns. Remove one first.')
+	return result
+
+
 def _section_block_issue(section, order):
 	"""Why columns ``order`` break ``section``'s block (together, in its order), or ``None``."""
 	columns = [order.index(name) for name in section.parameter_names if name in order]
@@ -2094,8 +2137,9 @@ class Schedule(object):
 	def move_columns(self, param_names, step):
 		"""Move columns one place left (``step`` -1) or right (+1), keeping them in order.
 
-		Returns ``False`` when they're already at that end. Raises ``ValueError`` if the
-		move would split a header group (moving every column of a group together is fine).
+		Returns ``False`` when they're already at that end. A column moved under a header group
+		joins it and one moved out from under it leaves it (``regroup_after_move``). Raises
+		``ValueError`` if the move would split a section or a header group.
 		"""
 		order = [param.name for param in self.params]
 		moving = set(param_names) & set(order)
@@ -2106,13 +2150,14 @@ class Schedule(object):
 			if order[index + step] not in moving:
 				order[index], order[index + step] = order[index + step], order[index]
 		self._check_section_blocks(order)
-		for group in self.header_groups:
-			columns = sorted(order.index(name) for name in group['parameter_names'])
-			if columns[-1] - columns[0] + 1 != len(columns):
-				raise ValueError("That would split header group '{}'. Select all of its columns to move it, "
-								 "or remove the group first.".format(group['caption']))
-		for group in self.header_groups:
-			group['parameter_names'].sort(key=order.index)
+		# A column moved under a header group joins it; one moved out from under it leaves it.
+		regrouped = regroup_after_move(
+			order, moving, [group['parameter_names'] for group in self.header_groups],
+			fixed=lambda names: any(group.get('section_guid') for group in self.header_groups
+								  if group['parameter_names'] is names))
+		for group, names in zip(self.header_groups, regrouped):
+			group['parameter_names'] = list(names)
+		self.header_groups = [group for group in self.header_groups if group['parameter_names']]
 		self.set_field_names(order)
 		return True
 

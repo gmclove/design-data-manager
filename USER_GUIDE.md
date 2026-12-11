@@ -108,8 +108,12 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   are selected), or at the right end with none selected.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
   so click again to keep moving. The view stays where it is until a moved column would go out of sight;
-  then it scrolls along with it. A move that would split a header group is refused: select all of the
-  group's columns to move the group.
+  then it scrolls along with it.
+  - **Header groups follow what you see:** a column moved in between a group's columns joins the group, and
+    a group's column moved out past its edge leaves it. Moving a column within its group keeps it there,
+    and selecting all of a group's columns moves the group.
+  - **Refused moves:** a move that would make two groups overlap, or leave two groups over the same
+    columns. A section's groups change only in the section.
 - **Group Selected Headers** (above the table, in the Header Groups row) puts a header group over the
   selected columns. **Ungroup Selected
   Headers** removes the innermost group around them. To rename a group, click its name once and type over
