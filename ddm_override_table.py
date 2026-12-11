@@ -402,6 +402,29 @@ class OverrideTable(tk.Canvas):
         """The canvas y under the event; the frozen header rows don't scroll."""
         return event.y if event.y < self.frozen_bottom else self.canvasy(event.y)
 
+    def see_columns(self, names):
+        """Scroll sideways just enough to show the columns ``names`` (the view stays put while they're
+        in sight): after a move, the view follows the moved columns (user, 2026-12-11)."""
+        indices = [index for index, name in enumerate(self.parameter_names) if name in set(names)]
+        if not indices:
+            return
+        self.update_idletasks()
+        right_edge = self.column_offsets[-1] + self.column_widths[-1]
+        if right_edge <= 0:
+            return
+        view_left = self.canvasx(0) + self.left  # the frozen label columns cover the left
+        view_right = self.canvasx(0) + self.winfo_width()
+        first = self.column_offsets[indices[0]]
+        last = self.column_offsets[indices[-1]] + self.column_widths[indices[-1]]
+        if first < view_left:
+            target = first - self.left
+        elif last > view_right:
+            target = min(first - self.left, last - self.winfo_width())
+        else:
+            return
+        self.xview_moveto(max(0.0, target) / right_edge)
+        self.on_view_changed()
+
     def on_view_changed(self):
         """After a scroll: move the frozen columns and rows back into view."""
         x, y = self.canvasx(0), self.canvasy(0)

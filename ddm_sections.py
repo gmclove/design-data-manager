@@ -303,9 +303,104 @@ class SectionWindows:
             column = self.catalog.get_column(name)
             return column.grid_column_width if column is not None else 1.0
 
-        def render_columns(selection=None):
+        def build_rows():
+            """Where each column is included from, then the Parameter rows, which edit the parameters
+            themselves, as in the Schedule Builder (user, 2026-12-11)."""
+            names = resolved_names()
+            found = origins()
+            return [{
+                "section": "Section",
+                "label": "Included From",
+                "cells": [
+                    self._table_cell(found.get(name, ""), "inherited" if name in found else "set") for name in names
+                ],
+            }] + self._parameter_table_rows(names, [], schedule_window=True)
+
+        def edit_cell(row_index, column_index):
+            table = view["table"]
+            row = table.rows[row_index]
+            name = table.parameter_names[column_index]
+            if row.get("param_field") == "name":
+                return swap_member(name, row_index, column_index)
+            return self._edit_table_cell(table, build_rows, None, row_index, column_index,
+                                         on_columns_changed=lambda _field: render_columns())
+
+        def swap_member(old_name, row_index, column_index):
+            """Clicking a column's Name: pick a parameter to put in its place in the section."""
+            table = view["table"]
+            rename = lambda: self._edit_parameter_cell(  # noqa: E731
+                view["table"], build_rows, None, row_index, column_index,
+                lambda _field: render_columns(), rename=True)
+            if old_name not in members:
+                messagebox.showinfo(
+                    "Swap Parameter",
+                    f"'{old_name}' comes from section '{origins().get(old_name)}'; swap it there.", parent=window)
+                return None
+            choices = [
+                (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
+                for combined in self.catalog.combined_params
+            ] + [
+                (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
+                for param in self.catalog.params
+            ]
+
+            def swap(names):
+                new_name = names[0]
+                members[members.index(old_name)] = new_name
+                if old_name in hidden:
+                    hidden.discard(old_name)
+                    hidden.add(new_name)
+                headers.pop(old_name, None)
+                for group in own_groups:
+                    group["parameter_names"] = [
+                        new_name if name == old_name else name for name in group["parameter_names"]]
+                render_columns([new_name])
+
+            hint = (f"Puts the parameter you pick in place of {old_name}, keeping its place, header groups and "
+                    "hidden setting. The section's own header for it goes. Saving shows what changes in the "
+                    "schedules using the section.")
+            return self._pick_names(
+                table.winfo_toplevel(), f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True,
+                action="Swap", other_buttons=[("Rename Parameter Instead...", rename)],
+                disabled_names=set(resolved_names()),
+            )
+
+        def rename_group(group):
+            """One click on a header group's caption renames it in place (blank keeps it)."""
+            table = view["table"]
+            bbox = table.group_bbox(group)
+            if bbox is None:
+                return None
+            names = list(group["parameter_names"])
+            caption_now = caption_var.get().strip()
+            own = next((g for g in own_groups
+                        if g["caption"] == group["caption"] and set(names) <= set(g["parameter_names"])), None)
+            if own is None and group["caption"] != caption_now:
+                messagebox.showinfo(
+                    "Header Group",
+                    f"Header group '{group['caption']}' comes from an included section; rename it there.",
+                    parent=window)
+                return None
+
+            def commit(text):
+                text = text.strip()
+                if not text or text == group["caption"]:
+                    return
+                if own is None:
+                    caption_var.set(text)  # the caption over every column; redraws itself
+                    return
+                own["caption"] = text
+                render_columns()
+
+            return table.start_cell_edit(-1, -1, group["caption"], commit, placeholder="Group Name", bbox=bbox)
+
+        def render_columns(selection=None, follow=False):
+            """Redraw the table where it was scrolled to; ``follow`` scrolls to keep the selected
+            columns in view (after a move)."""
             if selection is None:
                 selection = selected_names()
+            old = view["table"]
+            scrolled = (old.xview()[0], old.yview()[0]) if old is not None and old.winfo_exists() else None
             for child in table_box.winfo_children():
                 child.destroy()
             view["table"] = None
@@ -321,23 +416,15 @@ class SectionWindows:
             groups = [
                 {"caption": caption, "parameter_names": list(columns)} for caption, columns in drafted.bands()
             ] if drafted is not None else []
-            found = origins()
-            rows = [{
-                "section": "Section",
-                "label": "Included From",
-                "cells": [
-                    self._table_cell(found.get(name, ""), "inherited" if name in found else "set") for name in names
-                ],
-            }]
-            for row in self._parameter_table_rows(names, [], schedule_window=True):
-                for cell in row["cells"]:
-                    cell["editable"] = False
-                rows.append(row)
+            rows = build_rows()
             table = self._build_override_table(
                 table_box, names, rows,
                 header_texts={name: header_text(name) for name in names},
                 groups=groups,
                 on_header_click=edit_header,
+                on_group_click=rename_group,
+                edit_on_click=True,
+                on_cell_double_click=edit_cell,
                 hidden_names=drafted.hidden_parameter_names if drafted is not None else set(hidden),
                 on_hidden_toggle=toggle_hidden_column,
                 grid_column_widths=[column_width(name) for name in names],
@@ -346,6 +433,13 @@ class SectionWindows:
             table.selected_indices = {index for index, name in enumerate(names) if name in set(selection)}
             table._draw_grid()
             view["table"] = table
+            if scrolled is not None:
+                window.update_idletasks()
+                table.xview_moveto(scrolled[0])
+                table.yview_moveto(scrolled[1])
+                table.on_view_changed()
+            if follow:
+                table.see_columns(selection)
             refresh_counts()
 
         def insert_members(picked):
@@ -446,7 +540,7 @@ class SectionWindows:
             for index in (indices if step < 0 else reversed(indices)):
                 if members[index + step] not in chosen:
                     members[index], members[index + step] = members[index + step], members[index]
-            render_columns(selection)
+            render_columns(selection, follow=True)
 
         def toggle_hidden_column(name):
             if name not in members:
@@ -643,6 +737,7 @@ class SectionWindows:
         window.linker_var = linker_var
         window.names, window.hidden = members, hidden
         window.headers, window.edit_header = headers, edit_header
+        window.edit_cell, window.swap_member, window.rename_group = edit_cell, swap_member, rename_group
         window.schedule_vars = schedule_vars
         window.only_existing_var = only_existing_var
         window.preview, window.delete = preview, delete

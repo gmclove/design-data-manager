@@ -2534,7 +2534,12 @@ class DDMGUI(
         )
 
     def _build_override_table(self, parent, parameter_names, rows, **kwargs) -> "OverrideTable":
-        """An ``OverrideTable`` with scroll bars, packed into ``parent``."""
+        """An ``OverrideTable`` with scroll bars, packed into ``parent``.
+
+        Every table window wraps body text and grows its rows to fit, except formula rows, which stay
+        one line (user, 2026-12-11: the standard for all table windows).
+        """
+        kwargs.setdefault("wrap_body", True)
         frame = ttk.Frame(parent)
         frame.pack(fill="both", expand=True)
         table = OverrideTable(frame, parameter_names, rows=rows, **kwargs)

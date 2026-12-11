@@ -363,3 +363,11 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   schedule's own unless it matches the parameter's header or what the section said before. Section edits don't
   overwrite a schedule's own headers. Saved as `header_texts` within format 6 (format 7 is taken by categories),
   so an older DDM drops the section's headers when it saves, but keeps the schedules' headers.
+- **Every table window wraps text** (user, 2026-12-11). Body text wraps and rows grow to fit in every
+  `OverrideTable` window (`_build_override_table` defaults `wrap_body` on); formula rows stay one line. The
+  main tabs' lists are Tk Treeviews, which can't wrap per row.
+- **Moving columns keeps the view** (user, 2026-12-11): the scroll stays put until a moved column would leave
+  the view, then follows it (`OverrideTable.see_columns`).
+- **The section window edits like the Schedule Builder** (user, 2026-12-11): editable Parameter rows, Name
+  swaps the column, and a click on a group caption renames it. Schedule-only rows (width, unit format,
+  families) stay out: sections don't hold them.
