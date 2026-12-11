@@ -80,6 +80,26 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [x] Workbook mistakes corrected on import (`chat/workbook-fixes.md`).
 - [x] Macro install/build works on any machine (user picks their module; .NET retarget).
 
+## Revit-to-DDM export gaps (user, 2026-12-11: saved for later)
+Found 2026-12-10 after header groups were added to both exports. Filters and the view template are the riskiest.
+- Review Revit Changes (the snapshot the Design Data Manager button sends) doesn't pick up:
+  - [ ] Filters changed or added on a DDM schedule in Revit; the schedule could then list the wrong elements.
+  - [ ] The view template: applied by DDM, never read back.
+  - [ ] Formula and count columns added in Revit: skipped with no note.
+  - [ ] Combined-parameter columns (TAG): only heading and width are read, not their parts, prefixes and separators.
+  - [ ] Sheet parts: only headings and widths are compared. Breaks and hidden columns changed on a part are lost.
+  - [ ] Per-column "Calculate totals".
+- Import Schedules From Revit (the ExportScheduleWidths file) doesn't bring across:
+  - [ ] An `IPS_GROUP_Schedule_Name equals X` filter as the filter value; today it's only shown as text, and the
+    value is guessed from the elements.
+  - [ ] The view template.
+  - [ ] Formula and count columns: dropped, and not listed in the notes like other dropped columns.
+  - [ ] Schedule notes (the numbered rows).
+- Out of scope, since DDM's database doesn't hold them: fonts, alignment, grid lines, title and conditional
+  formatting.
+- [ ] Re-run ExportScheduleWidths in the AMAT project (26112) with the rebuilt macro. Its file is from the version 1
+  export: no formats, families, header groups or schedule-name values.
+
 ## Next steps
 - [x] Copy the open items from the claude.ai plan doc into this file.
 - [x] Make the model the GUI's source of truth in `ddm_gui.py` (branch `gui-on-catalog`).
