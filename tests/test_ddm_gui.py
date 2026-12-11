@@ -1738,6 +1738,29 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         assert schedule.header_text_overrides == {"Width": "WIDTH (IN)"}
         assert table.header_texts["Width"] == "WIDTH (IN)"
 
+        def default_header_bold():
+            row = next(row for row in table.rows if row.get("param_field") == "header_text")
+            return bool(row["cells"][1].get("bold"))
+
+        # The Default Header's bold follows the override at once, set and cleared.
+        assert not default_header_bold()
+        table._on_mouse_down(click)
+        table._on_mouse_up(click)
+        root.update()
+        entry, finish = table._cell_editor
+        entry.delete(0, tk.END)
+        finish(True)
+        assert schedule.header_text_overrides == {}
+        assert default_header_bold()
+        table._on_mouse_down(click)
+        table._on_mouse_up(click)
+        root.update()
+        entry, finish = table._cell_editor
+        entry.insert(0, "WIDTH (IN)")
+        finish(True)
+        assert schedule.header_text_overrides == {"Width": "WIDTH (IN)"}
+        assert not default_header_bold()
+
         # The width and Hidden Column have their own rows under the headers.
         table._on_mouse_down(SimpleNamespace(x=table.column_offsets[1] + 10, y=table.width_row_top + 5, state=0))
         entry, finish = table._cell_editor

@@ -2,6 +2,10 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Default Header bold updates when a header is cleared
+- User: clearing a schedule column header didn't bold the Default Header until something else redrew. The header
+  edit now redraws the rows too, as a width edit already did.
+
 ## 2026-12-11: Schedule Builder fast on big schedules
 - User: the Builder took over a minute to open the Makeup Air Unit master (160 columns) and froze on every click.
   Profiled: 80 of 94 s were 82,648 `Font.measure` calls (about 1 ms each on Linux/Wayland) from wrapping headers
