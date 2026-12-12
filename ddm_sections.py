@@ -1,4 +1,5 @@
 """The Schedule Sections tab's windows: define a section, pick its schedules and preview what changes."""
+import copy
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -6,6 +7,7 @@ import pandas as pd
 
 from config.app_paths import FEATURES
 from ddm_windows import grab, owned
+from ddm_history import DraftHistory
 from revit_parameter_manager import ScheduleSection, regroup_after_move
 from table_view import DEFAULT_TABLE_VIEW
 
@@ -394,9 +396,65 @@ class SectionWindows:
 
             return table.start_cell_edit(-1, -1, group["caption"], commit, placeholder="Group Name", bbox=bbox)
 
+        # Undo inside the unsaved draft (user, 2026-12-11): every draft change ends in a redraw, which
+        # records the draft as it was before it.
+        def draft_state():
+            return copy.deepcopy({
+                "name": name_var.get(), "caption": caption_var.get(), "linker": linker_var.get(),
+                "members": list(members), "hidden": sorted(hidden), "headers": dict(headers),
+                "groups": own_groups,
+            })
+
+        draft_history = DraftHistory()
+        tracked = {"state": None, "restoring": False}
+
+        def track_draft():
+            now = draft_state()
+            if tracked["state"] is not None and now != tracked["state"] and not tracked["restoring"]:
+                draft_history.record(tracked["state"])
+            tracked["state"] = now
+            undo_bar = view.get("undo_bar")
+            if undo_bar is not None:
+                undo_bar.update_buttons()
+
+        def restore_draft(state):
+            tracked["restoring"] = True
+            try:
+                name_var.set(state["name"])
+                linker_var.set(state["linker"])
+                members[:] = copy.deepcopy(state["members"])
+                hidden.clear()
+                hidden.update(state["hidden"])
+                headers.clear()
+                headers.update(state["headers"])
+                own_groups[:] = copy.deepcopy(state["groups"])
+                caption_var.set(state["caption"])  # redraws, through its trace
+                render_columns()
+            finally:
+                tracked["restoring"] = False
+            tracked["state"] = draft_state()
+
+        class DraftUndo:
+            """The draft's own steps, for the Undo and Redo buttons and keys."""
+            can_undo = staticmethod(draft_history.can_undo)
+            can_redo = staticmethod(draft_history.can_redo)
+
+            @staticmethod
+            def undo():
+                state = draft_history.undo(draft_state())
+                if state is not None:
+                    restore_draft(state)
+
+            @staticmethod
+            def redo():
+                state = draft_history.redo(draft_state())
+                if state is not None:
+                    restore_draft(state)
+
         def render_columns(selection=None, follow=False):
             """Redraw the table where it was scrolled to; ``follow`` scrolls to keep the selected
             columns in view (after a move)."""
+            track_draft()
             if selection is None:
                 selection = selected_names()
             old = view["table"]
@@ -736,8 +794,39 @@ class SectionWindows:
 
         if section is not None:
             ttk.Button(bottom, text="Delete Section", command=delete).pack(side="left")
-        ttk.Button(bottom, text="Preview Changes...", command=preview, style="Action.TButton").pack(side="right")
-        ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        # Apply Changes... shows what changes in the schedules, then saves (user, 2026-12-11). Close and
+        # the window's X ask first when the draft has changes.
+        opened_state = draft_state()
+
+        def changed():
+            return draft_state() != opened_state
+
+        def close():
+            if changed():
+                choice = self._ask_section_close(window)
+                if choice is None:
+                    return
+                if choice == "apply":
+                    preview()
+                    return
+            window.destroy()
+
+        ttk.Button(bottom, text="Close", command=close).pack(side="right")
+        ttk.Button(bottom, text="Apply Changes...", command=preview, style="Action.TButton").pack(
+            side="right", padx=(0, 6))
+        window.protocol("WM_DELETE_WINDOW", close)
+
+        def after_undo():
+            # Undo or redo made new database objects: keep the draft, on the restored section.
+            nonlocal section
+            if section is not None:
+                section = self.catalog.get_section_by_guid(section.guid)
+            render_columns()
+            return True
+
+        if hasattr(self, "add_undo_controls"):
+            view["undo_bar"] = self.add_undo_controls(window, bottom, refresh=after_undo, local=DraftUndo)
+            view["undo_bar"].pack(side="right", padx=(0, 12))
         # The columns pane gets 3 of 4 parts of the width: wide enough there for its button row.
         window.update_idletasks()
         row = left_buttons.winfo_reqwidth()
@@ -749,6 +838,7 @@ class SectionWindows:
         window.names, window.hidden = members, hidden
         window.headers, window.edit_header, window.own_groups = headers, edit_header, own_groups
         window.edit_cell, window.swap_member, window.rename_group = edit_cell, swap_member, rename_group
+        window.close, window.changed, window.draft_undo = close, changed, DraftUndo
         window.schedule_vars = schedule_vars
         window.only_existing_var = only_existing_var
         window.preview, window.delete = preview, delete
@@ -766,6 +856,35 @@ class SectionWindows:
         window.select = select
         window.lift()
         return window
+
+
+    def _ask_section_close(self, parent):
+        """Closing the section window with changes: "apply", "discard", or ``None`` to keep editing."""
+        dialog = tk.Toplevel(parent)
+        dialog.title("Unapplied Changes")
+        owned(dialog, parent, fixed_size=True)
+        ttk.Label(dialog, text="Apply Your Section Changes Before Closing?", style="Section.TLabel").pack(
+            anchor="w", padx=12, pady=(12, 4))
+        ttk.Label(
+            dialog, text="Apply Changes shows what changes in the schedules using the section before saving it. "
+                         "Discard closes without saving.", wraplength=380, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+        choice = {"value": None}
+
+        def pick(value):
+            choice["value"] = value
+            dialog.destroy()
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=12, pady=(0, 12))
+        ttk.Button(buttons, text="Keep Editing", command=lambda: pick(None)).pack(side="right")
+        ttk.Button(buttons, text="Discard Changes", command=lambda: pick("discard")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Apply Changes...", command=lambda: pick("apply"), style="Action.TButton").pack(
+            side="right", padx=(0, 6))
+        dialog.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+        grab(dialog)
+        dialog.wait_window()
+        return choice["value"]
 
     @staticmethod
     def _ask_group_caption(parent, on_caption):

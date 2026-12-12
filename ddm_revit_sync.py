@@ -73,6 +73,8 @@ class RevitSyncWindows:
         top.pack(fill="x", padx=10, pady=(4, 6))
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=10, pady=(6, 10))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Review Revit Changes")).pack(side="left")
 
         # The For Information rows stay at the end, under their heading, however the table is sorted.
         table = CheckTable(window, [

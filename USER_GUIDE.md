@@ -14,6 +14,7 @@ Detailed instructions for using the Design Data Manager. For installation and se
 - [Combined Parameters](#combined-parameters)
 - [Drop-Down Lists](#drop-down-lists)
 - [Scrolling, Copy and Paste](#scrolling-copy-and-paste)
+- [Undo and Redo](#undo-and-redo)
 - [Formula Builder](#formula-builder)
 - [Deleting](#deleting)
 - [Families: Codes and Names](#families-codes-and-names)
@@ -533,8 +534,10 @@ add a parameter to the Revit project.
   - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
     groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
   - **Header group name:** click it once to rename it.
-  - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you save,
-    after the preview.
+  - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you
+    click **Apply Changes...**, which shows what changes in each schedule first.
+  - **Close:** with unapplied changes, Close and the window's X ask first: Apply Changes..., Discard
+    Changes or Keep Editing.
 - **Start From Schedule...:** builds a section from an existing schedule. Pick a schedule, and the section gets:
   - its columns, in its order (columns the section already has stay where they are),
   - which of them are hidden,
@@ -617,6 +620,27 @@ containing what you typed. Choices that start with it come first, and case doesn
   clicked cell.
 - **Right-click** a cell for Copy and Paste (and Copy Rows on the main tabs).
 - Pasting into an empty box replaces its gray hint.
+
+## Undo and Redo
+
+- **Buttons and keys:** every window that changes the database has **↶ Undo** and **Redo ↷** buttons.
+  Ctrl+Z undoes and Ctrl+Shift+Z redoes. While you're typing in a text box, the keys stay with the box.
+- **One shared history:** each change to the database is one step, whichever window made it, so Undo in
+  any window steps back the last change anywhere. DDM keeps the last 100 steps. Making a new change after
+  an undo drops the steps you could have redone. Loading or importing a database starts a new history.
+  Save doesn't, so you can undo past a save, and DDM then shows unsaved changes.
+- **After an undo or redo, open windows catch up:**
+  - The main tabs redraw.
+  - The Schedule Builder and Family Details reopen in place, on the same schedule or family.
+  - The section and Combined Parameter windows keep your unsaved draft.
+  - Tool windows that read the database when they opened close, with a note in Messages: Review Revit
+    Changes, Column Widths, Import Schedules, Header Groups From Revit, Sheet Parts and Schedule Notes.
+    Open them again.
+- **Schedule Builder:** its edits are steps like any other, and Apply and Discard work as before.
+- **Section window:** until you apply, Undo and Redo step through your draft (moves, swaps, headers,
+  groups, hidden columns). With no draft steps left, they act on the database. Applying a section change
+  is one step.
+- **Short prompts,** such as pickers and name boxes, have no undo: nothing changes until you press OK.
 
 ## Formula Builder
 

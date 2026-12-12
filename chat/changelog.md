@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-11: Undo and redo everywhere; section window Apply Changes and Close
+- User: Undo and Redo buttons in every window, with Ctrl+Z and Ctrl+Shift+Z. There's one shared history of
+  database steps (`ddm_history.py`, recorded in `validate_all`). Open windows redraw or reopen after an undo,
+  and tool windows that work on what they read close. The section window has draft steps until you apply.
+  On the IPS database, an undo takes about 2 s, and the Builder reopens the MAU in place.
+- User: the section window's Preview Changes... is now Apply Changes.... Close, and the window's X, ask
+  Apply/Discard/Keep Editing when there are unapplied changes.
+
 ## 2026-12-11: Moved columns join and leave header groups
 - User: a column moved left or right should join the header group it ends up under, so the database groups
   what the GUI shows. `regroup_after_move` does this in `Schedule.move_columns` and in the section window's

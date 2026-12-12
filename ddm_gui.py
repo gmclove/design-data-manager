@@ -53,6 +53,7 @@ from ddm_clipboard import context_menu, copy_text, install_mouse_wheel, paste_te
 from ddm_combined import CombinedParamWindows
 from ddm_dropdown import SearchableCombobox
 from ddm_formula import FormulaBuilderWindows
+from ddm_history import History
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
@@ -230,6 +231,10 @@ class DDMGUI(
         apply_table_style(self.root)
 
         self.catalog = Catalog()
+        # One undo history for the whole database, whatever window changes it (user, 2026-12-11).
+        self.history = History()
+        self._restoring_history = False
+        self._undo_windows = []
         self.load_issues: List[str] = []
         self.warning_text = None
         self.param_tree = None
@@ -288,6 +293,8 @@ class DDMGUI(
         header.columnconfigure(0, weight=1)
 
         ttk.Label(header, text="DDM Review", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        self.undo_bar = self.add_undo_controls(self.root, header)
+        self.undo_bar.grid(row=0, column=1, sticky="e")
 
         toolbar = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         toolbar.grid(row=1, column=0, sticky="ew")
@@ -1267,6 +1274,7 @@ class DDMGUI(
             session["pending"] = True
             if session.get("on_pending") is not None:
                 session["on_pending"]()
+            self._record_history()
             return []
         for schedule in self.catalog.schedules:
             schedule.refresh_params()
@@ -1276,6 +1284,7 @@ class DDMGUI(
             [f"{name}: {message}" for _kind, name, message in issues]
             or ["Validation passed. No warnings found."]
         )
+        self._record_history()
         return issues
 
     # --- editing ----------------------------------------------------------------
@@ -3049,6 +3058,21 @@ class DDMGUI(
         ttk.Label(title_bar, text=title, style="Title.TLabel").pack(side="left")
         self._info_button(title_bar).pack(side="right")
 
+        def reopen_after_undo():
+            # Undo or redo made new database objects: open this family again (by name), in place.
+            geometry = form.geometry()
+            form.destroy()
+            names = [family.name for family in self.catalog.families]
+            if fam.name in names:
+                self._open_family_window(names.index(fam.name))
+                reopened = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)
+                            and w.title() == title and w.winfo_exists()]
+                if reopened:
+                    reopened[-1].geometry(geometry)
+            return False
+
+        self.add_undo_controls(form, title_bar, refresh=reopen_after_undo).pack(side="right", padx=(0, 8))
+
         row = self.families_df.iloc[row_index]
         entries = {}
         for col in columns:
@@ -3163,6 +3187,123 @@ class DDMGUI(
         # Last: the macro module's build is the slow part (in the background with a window).
         self._generate_revit_schedule_macro_file()
         return True
+
+    # --- undo and redo (user, 2026-12-11) ------------------------------------------
+
+    def _record_history(self):
+        """After a change: the database as it is now becomes the newest undo step."""
+        history = getattr(self, "history", None)  # tests may build the app without its __init__
+        if history is not None and not getattr(self, "_restoring_history", False):
+            history.record(self._catalog_state())
+
+    def _reset_history(self):
+        """A database was loaded or imported: nothing to undo yet."""
+        if getattr(self, "history", None) is not None:
+            self.history.reset(self._catalog_state())
+
+    def undo(self, _event=None):
+        """Put the database back one step, in every window."""
+        return self._step_history(self.history.undo, "Undo")
+
+    def redo(self, _event=None):
+        return self._step_history(self.history.redo, "Redo")
+
+    def _step_history(self, step, label):
+        state = step()
+        root = getattr(self, "root", None)
+        if state is None:
+            if root is not None:
+                root.bell()
+            return "break"
+        self._restoring_history = True
+        try:
+            self.catalog = Catalog.from_dict(json.loads(state))
+            session = self._builder_session()
+            if session is not None:
+                # The Builder's schedule, in the restored database (found by GUID: undo can rename it).
+                old = session["schedule"]
+                session["schedule"] = next(
+                    (schedule for schedule in self.catalog.schedules if schedule.guid == old.guid), old)
+            self.validate_all()
+        finally:
+            self._restoring_history = False
+        self._refresh_undo_windows()
+        self._append_message(f"{label}: the database is back as it was {'one step earlier' if label == 'Undo' else 'before the undo'}.")
+        return "break"
+
+    def add_undo_controls(self, window, bar, refresh=None, local=None):
+        """Undo and Redo buttons in ``bar`` (packed by the caller) and Ctrl+Z / Ctrl+Shift+Z in ``window``.
+
+        After an undo or redo the database objects are new, so a window that shows them is redrawn:
+        ``refresh()`` redraws (or reopens) it; ``None`` leaves it as it is (the main window redraws
+        itself). ``local`` is a window's own draft history (``undo()``, ``redo()``, ``can_undo()``,
+        ``can_redo()``), used first while it has steps. Typing in a text box keeps its own keys.
+        """
+        if getattr(self, "history", None) is None:  # tests may build the app without its __init__
+            self.history, self._undo_windows = History(), []
+        frame = ttk.Frame(bar)
+        undo_button = ttk.Button(frame, text="\u21b6 Undo", width=8)
+        redo_button = ttk.Button(frame, text="Redo \u21b7", width=8)
+        undo_button.pack(side="left")
+        redo_button.pack(side="left", padx=(4, 0))
+
+        def do(which):
+            if local is not None and getattr(local, f"can_{which}")():
+                getattr(local, which)()
+                update()
+                return "break"
+            return getattr(self, which)()
+
+        def on_key(which, event):
+            if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox, tk.Spinbox)):
+                return None  # typing: the text box keeps the keys
+            return do(which)
+
+        def update():
+            if not frame.winfo_exists():
+                self.history.forget(update)
+                return
+            can_undo = self.history.can_undo() or (local is not None and local.can_undo())
+            can_redo = self.history.can_redo() or (local is not None and local.can_redo())
+            undo_button.state(["!disabled"] if can_undo else ["disabled"])
+            redo_button.state(["!disabled"] if can_redo else ["disabled"])
+
+        undo_button.configure(command=lambda: do("undo"))
+        redo_button.configure(command=lambda: do("redo"))
+        window.bind("<Control-z>", lambda event: on_key("undo", event), add="+")
+        # Ctrl+Shift+Z: with Shift held, the key is "Z".
+        window.bind("<Control-Z>", lambda event: on_key("redo", event), add="+")
+        self.history.listen(update)
+        frame.bind("<Destroy>", lambda event: event.widget is frame and self.history.forget(update), add="+")
+        if refresh is not None:
+            self._undo_windows.append((window, refresh))
+        update()
+        frame.update_buttons = update
+        frame.undo, frame.redo, frame.on_key = (lambda: do("undo")), (lambda: do("redo")), on_key
+        return frame
+
+    def _refresh_undo_windows(self):
+        """After an undo or redo: redraw (or reopen, or close) each open window that shows the database."""
+        windows, self._undo_windows = self._undo_windows, []
+        for window, refresh in windows:
+            try:
+                alive = bool(window.winfo_exists())
+            except tk.TclError:
+                alive = False
+            if not alive:
+                continue
+            kept = refresh()
+            # A window redrawn in place stays registered; one reopened registered itself again.
+            if kept:
+                self._undo_windows.append((window, refresh))
+
+    def _close_on_undo(self, window, name):
+        """For a tool window that works on what it read when it opened: close it after an undo."""
+        def refresh():
+            window.destroy()
+            self._append_message(f"{name} closed: undo or redo changed the database it was showing. Open it again.")
+            return False
+        return refresh
 
     # --- unsaved changes ----------------------------------------------------------
 
@@ -3325,6 +3466,7 @@ class DDMGUI(
         self.checkpoint_path = Path(checkpoint_path)
         self.validate_all()
         self._mark_saved()
+        self._reset_history()
         lines = [f"Loaded database from {checkpoint_path}"]
         if issues:
             lines.append(f"{len(issues)} problem(s) in the file were fixed or skipped while loading:")
@@ -3373,6 +3515,7 @@ class DDMGUI(
         self.catalog = result.catalog
         self.load_issues = result.issues
         self.validate_all()
+        self._reset_history()
         lines = list(result.summary)
         lines.extend(f"  {correction}" for correction in result.corrections)
         if result.issues:

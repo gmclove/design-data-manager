@@ -69,6 +69,8 @@ class SheetPartsWindows:
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Sheet Parts")).pack(side="left")
         summary = ttk.Label(window, text="", justify="left", wraplength=760)
         summary.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
 

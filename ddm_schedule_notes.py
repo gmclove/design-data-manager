@@ -23,6 +23,11 @@ class ScheduleNotesWindows:
             wraplength=880,
             justify="left",
         ).pack(anchor="w", padx=12, pady=(12, 8))
+        if hasattr(self, "add_undo_controls"):
+            undo_row = ttk.Frame(window)
+            undo_row.pack(fill="x", padx=12, pady=(0, 6))
+            self.add_undo_controls(window, undo_row, refresh=self._close_on_undo(window, "Schedule Notes")).pack(
+                side="left")
 
         body = ttk.Frame(window, padding=(12, 0, 12, 8))
         body.pack(fill="both", expand=True)

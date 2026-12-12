@@ -376,3 +376,11 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   stays while it stays next to the rest of the group, and leaves when it moves past the edge
   (`regroup_after_move`, used by `Schedule.move_columns` and the section window). Before, these moves were
   refused. Section groups still change only in the section.
+- **Undo and redo: one shared database history** (user, 2026-12-11). `DDMGUI.validate_all` runs after every
+  edit, so it records each step, compressed (`ddm_history.History`, last 100 steps). Undo rebuilds the catalog
+  from the step, and every open window that shows the database redraws, reopens or closes
+  (`add_undo_controls` `refresh`). The section window's unsaved draft has its own steps first (user's choice);
+  the Combined Parameter window keeps its draft but has no draft steps. Load and Import start a new history.
+  Short modal prompts have no undo.
+- **Section window buttons** (user, 2026-12-11): Preview Changes... became **Apply Changes...**. Cancel became
+  **Close**, which, like the window's X, asks Apply/Discard/Keep Editing when the draft has changes.

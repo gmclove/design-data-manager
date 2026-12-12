@@ -1056,6 +1056,24 @@ class ScheduleBuilderWindows:
         title_bar.pack(fill="x", padx=12, pady=(10, 4))
         ttk.Label(title_bar, text="Schedule:", style="Title.TLabel").pack(side="left")
         self._info_button(title_bar).pack(side="right")
+
+        def reopen_after_undo():
+            # Undo or redo made new database objects: open the Builder again on this schedule, in place.
+            current = session["schedule"]
+            reopened_view = {"geometry": form.geometry(),
+                             "selected": table.get_selected_parameter_names() if table is not None else []}
+            if table is not None:
+                reopened_view.update(xview=table.xview()[0], yview=table.yview()[0])
+            session["form"] = None
+            form.destroy()
+            if current in self.catalog.schedules:
+                self._open_schedule_window(current.name, reopened_view)
+            else:
+                self._schedule_builder_session = None  # the schedule isn't in the database at this step
+                self.validate_all()
+            return False
+
+        self.add_undo_controls(form, title_bar, refresh=reopen_after_undo).pack(side="right", padx=(0, 8))
         self._build_schedule_name_entry(title_bar, form, schedule).pack(
             side="left", fill="x", expand=True, padx=(8, 12)
         )

@@ -56,6 +56,8 @@ class ScheduleImportWindows:
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Import Schedules From Revit")).pack(side="left")
         details = ttk.LabelFrame(window, text="Selected Schedule")
         details.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
         name_row = ttk.Frame(details)
@@ -211,6 +213,8 @@ class ScheduleImportWindows:
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Header Groups From Revit")).pack(side="left")
         panes = ttk.Frame(window)
         panes.pack(fill="both", expand=True, padx=12)
         panes.columnconfigure(0, weight=2)

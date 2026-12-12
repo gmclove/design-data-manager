@@ -83,6 +83,8 @@ class WidthReviewWindows:
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Column Widths From Revit")).pack(side="left")
         controls = ttk.Frame(window)
         controls.pack(fill="x", padx=12, pady=(4, 4))
         show_unchanged = tk.BooleanVar(window, value=False)
