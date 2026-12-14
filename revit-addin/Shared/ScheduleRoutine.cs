@@ -135,6 +135,26 @@ namespace DesignDataManager.Schedules
         {
             var tracker = new DdmTracker(doc, DdmSchedules);
             var check = new DdmSavedCheck();
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
+            try
+            {
+                DdmSortSaved(doc, tracker, check);
+            }
+            finally
+            {
+                if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+                {
+                    reading.RollBack();
+                }
+            }
+            return check;
+        }
+
+        private void DdmSortSaved(Document doc, DdmTracker tracker, DdmSavedCheck check)
+        {
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 string? synced = tracker.Synced(spec.Guid);
@@ -168,7 +188,6 @@ namespace DesignDataManager.Schedules
                     check.ChangedInBoth.Add(spec);
                 }
             }
-            return check;
         }
 
         /// <summary>Apply a save: rebuild <paramref name="specs"/>' schedules. Returns the summary.</summary>
@@ -244,7 +263,35 @@ namespace DesignDataManager.Schedules
                 spec.Sorting.GrandTotalTitle);
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
                 == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
+                && DdmHeaderGroupsMatch(doc, schedule, spec)
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        /// <summary>
+        /// Whether the schedule's header groups are the database's, over the columns it shows: same
+        /// captions over the same shown columns (2026-12-14: a header-group-only change used to count as
+        /// already in Revit, so a save never rebuilt it). Needs an open transaction to read the table.
+        /// </summary>
+        private static bool DdmHeaderGroupsMatch(Document doc, ViewSchedule schedule, DdmSchedule spec)
+        {
+            ScheduleDefinition definition = schedule.Definition;
+            List<string> shown = definition.GetFieldOrder()
+                .Select(id => definition.GetField(id))
+                .Where(field => !field.IsHidden)
+                .Select(field => DdmFieldName(doc, field))
+                .ToList();
+            string Key(string caption, IEnumerable<string> parameters) =>
+                caption.Trim() + "\u0001" + string.Join("\u0002", parameters.Where(shown.Contains).OrderBy(shown.IndexOf));
+            List<string> expected = spec.HeaderGroups
+                .Where(group => group.Parameters.Any(shown.Contains))
+                .Select(group => Key(group.Caption, group.Parameters))
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToList();
+            List<string> actual = DdmHeaderGroupList(schedule, field => DdmFieldName(doc, field))
+                .Select(group => Key(group.Caption, group.Parameters))
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToList();
+            return expected.SequenceEqual(actual);
         }
 
         /// <summary>
@@ -275,6 +322,10 @@ namespace DesignDataManager.Schedules
                     {
                         return false;
                     }
+                }
+                if (!DdmHeaderGroupsMatch(doc, schedule, spec))
+                {
+                    return false;
                 }
             }
             return DdmSheetPartsMatch(doc, tracker, spec);
@@ -315,6 +366,10 @@ namespace DesignDataManager.Schedules
                     {
                         return false;
                     }
+                }
+                if (!DdmHeaderGroupsMatch(doc, schedule, spec))
+                {
+                    return false;
                 }
             }
             return true;
@@ -923,7 +978,13 @@ namespace DesignDataManager.Schedules
         /// last shown column, with any hidden columns between (Revit groups ranges of fields).
         /// Empty if the headings can't be found. Reading table cells needs an open transaction.
         /// </summary>
-        private static List<object> DdmReadHeaderGroups(ViewSchedule schedule, Func<ScheduleField, string> nameOf)
+        private static List<object> DdmReadHeaderGroups(ViewSchedule schedule, Func<ScheduleField, string> nameOf) =>
+            DdmHeaderGroupList(schedule, nameOf)
+                .Select(group => (object)new { caption = group.Caption, parameters = group.Parameters }).ToList();
+
+        /// <summary><see cref="DdmReadHeaderGroups"/> as captions and column names.</summary>
+        private static List<(string Caption, List<string> Parameters)> DdmHeaderGroupList(
+            ViewSchedule schedule, Func<ScheduleField, string> nameOf)
         {
             ScheduleDefinition definition = schedule.Definition;
             List<ScheduleField> fields = definition.GetFieldOrder().Select(id => definition.GetField(id)).ToList();
@@ -931,7 +992,7 @@ namespace DesignDataManager.Schedules
             var groups = new List<(int Row, int Span, string Caption, List<string> Parameters)>();
             if (shown.Count == 0)
             {
-                return new List<object>();
+                return new List<(string, List<string>)>();
             }
             TableData table = schedule.GetTableData();
             // The headings are in the body section's first rows; look in the header section too.
@@ -991,7 +1052,7 @@ namespace DesignDataManager.Schedules
             }
             // Innermost (lowest, then narrowest) first, as the database lists them.
             return groups.OrderByDescending(group => group.Row).ThenBy(group => group.Span)
-                .Select(group => (object)new { caption = group.Caption, parameters = group.Parameters }).ToList();
+                .Select(group => (group.Caption, group.Parameters)).ToList();
         }
 
         /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>

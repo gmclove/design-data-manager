@@ -391,6 +391,7 @@ class DDMGUI(
                 self.catalog, Path(self.checkpoint_path).name,
                 widths_folder=get_revit_widths_folder(Path(self.checkpoint_path).resolve()),
                 sync_path=get_revit_sync_path(Path(self.checkpoint_path).resolve()),
+                schedule_data_path=Path(get_database_output_paths(self.checkpoint_path)["schedule_data"]).resolve(),
                 **({"namespace": module.namespace} if module else {}),
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)

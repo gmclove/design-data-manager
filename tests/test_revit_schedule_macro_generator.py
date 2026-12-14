@@ -459,3 +459,17 @@ def test_no_string_in_the_generated_macro_runs_onto_the_next_line():
         if code.strip().startswith("//"):
             continue
         assert code.count('"') % 2 == 0, f"line {number} leaves a string open: {line!r}"
+
+
+def test_the_macro_reads_the_latest_schedules_file_when_it_runs():
+    """Revit can keep running an older build of the macro module, so each run reads the schedules
+    file Save writes, and only falls back to the data built in (2026-12-14)."""
+    from revit_parameter_manager import Catalog
+    path = r"C:\Users\me\Dropbox\IPS\ddm-data\database.schedules.json"
+    source = generate_schedule_macro_source(Catalog(), schedule_data_path=path)
+    assert 'DdmScheduleDataPath = "C:\\\\Users\\\\me\\\\Dropbox\\\\IPS\\\\ddm-data\\\\database.schedules.json";' in source
+    assert "DdmScheduleData.Load(DdmScheduleDataPath)" in source
+    assert "new DdmScheduleRoutine(DdmSchedules" not in source
+    assert source.count("DdmRoutine().") == 3
+    # Without a path, only the data built in.
+    assert 'DdmScheduleDataPath = "";' in generate_schedule_macro_source(Catalog())

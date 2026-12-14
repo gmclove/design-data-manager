@@ -186,7 +186,7 @@ def schedule_specs(catalog):
 
 
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,
-                                   widths_folder="", sync_path="") -> str:
+                                   widths_folder="", sync_path="", schedule_data_path="") -> str:
     """The C# source of the ``CreateSchedulesFromDatabase`` macro for ``catalog``,
     in ``namespace`` (the macro module's). ``ExportScheduleWidths`` writes to ``widths_folder``.
 
@@ -194,6 +194,10 @@ def generate_schedule_macro_source(catalog, source_name="the database", namespac
     (``generate_schedule_data``), as JSON text, and reads it with the add-in's own reader
     (``DdmScheduleData.Parse``); so the two always build the same schedules (2026-12-07: the macro
     used to get its own C# copy, which had fallen behind and dropped unit formats).
+
+    When it runs, the macro reads ``schedule_data_path`` (the schedules file Save writes) if it can,
+    and falls back to the data inside it (2026-12-14). Revit can keep running a macro module built
+    earlier, so baked-in data alone could miss the latest header groups and widths.
     """
     data = generate_schedule_data(catalog, source_name, saved_at="")
     lines = json.dumps(data, indent=1, ensure_ascii=True).split("\n")
@@ -203,6 +207,7 @@ def generate_schedule_macro_source(catalog, source_name="the database", namespac
         .replace("/*NAMESPACE*/", namespace)
         .replace("/*WIDTHS_FOLDER*/", _csharp_string(widths_folder))
         .replace("/*SYNC_PATH*/", _csharp_string(sync_path))
+        .replace("/*SCHEDULE_DATA_PATH*/", _csharp_string(str(schedule_data_path or "")))
         .replace("            /*DATA*/\n", "".join(f"            {_csharp_string(line)},\n" for line in lines))
     )
 
@@ -330,9 +335,28 @@ namespace /*NAMESPACE*/
             /*DATA*/
         };
 
-        private static readonly DdmScheduleData DdmData = DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
-        private static string[] DdmGeneratorNotes => DdmData.Notes;
-        private static DdmSchedule[] DdmSchedules => DdmData.Schedules;
+        // The schedules file Save writes. Each run reads it, so the latest save is built even when
+        // Revit still runs an older build of this module; the data above is the fallback.
+        private const string DdmScheduleDataPath = /*SCHEDULE_DATA_PATH*/;
+
+        private static DdmScheduleRoutine DdmRoutine()
+        {
+            DdmScheduleData? data = null;
+            try
+            {
+                if (DdmScheduleDataPath.Length > 0 && File.Exists(DdmScheduleDataPath))
+                {
+                    data = DdmScheduleData.Load(DdmScheduleDataPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException
+                || ex is InvalidDataException || ex is JsonException)
+            {
+                data = null;  // mid-write, unreadable or another version: use the data built in
+            }
+            data ??= DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
+            return new DdmScheduleRoutine(data.Schedules, data.Notes);
+        }
 
         // Where ExportScheduleWidths writes, one file per project, for the Design Data Manager to read.
         private const string DdmWidthsFolder = /*WIDTHS_FOLDER*/;
@@ -347,7 +371,7 @@ namespace /*NAMESPACE*/
         /// </summary>
         public void CreateSchedulesFromDatabase()
         {
-            new DdmScheduleRoutine(DdmSchedules, DdmGeneratorNotes).CreateSchedules(ActiveUIDocument?.Document, MainWindowHandle);
+            DdmRoutine().CreateSchedules(ActiveUIDocument?.Document, MainWindowHandle);
         }
 
         /// <summary>
@@ -356,7 +380,7 @@ namespace /*NAMESPACE*/
         /// </summary>
         public void ExportScheduleWidths()
         {
-            new DdmScheduleRoutine(DdmSchedules, DdmGeneratorNotes).ExportScheduleWidths(ActiveUIDocument?.Document, DdmWidthsFolder);
+            DdmRoutine().ExportScheduleWidths(ActiveUIDocument?.Document, DdmWidthsFolder);
         }
 
         /// <summary>
@@ -365,7 +389,7 @@ namespace /*NAMESPACE*/
         /// </summary>
         public void SendSchedulesToDatabase()
         {
-            new DdmScheduleRoutine(DdmSchedules, DdmGeneratorNotes).SendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
+            DdmRoutine().SendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
         }
     }
 }

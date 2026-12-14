@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Header group and width changes reach Revit
+- User: header group and width changes weren't always showing in rebuilt schedules. Two causes:
+  - **The macro used old data.** The macro carried its schedules data built in, and Revit can keep
+    running an older build of the macro module after a save. Each macro run now reads the schedules file
+    Save writes (`schedule_data_path`) and falls back to the built-in data only if it can't.
+  - **The add-in skipped header groups after a save.** Its after-save check
+    (`CheckSaved` → `DdmMatches`, `DdmOtherRolesMatch`, `DdmSheetPartsMatch`) didn't compare header groups.
+    A header-group-only change counted as "already in Revit" and was marked synced without a rebuild. They
+    now compare the captions over the columns each schedule shows (`DdmHeaderGroupsMatch`), reading the
+    table in a rolled-back transaction.
+
 ## 2026-12-14: Unit formats only for unit types; Unit Format window like Revit's; add-in skips mismatches
 - User: Build Schedules failed whole schedules (MAU, Enthalpy ER AHU) with "specTypeId is not a measurable
   spec identifier". This happens when a column with a number format is Text or Integer in the Revit project.

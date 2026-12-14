@@ -440,6 +440,13 @@ under your module and click **Run**. If Revit was open when you saved and the ma
 appear, restart Revit. To build by hand instead, open the module with **Edit** and press
 **Ctrl+Shift+B**.
 
+**The macro always builds your latest save.** Each run reads the schedules file Save writes
+(`database.schedules.json`, next to the database), so new header groups, widths and other changes
+apply even when Revit is still running an older build of the module. The data built into the macro
+is used only if that file can't be read (for example, Dropbox hasn't synced it to this computer).
+You still need to rebuild the module, or restart Revit, after updating DDM, to pick up new macro
+code.
+
 When it runs, the macro asks what to build:
 - **Rebuild All Schedules** (the default) or **Rebuild Selected Schedules**. Pick schedules from
   the list; the search box narrows it, and **Select All** / **Clear** act on the schedules shown.
