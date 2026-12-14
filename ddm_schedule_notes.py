@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from ddm_windows import grab
+from ddm_windows import grab, owned
 from table_view import HeaderSort
 
 
@@ -13,7 +13,7 @@ class ScheduleNotesWindows:
     def _open_schedule_notes_window(self, parent, schedule, on_changed=None):
         window = tk.Toplevel(parent)
         window.title(f"Schedule Notes: {schedule.name}")
-        window.transient(parent)
+        owned(window, parent)
         grab(window)
         window.geometry("920x560")
 
@@ -23,6 +23,11 @@ class ScheduleNotesWindows:
             wraplength=880,
             justify="left",
         ).pack(anchor="w", padx=12, pady=(12, 8))
+        if hasattr(self, "add_undo_controls"):
+            undo_row = ttk.Frame(window)
+            undo_row.pack(fill="x", padx=12, pady=(0, 6))
+            self.add_undo_controls(window, undo_row, refresh=self._close_on_undo(window, "Schedule Notes")).pack(
+                side="left")
 
         body = ttk.Frame(window, padding=(12, 0, 12, 8))
         body.pack(fill="both", expand=True)
@@ -153,7 +158,7 @@ class ScheduleNotesWindows:
         def prompt_text(title, initial=""):
             editor = tk.Toplevel(window)
             editor.title(title)
-            editor.transient(window)
+            owned(editor, window)
             grab(editor)
             editor.geometry("520x250")
             ttk.Label(editor, text="Note text", style="Section.TLabel").pack(

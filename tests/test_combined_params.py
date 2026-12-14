@@ -129,9 +129,10 @@ def test_saving_and_loading_keeps_it(tmp_path):
 def test_a_section_can_list_it():
 	catalog = make_catalog()
 	section = catalog.add_section('Equipment Tag', ['TAG'] + TERMS, hidden_parameter_names=TERMS)
-	schedule = catalog.add_schedule('Equipment', field_names=TERMS + ['Flow'])
+	schedule = catalog.add_schedule('Equipment', field_names=['Flow'])
 	schedule.apply_section(section)
-	assert names(schedule) == ['TAG'] + TERMS + ['Flow']
+	assert names(schedule) == ['Flow', 'TAG'] + TERMS
+	# The terms it adds start hidden, as the section says.
 	assert schedule.hidden_field_names == set(TERMS)
 	assert schedule.status == 'Ready'
 
@@ -175,7 +176,7 @@ def app(tmp_path, monkeypatch):
 
 def test_the_window_adds_one(app):
 	window = app.open_combined_window()
-	assert str(window.tk.call('wm', 'transient', window._w)) == str(app.root)
+	assert window.owner is app.root
 	window.name_var.set('TAG')
 	window.parts[:] = [dict(part, prefix=part.get('prefix', ''), suffix='', separator='') for part in TAG_PARTS]
 	window.render()

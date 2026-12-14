@@ -15,6 +15,8 @@ schedule (user, 2026-12-04: option 1, not adopting the Revit schedule in place):
 - Revit's filters (Level equals L1 and so on) aren't imported; they're listed for the person
   importing.
 - A heading, width or format that differs from the parameter's default becomes the schedule's own.
+- Header groups come across over the columns that do (files from 2026-12-10 on); a group over a
+  left-out column is listed instead.
 """
 
 from revit_parameter_manager import Param
@@ -116,6 +118,19 @@ def schedule_candidates(catalog, exports):
                 levels.append(dict(level, parameter=parameter))
             sorting["sort_group_fields"] = levels
 
+            # Header groups, innermost first, over the matched columns. A group that lost a shown
+            # column it covered would mean something else, so it's left out and listed.
+            header_groups, dropped_groups = [], []
+            for group in schedule.get("header_groups") or []:
+                names = [revit_to_catalog.get(name) for name in group.get("parameters") or []]
+                caption = (group.get("caption") or "").strip()
+                if not caption:
+                    continue
+                if any(name is None for name in names):
+                    dropped_groups.append(caption)
+                else:
+                    header_groups.append({"caption": caption, "parameters": names})
+
             values = [value for value in schedule.get("schedule_name_values") or [] if value]
             filter_value = values[0] if len(values) == 1 else None
 
@@ -131,6 +146,8 @@ def schedule_candidates(catalog, exports):
                              f"({', '.join(values)}); the schedule's name is used")
             elif not values and schedule.get("families"):
                 notes.append("Its elements have no IPS_GROUP_Schedule_Name value yet; the schedule's name is used")
+            if dropped_groups:
+                notes.append(f"Header groups over left-out columns not imported: {', '.join(dropped_groups)}")
             if schedule.get("filters"):
                 notes.append(f"Revit filters not imported: {'; '.join(schedule['filters'])}")
             if "families" not in schedule:
@@ -152,6 +169,7 @@ def schedule_candidates(catalog, exports):
                 "sorting": sorting,
                 "dropped_sorts": dropped_sorts,
                 "filters": list(schedule.get("filters") or []),
+                "header_groups": header_groups,
                 "notes": notes,
                 "importable": bool(columns),
             })
@@ -208,6 +226,13 @@ def import_schedule(catalog, candidate, name=None):
             options = Param._coerce_unit_format(options)
             if options != getattr(default, "unit_format", None):
                 schedule.set_unit_format_override(column["parameter"], options)
+    # Inner groups first, as Revit groups them. The columns keep Revit's order, so a group stays
+    # contiguous; one that somehow isn't is skipped rather than stopping the import.
+    for group in sorted(candidate.get("header_groups") or [], key=lambda group: len(group["parameters"])):
+        try:
+            schedule.add_header_group(group["caption"], group["parameters"])
+        except ValueError:
+            continue
     sorting = candidate.get("sorting") or {}
     schedule.set_sorting(
         sorting.get("sort_group_fields") or [],
@@ -218,3 +243,89 @@ def import_schedule(catalog, candidate, name=None):
     )
     schedule.validate()
     return schedule
+
+
+# --- Header Groups From Revit: one Revit schedule's groups onto an existing schedule ----------
+
+
+def revit_header_group_sources(exports):
+    """The Revit schedules in ``exports`` that have header groups, as ``(key, project, schedule)``."""
+    sources = []
+    for path, data in exports:
+        project = data.get("project") or (path.stem if path is not None else "")
+        if project.endswith(".widths"):
+            project = project[: -len(".widths")]
+        for schedule in data.get("schedules", []):
+            if schedule.get("header_groups"):
+                sources.append((_key(project, schedule.get("name") or ""), project, schedule))
+    return sources
+
+
+def plan_header_groups(catalog, schedule, revit_schedule):
+    """What copying ``revit_schedule``'s header groups onto ``schedule`` would do: ``(groups, skipped)``.
+
+    ``groups`` are ``{"caption", "parameter_names", "note"}``, innermost first. Columns match by shared
+    parameter GUID, then name. A group covers this schedule's columns from the first to the last
+    shown one it has, hidden ones between included. ``skipped`` lists ``(caption, reason)`` for groups
+    with none of this schedule's shown columns, ones a section already makes, and ones that would
+    cut across a section's group.
+    """
+    by_guid = {(param.guid or "").lower(): param for param in catalog.params if param.guid}
+    revit_to_catalog = {}
+    for column in revit_schedule.get("columns", []):
+        found, _how = _match_column(catalog, column, by_guid)
+        if found is not None:
+            revit_to_catalog[column.get("parameter") or ""] = found.name
+    order = [param.name for param in schedule.params]
+    shown = [name for name in order if name not in schedule.hidden_field_names]
+    section_spans = [
+        (group["caption"], set(group["parameter_names"]))
+        for group in schedule.header_groups if group.get("section_guid")
+    ]
+    groups, skipped = [], []
+    for group in revit_schedule.get("header_groups") or []:
+        caption = (group.get("caption") or "").strip()
+        if not caption:
+            continue
+        revit_names = group.get("parameters") or []
+        names = {revit_to_catalog.get(name) for name in revit_names} - {None}
+        covered = [name for name in shown if name in names]
+        if not covered:
+            skipped.append((caption, "none of its columns are shown in this schedule"))
+            continue
+        first, last = order.index(covered[0]), order.index(covered[-1])
+        columns = order[first:last + 1]
+        span = set(columns)
+        shown_span = span & set(shown)
+        if any(caption == section_caption and shown_span == section_names & set(shown)
+               for section_caption, section_names in section_spans):
+            skipped.append((caption, "a section already makes it"))
+            continue
+        crossing = [section_caption for section_caption, section_names in section_spans
+                    if span & section_names and not (span <= section_names or section_names <= span)]
+        if crossing:
+            skipped.append((caption, "it would cut across section group(s) " + ", ".join(crossing)))
+            continue
+        notes = []
+        left_out = [name for name in revit_names if revit_to_catalog.get(name) not in order]
+        if left_out:
+            notes.append("leaves out " + ", ".join(left_out) + " (not in this schedule)")
+        extra = [name for name in shown[shown.index(covered[0]):shown.index(covered[-1]) + 1] if name not in names]
+        if extra:
+            notes.append("also covers " + ", ".join(extra) + " (between its columns here)")
+        groups.append({"caption": caption, "parameter_names": columns, "note": "; ".join(notes)})
+    groups.sort(key=lambda group: len(group["parameter_names"]))
+    return groups, skipped
+
+
+def apply_header_groups(schedule, groups):
+    """Replace ``schedule``'s own header groups with ``groups`` (from ``plan_header_groups``). Groups a
+    section makes stay. Nothing else changes; on a problem, nothing changes at all."""
+    before = [dict(group) for group in schedule.header_groups]
+    schedule.header_groups = [group for group in schedule.header_groups if group.get("section_guid")]
+    try:
+        for group in groups:
+            schedule.add_header_group(group["caption"], group["parameter_names"])
+    except ValueError:
+        schedule.header_groups = before
+        raise

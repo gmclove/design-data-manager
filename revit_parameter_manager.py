@@ -18,9 +18,38 @@ from datetime import datetime
 
 from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
+from config.revit_unit_format_definitions import get_format_options_definition
 from formula import FORMULA_FUNCTIONS, check_syntax, rename_reference, scan_references, tokenize
 
 CATALOG_FORMAT_VERSION = 6
+
+
+def can_have_unit_format(dtype):
+	"""Whether Revit can format this data type's values with units: Number, Length, HVAC Airflow and the
+	other unit-based types. Text, Integer, Yes/No and the like can't (Revit refuses a format for them)."""
+	return get_format_options_definition(dtype) is not None
+
+
+def unit_format_fits(dtype, options):
+	"""Whether ``options`` can apply to a ``dtype`` value: the type takes a format and any unit set is one
+	of its units. Project defaults (``use_default``) fit every type that takes a format."""
+	if options is None:
+		return True
+	definition = get_format_options_definition(dtype)
+	if definition is None:
+		return False
+	unit = options.get('unit_type_id')
+	units = definition.get('units') or []
+	return unit is None or not units or any(choice['unit_type_id'] == unit for choice in units)
+
+
+def _check_unit_format_fits(dtype, options, what):
+	if options is not None and not can_have_unit_format(dtype):
+		raise ValueError(
+			"{} is a {} parameter, which can't have a unit format: Revit only formats numbers with units "
+			"(Number, Length, HVAC Airflow and the like).".format(what, dtype))
+	if not unit_format_fits(dtype, options):
+		raise ValueError("That unit isn't one of the {} units.".format(dtype))
 # Version 2 files lack schedule field lists and per-schedule family overrides; both default.
 # Client and country codes were added within version 3; files without them load with none.
 # Version 3 files have no schedule sections. Version 4 added combined parameters; version 5 adds
@@ -207,9 +236,9 @@ class Param(object):
 		self._name = _clean_name(name)
 		self._header_text = None
 		self._grid_column_width = self._coerce_grid_column_width(grid_column_width)
-		self.unit_format = unit_format
 		self._validate_dtype_name(dtype)
 		self._dtype = dtype
+		self.unit_format = unit_format
 		self.guid = guid or str(uuid.uuid4())
 		self.group_under = group_under
 		self.value = value
@@ -367,13 +396,26 @@ class Param(object):
 
 	@dtype.setter
 	def dtype(self, new_dtype):
+		self.set_dtype(new_dtype)
+
+	def set_dtype(self, new_dtype, keep_guid=False):
+		"""Change the data type. Revit ties a shared parameter's GUID to its data type, so this assigns
+		a new GUID unless ``keep_guid`` (the user overrode it, after a second warning: user, 2026-12-14)."""
 		if new_dtype == self._dtype:
 			return
 
 		self._validate_dtype_name(new_dtype)
 		self._validate_formula_compatibility(new_dtype)
 		self._dtype = new_dtype
-		self.guid = str(uuid.uuid4())
+		if not keep_guid:
+			self.guid = str(uuid.uuid4())
+		# A format that can't apply to the new type goes (user, 2026-12-14): Revit would refuse it.
+		if not unit_format_fits(new_dtype, self._unit_format):
+			self._unit_format = None
+		for schedule in getattr(self.catalog, 'schedules', None) or []:
+			options = schedule.unit_format_overrides.get(self.name)
+			if options is not None and not unit_format_fits(new_dtype, options):
+				del schedule.unit_format_overrides[self.name]
 
 	@property
 	def unit_format(self):
@@ -381,7 +423,9 @@ class Param(object):
 
 	@unit_format.setter
 	def unit_format(self, options):
-		self._unit_format = self._coerce_unit_format(options)
+		options = self._coerce_unit_format(options)
+		_check_unit_format_fits(self._dtype, options, "'{}'".format(self.name))
+		self._unit_format = options
 
 	def _validate_dtype_name(self, dtype):
 		if get_dtype_row(dtype) is None:
@@ -509,7 +553,8 @@ class Param(object):
 			instance_param=data.get('instance_param', True),
 			header_text=data.get('header_text'),
 			grid_column_width=data.get('grid_column_width', 1.0),
-			unit_format=data.get('unit_format'),
+			# An older file may hold a format its type can't use; Revit would refuse it, so it's dropped.
+			unit_format=data.get('unit_format') if unit_format_fits(data['dtype'], data.get('unit_format')) else None,
 			catalog=catalog,
 		)
 		param.load_name_terms(data.get('name_terms') or {})
@@ -1044,6 +1089,65 @@ class CombinedParam(object):
 		)
 
 
+def regroup_after_move(order, moving, groups, fixed=lambda group: False):
+	"""The header groups' columns after the columns ``moving`` moved, so the database groups what the
+	table shows (user, 2026-12-11). ``order`` is the new column order; ``groups`` are lists of column
+	names, which aren't changed. Returns the new lists, in ``order``.
+
+	A moved column joins a group when it lands between the group's columns that stayed put; one of
+	the group's own columns stays in it while nothing outside the group comes between them, and
+	leaves it when it moves past the group's edge. A group whose columns all moved moves with them.
+	A ``fixed`` group (a section's) keeps its columns. Raises ``ValueError`` if a group would no
+	longer be side by side, two groups would overlap without one inside the other, or two that
+	covered different columns would cover the same ones.
+	"""
+	position = {name: index for index, name in enumerate(order)}
+	moving = set(moving)
+	result = []
+	for group in groups:
+		names = [name for name in group if name in position]
+		stayed = [name for name in names if name not in moving]
+		if fixed(group) or not stayed:
+			result.append(sorted(names, key=position.get))
+			continue
+		low = min(position[name] for name in stayed)
+		high = max(position[name] for name in stayed)
+		while low > 0 and order[low - 1] in moving and order[low - 1] in names:
+			low -= 1
+		while high + 1 < len(order) and order[high + 1] in moving and order[high + 1] in names:
+			high += 1
+		result.append(order[low:high + 1])
+	for names in result:
+		indices = sorted(position[name] for name in names)
+		if indices and indices[-1] - indices[0] + 1 != len(indices):
+			raise ValueError('That would split a header group. Select all of its columns to move it, or remove the group first.')
+	spans = [set(names) for names in result]
+	for first in range(len(spans)):
+		for second in range(first + 1, len(spans)):
+			a, b = spans[first], spans[second]
+			if a & b and not (a <= b or b <= a):
+				raise ValueError('That would make two header groups overlap. Select all of their columns to move them.')
+			if a and a == b and spans[first] is not spans[second] and set(groups[first]) != set(groups[second]):
+				raise ValueError('That would leave two header groups over the same columns. Remove one first.')
+	return result
+
+
+def _band_key(caption, names):
+	"""A section band's key for a schedule's caption override: its caption and its columns."""
+	return '{}\x1f{}'.format(caption, '\x1e'.join(names))
+
+
+def split_header_groups(order, groups):
+	"""Captions of the header groups whose columns aren't side by side in ``order``."""
+	position = {name: index for index, name in enumerate(order)}
+	split = []
+	for group in groups:
+		indices = sorted(position[name] for name in group['parameter_names'] if name in position)
+		if indices and indices[-1] - indices[0] + 1 != len(indices):
+			split.append(group['caption'])
+	return split
+
+
 def _section_block_issue(section, order):
 	"""Why columns ``order`` break ``section``'s block (together, in its order), or ``None``."""
 	columns = [order.index(name) for name in section.parameter_names if name in order]
@@ -1082,7 +1186,9 @@ class ScheduleSection(object):
 	Schedules link to a section, and their own columns, header groups and hidden columns hold
 	the result, so nothing downstream needs to know sections exist. Changing a section changes
 	every schedule that uses it. A section decides which columns travel together, their order,
-	their caption and which are hidden; headers and widths still come from the parameters.
+	their caption and which are hidden. Headers come from the parameters unless the section sets
+	its own (user, 2026-12-11: under a header group a short header is enough, e.g. "QTY" under
+	COOLING COIL); widths always come from the parameters.
 
 	``members`` are the section's contents, in order: parameter names and other sections, so
 	Pump can include Electric Motor, which includes Electrical Data. ``parameter_names`` is the
@@ -1090,7 +1196,7 @@ class ScheduleSection(object):
 	"""
 
 	def __init__(self, name, members=(), caption=None, hidden_parameter_names=(), guid=None, catalog=None,
-				 header_groups=(), linker_tag_set=False):
+				 header_groups=(), linker_tag_set=False, header_texts=None):
 		self.catalog = None
 		# Its parameters are tag values: Revit copies them from a primary to its linked elements.
 		self.linker_tag_set = bool(linker_tag_set)
@@ -1113,6 +1219,16 @@ class ScheduleSection(object):
 		strays = sorted(self.own_hidden - set(own))
 		if strays:
 			raise ValueError("Section '{}' hides a parameter it doesn't list: {}".format(self.name, ', '.join(strays)))
+		# Column headers for its own columns, in place of the parameters' (``{parameter: text}``).
+		self.own_header_texts = {}
+		for param_name, text in (header_texts or {}).items():
+			param_name, text = _clean_name(param_name), _clean_optional(text)
+			if text:
+				self.own_header_texts[param_name] = text
+		strays = sorted(set(self.own_header_texts) - set(own))
+		if strays:
+			raise ValueError("Section '{}' has a header for a parameter it doesn't list: {}".format(
+				self.name, ', '.join(strays)))
 		if catalog is not None:
 			catalog._register_section(self)
 
@@ -1181,6 +1297,15 @@ class ScheduleSection(object):
 			hidden |= section.hidden_parameter_names
 		return hidden
 
+	@property
+	def header_texts(self):
+		"""``{parameter: header}`` for every column with a section header, included sections' too."""
+		texts = {}
+		for section in self.included_sections():
+			texts.update(section.header_texts)
+		texts.update(self.own_header_texts)
+		return texts
+
 	def bands(self):
 		"""``(caption, columns)`` for each header group, outermost first. The outermost caption wins:
 		a section with a caption covers everything inside it, so its included sections' header groups
@@ -1229,7 +1354,7 @@ class ScheduleSection(object):
 		fields = dict(
 			name=self.name, members=self.members, caption=self.caption,
 			hidden_parameter_names=self.own_hidden, guid=self.guid, header_groups=self.header_groups,
-			linker_tag_set=self.linker_tag_set,
+			linker_tag_set=self.linker_tag_set, header_texts=self.own_header_texts,
 		)
 		fields.update(changes)
 		proposed = ScheduleSection(**fields)
@@ -1250,6 +1375,11 @@ class ScheduleSection(object):
 				for group in self.header_groups
 			],
 			'linker_tag_set': self.linker_tag_set,
+			# Added within format 6 (2026-12-11); a file without it has no section headers.
+			'header_texts': {
+				param_name: self.own_header_texts[param_name]
+				for param_name in self.own_parameter_names if param_name in self.own_header_texts
+			},
 		}
 
 	@classmethod
@@ -1263,6 +1393,7 @@ class ScheduleSection(object):
 			catalog=catalog,
 			header_groups=data.get('header_groups', []),
 			linker_tag_set=bool(data.get('linker_tag_set', False)),
+			header_texts=data.get('header_texts') or {},
 		)
 
 
@@ -1289,6 +1420,7 @@ class SectionChange(object):
 		return bool(
 			self.added or self.moved or self.removed or self.hidden_now or self.shown_now
 			or self.replaced or self.trimmed or self.dropped or self.caption_changed or self.absorbs
+			or getattr(self, 'headers_changed', None)
 		)
 
 
@@ -1387,9 +1519,14 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None, sheet_parts=None):
+				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None):
 		self._name = None
 		self.catalog = None
+		# This schedule's own captions for section header groups (user, 2026-12-14):
+		# {section guid: {band key: caption}}, the band key being the section's caption and columns.
+		self.section_caption_overrides = {
+			guid: dict(captions) for guid, captions in (section_caption_overrides or {}).items() if captions
+		}
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
 		self.section_uses = [
 			{'section_guid': use['section_guid'], 'excluded': list(use.get('excluded', []))}
@@ -1456,6 +1593,8 @@ class Schedule(object):
 				top_row=group.get('top_row', 0),
 				bottom_row=group.get('bottom_row', group.get('top_row', 0)),
 				section_guid=group.get('section_guid'),
+				allow_split=True,
+				section_caption=group.get('section_caption'),
 			)
 		self.validate()
 
@@ -1742,6 +1881,14 @@ class Schedule(object):
 		return next((fam for fam in self.fams if fam.name == family_name), None)
 
 	def set_field_names(self, field_names):
+		if field_names is not None:
+			names = [_clean_name(name) for name in field_names]
+			kept_groups = [group for group in self.header_groups if set(group['parameter_names']) <= set(names)]
+			split = split_header_groups(names, kept_groups)
+			if split:
+				# A split group can't be loaded again (2026-12-14: an order accepted from Revit did this).
+				raise ValueError("That column order would split header group(s) {}. Move each group's columns "
+								 "together, or remove the group first.".format(', '.join("'{}'".format(c) for c in split)))
 		self.field_names = None if field_names is None else [_clean_name(name) for name in field_names]
 		if self.field_names is not None:
 			# A header group can't span a field that is no longer in the schedule.
@@ -1812,6 +1959,65 @@ class Schedule(object):
 	def _section_groups(self, section_guid):
 		return [group for group in self.header_groups if group.get('section_guid') == section_guid]
 
+	def _prune_section_captions(self, section):
+		"""A caption of its own for a band the section no longer has (renamed or removed there) goes."""
+		captions = self.section_caption_overrides.get(section.guid)
+		if not captions:
+			return
+		keys = {_band_key(caption, names) for caption, names in section.bands()}
+		for key in [key for key in captions if key not in keys]:
+			del captions[key]
+		if not captions:
+			del self.section_caption_overrides[section.guid]
+
+	def section_band_caption(self, section_guid, caption, names):
+		"""The caption this schedule shows for a section band: its own, or the section's."""
+		return self.section_caption_overrides.get(section_guid, {}).get(_band_key(caption, names), caption)
+
+	def set_section_group_caption(self, parameter_names, caption):
+		"""Show ``caption`` over the section header group spanning exactly ``parameter_names`` in this
+		schedule only; the section's own caption (or a blank) goes back to the section's
+		(user, 2026-12-14). Returns the group."""
+		names = list(parameter_names)
+		group = next((group for group in self.header_groups
+					  if group['parameter_names'] == names and group.get('section_guid')), None)
+		if group is None:
+			raise ValueError('No section header group spans exactly those headers.')
+		section = self.catalog.get_section_by_guid(group['section_guid']) if self.catalog is not None else None
+		if section is None:
+			raise ValueError("Header group '{}' comes from a section that is no longer in the database.".format(
+				group['caption']))
+		section_caption = group.get('section_caption', group['caption'])
+		band = next((band_names for band_caption, band_names in section.bands()
+					 if band_caption == section_caption and set(names) <= set(band_names)), None)
+		if band is None:
+			raise ValueError("Header group '{}' isn't one of section '{}''s header groups.".format(
+				section_caption, section.name))
+		caption = (caption or '').strip()
+		captions = self.section_caption_overrides.setdefault(section.guid, {})
+		key = _band_key(section_caption, band)
+		if not caption or caption == section_caption:
+			captions.pop(key, None)
+			group['caption'] = section_caption
+			group.pop('section_caption', None)
+		else:
+			captions[key] = caption
+			group['caption'] = caption
+			group['section_caption'] = section_caption
+		if not captions:
+			del self.section_caption_overrides[section.guid]
+		self.validate()
+		return dict(group)
+
+	def section_header_text(self, param_name):
+		"""The header a section this schedule uses gives ``param_name``, or ``None``."""
+		for section, use in self._used_sections():
+			if param_name in section.parameter_names and param_name not in use['excluded']:
+				text = section.header_texts.get(param_name)
+				if text:
+					return text
+		return None
+
 	def sections_through(self, section):
 		"""The sections used here that are ``section`` or include it."""
 		return [
@@ -1841,25 +2047,35 @@ class Schedule(object):
 				self.header_groups = [group for group in self.header_groups if group not in groups]
 				continue
 			use['excluded'] = [name for name in section.parameter_names if name not in order]
-			bands = [(caption, [name for name in names if name in order]) for caption, names in section.bands()]
-			bands = [(caption, names) for caption, names in bands if names]
-			if sorted((group['caption'], sorted(group['parameter_names'])) for group in groups) == sorted(
-				(caption, sorted(names)) for caption, names in bands
-			):
+			if section is not None:
+				self._prune_section_captions(section)
+			bands = [
+				(caption, self.section_band_caption(section.guid, caption, names), [name for name in names if name in order])
+				for caption, names in section.bands()
+			]
+			bands = [band for band in bands if band[2]]
+			if sorted(
+				(group.get('section_caption', group['caption']), group['caption'], sorted(group['parameter_names']))
+				for group in groups
+			) == sorted((caption, shown, sorted(names)) for caption, shown, names in bands):
 				continue
 			self.header_groups = [group for group in self.header_groups if group not in groups]
 			if not _section_block_issue(section, order):
-				for caption, names in bands:
-					self.add_header_group(caption, names, section_guid=section.guid)
+				for caption, shown, names in bands:
+					self.add_header_group(shown, names, section_guid=section.guid, section_caption=caption)
 
-	def plan_section(self, section, excluded=None, after=None, previous=None):
+	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None):
 		"""Work out what applying ``section`` would do here, changing nothing.
 
 		``excluded`` lists the section's columns this schedule leaves out; by default, what it
 		leaves out already. The block goes where its first column already is, otherwise after
 		column ``after`` or at the end. A section used here that ``section`` includes is absorbed
-		into it. ``previous`` is the section's columns before an edit, when they've changed.
-		Raises ``ValueError`` if it can't be applied.
+		into it. ``previous`` is the section's columns before an edit, when they've changed, and
+		``previous_headers`` its headers then. Raises ``ValueError`` if it can't be applied.
+
+		Headers: a column shows the section's header (or, with none, the parameter's) unless this
+		schedule has its own. A schedule header that is the parameter's, or what the section said
+		before, isn't its own: it follows the section.
 		"""
 		if self.catalog is None:
 			raise ValueError('A schedule needs a catalog to use a section.')
@@ -1888,9 +2104,14 @@ class Schedule(object):
 				raise ValueError("Schedule '{}' already has {} in section '{}'.".format(
 					self.name, ', '.join(sorted(shared)), other.name))
 
+		linked = self.catalog.get_section_by_guid(section.guid) if use else None
 		if previous is None:
-			linked = self.catalog.get_section_by_guid(section.guid) if use else None
 			previous = set(linked.parameter_names) if linked is not None else set()
+		if previous_headers is None:
+			previous_headers = dict(linked.header_texts) if linked is not None else {}
+		for other in absorbs:
+			for name, text in other.header_texts.items():
+				previous_headers.setdefault(name, text)
 		removed = [name for name in current if name in previous and name not in block]
 		others = [name for name in current if name not in removed and name not in block]
 		first = next((name for name in current if name in block), None)
@@ -1922,23 +2143,35 @@ class Schedule(object):
 			groups.append(dict(group, parameter_names=sorted(rest, key=order.index)))
 		captions = []
 		for caption, names in section.bands():
+			shown = self.section_band_caption(section.guid, caption, names)
 			names = [name for name in names if name in block_names]
 			if names:
-				captions.append(caption)
+				captions.append(shown)
 				groups.append({
-					'caption': caption, 'parameter_names': names,
+					'caption': shown, 'parameter_names': names,
 					'top_row': 0, 'bottom_row': 0, 'section_guid': section.guid,
+					**({'section_caption': caption} if shown != caption else {}),
 				})
 
-		hidden = (self.hidden_field_names - set(removed) - block_names) | (section.hidden_parameter_names & block_names)
+		# A section doesn't decide what its schedules show (user, 2026-12-10): a column the schedule
+		# already has keeps its shown/hidden state, and the section's hidden columns are only the
+		# default for columns the schedule gains from it.
+		gained = block_names - set(current)
+		hidden = (self.hidden_field_names - set(removed)) | (section.hidden_parameter_names & gained)
 		kept = [name for name in current if name in order]
 		new_kept = [name for name in order if name in current]
 		local_headers = []
+		header_texts = {}
+		section_headers = section.header_texts
 		for name in block:
 			local = self.header_text_overrides.get(name)
 			param = self.catalog.get_column(name)
-			if local is not None and local != param.header_text:
-				local_headers.append((name, local, param.header_text))
+			standard = section_headers.get(name) or param.header_text
+			if local is None or local in (param.header_text, previous_headers.get(name), standard):
+				header_texts[name] = section_headers.get(name)
+			else:
+				header_texts[name] = local
+				local_headers.append((name, local, standard))
 		return SectionChange(
 			self, section,
 			order=order,
@@ -1962,6 +2195,11 @@ class Schedule(object):
 			captions=captions,
 			absorbs=absorbs,
 			local_headers=local_headers,
+			header_texts=header_texts,
+			section_headers={name: section_headers[name] for name in block if name in section_headers},
+			headers_changed=[
+				name for name in block if (header_texts.get(name) or None) != self.header_text_overrides.get(name)
+			],
 		)
 
 	def _check_section_blocks_except(self, section, order):
@@ -1984,8 +2222,17 @@ class Schedule(object):
 			family_name: param_overrides
 			for family_name, param_overrides in self.family_overrides.items() if param_overrides
 		}
+		section_headers = getattr(change, 'section_headers', {})
+		for name, text in getattr(change, 'header_texts', {}).items():
+			if name in clear_headers:
+				text = section_headers.get(name)
+			if text:
+				self.header_text_overrides[name] = text
+			else:
+				self.header_text_overrides.pop(name, None)
 		for name in clear_headers:
-			self.header_text_overrides.pop(name, None)
+			if name not in getattr(change, 'header_texts', {}):
+				self.header_text_overrides.pop(name, None)
 		self.field_names = list(change.order)
 		self.header_groups = [dict(group, parameter_names=list(group['parameter_names'])) for group in change.header_groups]
 		self.hidden_field_names = set(change.hidden)
@@ -1996,6 +2243,9 @@ class Schedule(object):
 		use['excluded'] = list(change.excluded)
 		absorbed = {other.guid for other in change.absorbs}
 		self.section_uses = [other for other in self.section_uses if other['section_guid'] not in absorbed]
+		for guid in absorbed:
+			self.section_caption_overrides.pop(guid, None)
+		self._prune_section_captions(change.section)
 		self.refresh_params()
 		self.validate()
 
@@ -2024,8 +2274,9 @@ class Schedule(object):
 	def move_columns(self, param_names, step):
 		"""Move columns one place left (``step`` -1) or right (+1), keeping them in order.
 
-		Returns ``False`` when they're already at that end. Raises ``ValueError`` if the
-		move would split a header group (moving every column of a group together is fine).
+		Returns ``False`` when they're already at that end. A column moved under a header group
+		joins it and one moved out from under it leaves it (``regroup_after_move``). Raises
+		``ValueError`` if the move would split a section or a header group.
 		"""
 		order = [param.name for param in self.params]
 		moving = set(param_names) & set(order)
@@ -2036,13 +2287,14 @@ class Schedule(object):
 			if order[index + step] not in moving:
 				order[index], order[index + step] = order[index + step], order[index]
 		self._check_section_blocks(order)
-		for group in self.header_groups:
-			columns = sorted(order.index(name) for name in group['parameter_names'])
-			if columns[-1] - columns[0] + 1 != len(columns):
-				raise ValueError("That would split header group '{}'. Select all of its columns to move it, "
-								 "or remove the group first.".format(group['caption']))
-		for group in self.header_groups:
-			group['parameter_names'].sort(key=order.index)
+		# A column moved under a header group joins it; one moved out from under it leaves it.
+		regrouped = regroup_after_move(
+			order, moving, [group['parameter_names'] for group in self.header_groups],
+			fixed=lambda names: any(group.get('section_guid') for group in self.header_groups
+								  if group['parameter_names'] is names))
+		for group, names in zip(self.header_groups, regrouped):
+			group['parameter_names'] = list(names)
+		self.header_groups = [group for group in self.header_groups if group['parameter_names']]
 		self.set_field_names(order)
 		return True
 
@@ -2116,7 +2368,9 @@ class Schedule(object):
 		if options is None:
 			self.unit_format_overrides.pop(param_name, None)
 		else:
-			self.unit_format_overrides[param_name] = Param._coerce_unit_format(options)
+			options = Param._coerce_unit_format(options)
+			_check_unit_format_fits(param.dtype, options, "'{}'".format(param_name))
+			self.unit_format_overrides[param_name] = options
 		self.validate()
 
 	# --- sheet parts ---------------------------------------------------------------
@@ -2189,8 +2443,20 @@ class Schedule(object):
 		columns = self._sheet_columns(columns)
 		repeat = set(self.sheet_repeat_names(columns))
 		others = [name for name, _width in columns if name not in repeat]
-		# A break on the first column, a repeated one or one no longer shown does nothing.
-		return [name for name in others[1:] if name in set(self.sheet_part_breaks)]
+		# A break on a column that is now hidden starts its part at the next shown column, so hiding a
+		# column doesn't undo the split (2026-12-14: the MAU's parts vanished that way). A break on the
+		# first column, a repeated one or one no longer in the schedule does nothing.
+		shown = set(others)
+		order = [param.name for param in self.params]
+		breaks = set()
+		for name in self.sheet_part_breaks:
+			if name in shown:
+				breaks.add(name)
+			elif name in order:
+				following = next((later for later in order[order.index(name) + 1:] if later in shown), None)
+				if following is not None:
+					breaks.add(following)
+		return [name for name in others[1:] if name in breaks]
 
 	def sheet_parts(self, columns=None):
 		"""The parts, as ``[{"columns": [names shown, in order], "width": inches}]``; empty when the
@@ -2343,6 +2609,10 @@ class Schedule(object):
 			return self
 
 		issues = []
+		order = [param.name for param in self.params]
+		for caption in split_header_groups(order, self.header_groups):
+			issues.append("Header group '{}' isn't over side-by-side columns; move its columns together or "
+						  "remove the group".format(caption))
 		for fam in self.fams:
 			fam.validate()
 			if fam.status == 'Error':
@@ -2382,6 +2652,9 @@ class Schedule(object):
 			elif getattr(param, 'is_combined', False):
 				issues.append("Unit format override for combined column '{}', which has no Revit unit format".format(
 					param_name))
+			elif not unit_format_fits(param.dtype, self.unit_format_overrides[param_name]):
+				issues.append("Unit format override for '{}', a {} column, which can't use it".format(
+					param_name, param.dtype))
 
 		sortable = set(self.sortable_column_names())
 		unsortable = [field['parameter'] for field in self.sort_group_fields if field['parameter'] not in sortable]
@@ -2432,7 +2705,10 @@ class Schedule(object):
 				param = param.with_overrides(**param_overrides)
 			self.params.append(param)
 
-	def add_header_group(self, caption, parameter_names, top_row=0, bottom_row=0, section_guid=None):
+	def add_header_group(self, caption, parameter_names, top_row=0, bottom_row=0, section_guid=None,
+						 allow_split=False, section_caption=None):
+		"""``allow_split``: loading a file whose group isn't side by side keeps it and flags the schedule,
+		so the database still opens and the group can be fixed (user, 2026-12-14)."""
 		clean_caption = '' if caption is None else str(caption).strip()
 		if not clean_caption:
 			raise ValueError('Header group caption is required.')
@@ -2454,7 +2730,7 @@ class Schedule(object):
 
 		group_parameter_names.sort(key=parameter_order.index)
 		column_indices = [parameter_order.index(name) for name in group_parameter_names]
-		if column_indices[-1] - column_indices[0] + 1 != len(column_indices):
+		if column_indices[-1] - column_indices[0] + 1 != len(column_indices) and not allow_split:
 			raise ValueError('Header group parameters must be contiguous in the schedule.')
 
 		if not isinstance(top_row, int) or not isinstance(bottom_row, int):
@@ -2471,6 +2747,9 @@ class Schedule(object):
 		# Marks a group a section made, so changing the section can rebuild it.
 		if section_guid:
 			group['section_guid'] = section_guid
+			# The section's own caption, when this schedule shows its own instead.
+			if section_caption and section_caption != clean_caption:
+				group['section_caption'] = section_caption
 		self.header_groups.append(group)
 		return dict(group)
 
@@ -2542,6 +2821,7 @@ class Schedule(object):
 					'top_row': group['top_row'],
 					'bottom_row': group['bottom_row'],
 					**({'section_guid': group['section_guid']} if group.get('section_guid') else {}),
+					**({'section_caption': group['section_caption']} if group.get('section_caption') else {}),
 				}
 				for group in self.header_groups
 			],
@@ -2583,6 +2863,10 @@ class Schedule(object):
 				{'section_guid': use['section_guid'], 'excluded': list(use['excluded'])}
 				for use in self.section_uses
 			]
+		if self.section_caption_overrides:
+			data['section_caption_overrides'] = {
+				guid: dict(captions) for guid, captions in self.section_caption_overrides.items()
+			}
 		return data
 
 	@classmethod
@@ -2604,6 +2888,7 @@ class Schedule(object):
 			header_groups=data.get('header_groups', []),
 			grid_column_width_overrides=data.get('grid_column_width_overrides', {}),
 			unit_format_overrides=data.get('unit_format_overrides', {}),
+			section_caption_overrides=data.get('section_caption_overrides', {}),
 			catalog=catalog,
 			field_names=data.get('field_names'),
 			family_overrides=data.get('family_overrides', {}),
@@ -2685,6 +2970,13 @@ class Schedule(object):
 			self.hidden_field_names.add(new_name)
 		for use in self.section_uses:
 			use['excluded'] = [new_name if name == old_name else name for name in use['excluded']]
+		for guid, captions in self.section_caption_overrides.items():
+			renamed = {}
+			for key, caption in captions.items():
+				band_caption, _, names = key.partition('\x1f')
+				renamed[_band_key(band_caption, [new_name if name == old_name else name
+												  for name in names.split('\x1e')])] = caption
+			self.section_caption_overrides[guid] = renamed
 		for field in self.sort_group_fields:
 			if field['parameter'] == old_name:
 				field['parameter'] = new_name
@@ -2918,6 +3210,95 @@ class Catalog(object):
 				found[fam.name] = info
 		return found
 
+	# --- section edits started from a schedule (user, 2026-12-11) ----------------
+
+	def section_owning(self, section, param_name):
+		"""The section, ``section`` or one inside it at any depth, that lists ``param_name`` itself."""
+		if param_name in section.own_parameter_names:
+			return section
+		for inner in section.included_sections():
+			found = self.section_owning(inner, param_name)
+			if found is not None:
+				return found
+		return None
+
+	def section_of_column(self, schedule, param_name):
+		"""The section ``schedule`` uses that holds its column ``param_name`` (the one listing it
+		itself, inside the linked one), or ``None``."""
+		for section, use in schedule._used_sections():
+			if param_name in section.parameter_names and param_name not in use['excluded']:
+				return self.section_owning(section, param_name)
+		return None
+
+	def set_section_header(self, section, param_name, text):
+		"""Give ``param_name`` the header ``text`` in ``section`` (blank, or the parameter's own
+		header, removes the section's), and update every schedule using it."""
+		texts = dict(section.own_header_texts)
+		text = '' if text is None else str(text).strip()
+		if text and text != self.get_column(param_name).header_text:
+			texts[param_name] = text
+		else:
+			texts.pop(param_name, None)
+		self.update_section(section, header_texts=texts)
+
+	def move_in_section(self, section, param_names, step, shown=None):
+		"""Move ``param_names``, which ``section`` lists itself, one place left (``step`` -1) or right
+		(+1) in the section, and update every schedule using it. ``shown`` are the columns a
+		schedule has: the move passes one of those (or an included section), not a column the
+		schedule leaves out. Returns ``False`` when they're already at that end of the section."""
+		moving = [name for name in param_names if name in section.own_parameter_names]
+		if not moving or len(moving) != len(set(param_names)):
+			raise ValueError("Only columns that section '{}' lists itself can be moved in it.".format(section.name))
+		members = list(section.members)
+		indices = [index for index, member in enumerate(members) if member in moving]
+		ends = (indices[0], indices[-1])
+		edge = ends[0] if step < 0 else ends[1]
+		neighbors = range(edge - 1, -1, -1) if step < 0 else range(edge + 1, len(members))
+		target = next((index for index in neighbors
+					   if members[index] not in moving
+					   and (shown is None or isinstance(members[index], dict) or members[index] in shown)), None)
+		if target is None:
+			return False
+		block = [members[index] for index in indices]
+		rest = [member for member in members if member not in moving]
+		anchor = members[target]
+		position = rest.index(anchor) + (0 if step < 0 else 1)
+		self.update_section(section, members=rest[:position] + block + rest[position:])
+		return True
+
+	def section_group_source(self, section, caption, param_names):
+		"""Where a schedule's header group ``caption`` over ``param_names`` comes from in
+		``section``: ``(section it's in, None)`` for a caption over a whole section, or ``(section,
+		group)`` for one of its own groups. ``(None, None)`` if it isn't found."""
+		names = set(param_names)
+		if section.caption == caption and names <= set(section.parameter_names):
+			return section, None
+		for group in section.header_groups:
+			if group['caption'] == caption and names <= set(group['parameter_names']):
+				return section, group
+		if section.caption is None:
+			for inner in section.included_sections():
+				found = self.section_group_source(inner, caption, param_names)
+				if found[0] is not None:
+					return found
+		return None, None
+
+	def change_section_group(self, section, group, caption):
+		"""Rename a header group in ``section`` (``group`` ``None`` means its caption over all
+		columns), or remove it when ``caption`` is blank, and update every schedule using it."""
+		caption = (caption or '').strip() or None
+		if group is None:
+			self.update_section(section, caption=caption)
+			return
+		groups = []
+		for own in section.header_groups:
+			if own is group:
+				if caption is None:
+					continue
+				own = dict(own, caption=caption)
+			groups.append(dict(own, parameter_names=list(own['parameter_names'])))
+		self.update_section(section, header_groups=groups)
+
 	def schedules_using(self, section):
 		"""The schedules that use ``section``, directly or through a section that includes it."""
 		return [schedule for schedule in self.schedules if schedule.sections_through(section)]
@@ -2951,6 +3332,7 @@ class Catalog(object):
 		``change.section`` says which that is. Changes nothing."""
 		self._check_section_name_free(proposed.name, ignore=section)
 		previous = {other.guid: set(other.parameter_names) for other in self.sections}
+		previous_headers = {other.guid: dict(other.header_texts) for other in self.sections}
 		changes = []
 		with self.proposing(proposed):
 			self._check_section_definition(proposed)
@@ -2958,7 +3340,8 @@ class Catalog(object):
 				self._check_section_definition(other)
 			for schedule in self.schedules:
 				for used in schedule.sections_through(section):
-					changes.append(schedule.plan_section(used, previous=previous[used.guid]))
+					changes.append(schedule.plan_section(
+						used, previous=previous[used.guid], previous_headers=previous_headers[used.guid]))
 		return changes
 
 	def commit_section_update(self, section, proposed, changes, clear_headers=None):
@@ -2977,6 +3360,7 @@ class Catalog(object):
 		section.own_hidden = set(proposed.own_hidden)
 		section.header_groups = [dict(group, parameter_names=list(group['parameter_names'])) for group in proposed.header_groups]
 		section.linker_tag_set = proposed.linker_tag_set
+		section.own_header_texts = dict(proposed.own_header_texts)
 		for change in changes:
 			change.schedule.apply_section_change(change, (clear_headers or {}).get(change.schedule.name, ()))
 
@@ -3000,6 +3384,8 @@ class Catalog(object):
 				if member == {'section': section.guid}:
 					members.extend(section.members)
 					other.own_hidden |= section.own_hidden
+					for param_name, text in section.own_header_texts.items():
+						other.own_header_texts.setdefault(param_name, text)
 					if not other.caption:
 						other.header_groups.extend(
 							{'caption': caption, 'parameter_names': list(columns)}
@@ -3122,6 +3508,7 @@ class Catalog(object):
 			if name in section.members:
 				section.members.remove(name)
 				section.own_hidden.discard(name)
+				section.own_header_texts.pop(name, None)
 			for group in section.header_groups:
 				if name in group['parameter_names']:
 					group['parameter_names'].remove(name)
@@ -3353,6 +3740,8 @@ class Catalog(object):
 			if old_name in section.own_hidden:
 				section.own_hidden.discard(old_name)
 				section.own_hidden.add(new_name)
+			if old_name in section.own_header_texts:
+				section.own_header_texts[new_name] = section.own_header_texts.pop(old_name)
 		known_names = self.known_names() | {old_name}
 		for param in self.params:
 			if param.formula:
@@ -3434,6 +3823,13 @@ class Catalog(object):
 			catalog._check_section_definition(section)
 		for schedule_data in data.get('schedules', []):
 			Schedule.from_dict(schedule_data, catalog=catalog)
+		# An older file may hold a schedule format its column's type can't use; Revit would refuse it.
+		for schedule in catalog.schedules:
+			for param in schedule.params:
+				options = schedule.unit_format_overrides.get(param.name)
+				if options is not None and not getattr(param, 'is_combined', False) \
+						and not unit_format_fits(param.dtype, options):
+					del schedule.unit_format_overrides[param.name]
 		return catalog
 
 	def save(self, path, extra=None):

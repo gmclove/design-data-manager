@@ -48,10 +48,12 @@ HIDDEN = "hidden"
 ITEMIZE = "itemize"
 SORTING = "sorting"
 COMMENTS = "comments"
+HEADER_GROUPS = "header_groups"
 INFORMATION = "information"
 # Columns change first, so settings can then apply to a column that was just added.
 UNIT_FORMAT = "unit_format"
-APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, UNIT_FORMAT, HEADING, WIDTH, HIDDEN, ITEMIZE, SORTING, COMMENTS)
+APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, UNIT_FORMAT, HEADING, WIDTH, HIDDEN, HEADER_GROUPS, ITEMIZE,
+               SORTING, COMMENTS)
 CHANGE_LABELS = {
     NAME: "Name",
     COLUMN_REMOVED: "Column Removed in Revit",
@@ -64,6 +66,7 @@ CHANGE_LABELS = {
     ITEMIZE: "Itemize Every Instance",
     SORTING: "Sorting/Grouping",
     COMMENTS: "Schedule Notes",
+    HEADER_GROUPS: "Header Groups",
     INFORMATION: "Information",
 }
 
@@ -281,6 +284,49 @@ def _setting_differences(spec, roles):
     return differences
 
 
+def shown_header_groups(groups, shown):
+    """Header groups as Revit shows them: ``[(caption, (shown columns...))]``, sorted, without groups
+    over no shown column. A group lists every column in its range; only the shown ones show which
+    it covers, so the database's and Revit's compare even where hidden columns differ."""
+    result = set()
+    for group in groups or ():
+        columns = tuple(name for name in shown if name in set(group.get("parameters") or ()))
+        if columns:
+            result.add(((group.get("caption") or "").strip(), columns))
+    return sorted(result)
+
+
+def header_groups_summary(groups):
+    if not groups:
+        return "None"
+    return "; ".join(f"{caption} ({len(columns)} column{'s' if len(columns) != 1 else ''})"
+                     for caption, columns in groups)
+
+
+def _apply_header_groups(schedule, revit_groups):
+    """Make the schedule's own header groups Revit's. Groups a section makes stay; one Revit shows
+    differently has to change in the section."""
+    order = [param.name for param in schedule.params]
+    shown = [name for name in order if name not in schedule.hidden_field_names]
+    section_groups = [group for group in schedule.header_groups if group.get("section_guid")]
+    from_sections = set(shown_header_groups(
+        [{"caption": group["caption"], "parameters": group["parameter_names"]} for group in section_groups], shown))
+    missing = from_sections - {(caption, tuple(columns)) for caption, columns in revit_groups}
+    if missing:
+        raise ValueError("header group(s) {} come from a section; change the section instead.".format(
+            ", ".join(sorted(caption for caption, _columns in missing))))
+    wanted = []
+    for caption, columns in revit_groups:
+        if (caption, tuple(columns)) in from_sections:
+            continue
+        first, last = order.index(columns[0]), order.index(columns[-1])
+        wanted.append((caption, order[first:last + 1]))  # the hidden columns between come along
+    schedule.header_groups = list(section_groups)
+    # Outer groups after inner ones, as Revit groups them.
+    for caption, names in sorted(wanted, key=lambda item: len(item[1])):
+        schedule.add_header_group(caption, names)
+
+
 def _schedule_differences(catalog, spec, finished):
     guid = spec["guid"]
     name = spec["name"]
@@ -306,6 +352,15 @@ def _schedule_differences(catalog, spec, finished):
                 # Same order, different headers, footers, blank lines or totals.
                 database_text += " (Other Settings Differ)"
             add(SORTING, database_value=database_text, revit_value=revit_text, value=revit_sorting)
+
+    # Older add-ins don't send header groups: nothing to compare.
+    if "header_groups" in finished:
+        shown = [column["parameter"] for column in finished["columns"] if not column["hidden"]]
+        database_groups = shown_header_groups(spec.get("header_groups"), shown)
+        revit_groups = shown_header_groups(finished["header_groups"], shown)
+        if database_groups != revit_groups:
+            add(HEADER_GROUPS, database_value=header_groups_summary(database_groups),
+                revit_value=header_groups_summary(revit_groups), value=revit_groups)
 
     database_columns = {column["parameter"]: column for column in spec["columns"]}
     unavailable = set(finished.get("unavailable", ()))
@@ -460,7 +515,11 @@ def _reorder(schedule, revit_order):
     position = {name: index for index, name in enumerate(revit_order)}
     current = _current_columns(schedule)
     # Sorting is stable: a column Revit doesn't have keeps its place among those at the end.
-    schedule.set_field_names(sorted(current, key=lambda name: position.get(name, len(position))))
+    order = sorted(current, key=lambda name: position.get(name, len(position)))
+    # Revit's order mustn't break a section's order or split a header group (2026-12-14: one did, and
+    # the database wouldn't open again). set_field_names checks the groups.
+    schedule._check_section_blocks(order)
+    schedule.set_field_names(order)
 
 
 def _with_column_added(current, parameter, revit_order):
@@ -486,7 +545,15 @@ def _apply_one(catalog, schedule, difference):
         parameter = value["parameter"]
         if catalog.get_param(parameter) is None:
             raise ValueError(f"'{parameter}' isn't a parameter in the database.")
-        schedule.set_field_names(_with_column_added(_current_columns(schedule), parameter, value["order"]))
+        current = _current_columns(schedule)
+        added = _with_column_added(current, parameter, value["order"])
+        position = added.index(parameter)
+        if position > 0 and schedule.field_names is not None:
+            # Like adding it in the Builder: it joins a header group it lands inside, and a section
+            # column goes back into its section's order.
+            schedule.add_columns([parameter], after=added[position - 1])
+        else:
+            schedule.set_field_names(added)
         schedule.override_param(parameter, header_text=value["heading"], grid_column_width=value["inches"])
         schedule.set_field_hidden(parameter, bool(value["hidden"]))
         if value.get("format_options") is not None:
@@ -509,6 +576,8 @@ def _apply_one(catalog, schedule, difference):
             value["sort_group_fields"], value["show_grand_total"], value["show_grand_total_title"],
             value["show_grand_total_count"], value["grand_total_title"],
         )
+    elif kind == HEADER_GROUPS:
+        _apply_header_groups(schedule, value)
     elif kind == COMMENTS:
         schedule.sync_comments_from_revit(value, actor=difference.actor, timestamp=difference.timestamp)
     else:

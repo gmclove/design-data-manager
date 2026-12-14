@@ -1,12 +1,14 @@
 """The Schedule Sections tab's windows: define a section, pick its schedules and preview what changes."""
+import copy
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 import pandas as pd
 
 from config.app_paths import FEATURES
-from ddm_windows import grab
-from revit_parameter_manager import ScheduleSection
+from ddm_windows import grab, owned
+from ddm_history import DraftHistory
+from revit_parameter_manager import ScheduleSection, regroup_after_move
 from table_view import DEFAULT_TABLE_VIEW
 
 _WHITE = "#ffffff"
@@ -35,6 +37,7 @@ def change_summary(change):
         ("Header Groups Replaced", change.replaced), ("Header Groups Trimmed", change.trimmed),
         ("Header Groups Dropped", change.dropped),
         ("Sections It Takes Over", [section.name for section in change.absorbs]),
+        ("Headers Changed", getattr(change, "headers_changed", [])),
     )
     return [f"{label}: {', '.join(names)}" for label, names in parts if names]
 
@@ -126,6 +129,7 @@ class SectionWindows:
                 proposed.name, proposed.members, caption=proposed.caption,
                 hidden_parameter_names=proposed.own_hidden, guid=proposed.guid,
                 header_groups=proposed.header_groups, linker_tag_set=proposed.linker_tag_set,
+                header_texts=proposed.own_header_texts,
             )
         else:
             self.catalog.commit_section_update(section, proposed, kept, clear_headers)
@@ -153,12 +157,14 @@ class SectionWindows:
         is called with the section once it's saved and the window has closed."""
         window = tk.Toplevel(getattr(self, "root", None))
         if getattr(self, "root", None) is not None:
-            window.transient(self.root)
+            owned(window, self.root)
         window.title(f"Section: {section.name}" if section else "Add Section")
         geometry = "1320x820"
         window.geometry(geometry)
         members = list(section.members) if section else []
         hidden = set(section.own_hidden) if section else set()
+        # The section's own column headers, in place of the parameters' (user, 2026-12-11).
+        headers = dict(section.own_header_texts) if section else {}
 
         def member_id(member):
             return f"section:{member['section']}" if isinstance(member, dict) else member
@@ -198,7 +204,7 @@ class SectionWindows:
 
         # Left: the section's columns, laid out like the Schedule Builder.
         left = ttk.LabelFrame(
-            panes, text="Columns, in Order (click headers to select them; click Hidden Column to hide one)",
+            panes, text="Columns, in Order (click a header to select it and edit the section's header; click Hidden Column to hide one)",
         )
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
         left_buttons = ttk.Frame(left)
@@ -225,13 +231,16 @@ class SectionWindows:
                         found[name] = included.name
             return found
 
+        def own_headers():
+            return {name: text for name, text in headers.items() if name in members}
+
         def draft():
             """The section as it stands in the window, or ``None`` while it can't be built."""
             try:
                 drafted = ScheduleSection(
                     name_var.get().strip() or "Section", list(members), caption=caption_var.get().strip() or None,
                     hidden_parameter_names=set(hidden), header_groups=own_groups,
-                    guid=section.guid if section else None,
+                    guid=section.guid if section else None, header_texts=own_headers(),
                 )
             except ValueError:
                 return None
@@ -254,17 +263,202 @@ class SectionWindows:
                     picked.append(member)
             return picked
 
-        def header_text(name):
+        def parameter_header(name):
             column = self.catalog.get_column(name)
             return column.header_text if column is not None else name
+
+        def inherited_header(name):
+            """The header without this section's own: an included section's, else the parameter's."""
+            for member in members:
+                if isinstance(member, dict):
+                    included = self.catalog.get_section_by_guid(member["section"])
+                    if name in included.header_texts:
+                        return included.header_texts[name]
+            return parameter_header(name)
+
+        def header_text(name):
+            return headers.get(name) if name in members and headers.get(name) else inherited_header(name)
+
+        def edit_header(name):
+            # One click on a header edits the section's header in place; blank goes back to the
+            # parameter's (or an included section's).
+            table = view["table"]
+            if name not in members:
+                found = origins().get(name)
+                messagebox.showinfo(
+                    "Section Header", f"'{name}' comes from section '{found}'; set its header there.", parent=window)
+                return
+            index = resolved_names().index(name)
+
+            def commit(text):
+                text = text.strip()
+                if text and text != inherited_header(name):
+                    headers[name] = text
+                else:
+                    headers.pop(name, None)
+                render_columns()
+
+            table.start_cell_edit(-1, index, headers.get(name, ""), commit, placeholder=inherited_header(name),
+                                  bbox=table.header_cell_bbox(index))
 
         def column_width(name):
             column = self.catalog.get_column(name)
             return column.grid_column_width if column is not None else 1.0
 
-        def render_columns(selection=None):
+        def build_rows():
+            """Where each column is included from, then the Parameter rows, which edit the parameters
+            themselves, as in the Schedule Builder (user, 2026-12-11)."""
+            names = resolved_names()
+            found = origins()
+            return [{
+                "section": "Section",
+                "label": "Included From",
+                "cells": [
+                    self._table_cell(found.get(name, ""), "inherited" if name in found else "set") for name in names
+                ],
+            }] + self._parameter_table_rows(names, [], schedule_window=True)
+
+        def edit_cell(row_index, column_index):
+            table = view["table"]
+            row = table.rows[row_index]
+            name = table.parameter_names[column_index]
+            if row.get("param_field") == "name":
+                return swap_member(name, row_index, column_index)
+            return self._edit_table_cell(table, build_rows, None, row_index, column_index,
+                                         on_columns_changed=lambda _field: render_columns())
+
+        def swap_member(old_name, row_index, column_index):
+            """Clicking a column's Name: pick a parameter to put in its place in the section."""
+            table = view["table"]
+            rename = lambda: self._edit_parameter_cell(  # noqa: E731
+                view["table"], build_rows, None, row_index, column_index,
+                lambda _field: render_columns(), rename=True)
+            if old_name not in members:
+                messagebox.showinfo(
+                    "Swap Parameter",
+                    f"'{old_name}' comes from section '{origins().get(old_name)}'; swap it there.", parent=window)
+                return None
+            choices = [
+                (combined.name, f"{combined.name} Combined {combined.header_text} {combined.pattern()}")
+                for combined in self.catalog.combined_params
+            ] + [
+                (param.name, f"{param.name} {param.header_text or ''} {param.group_under or ''}")
+                for param in self.catalog.params
+            ]
+
+            def swap(names):
+                new_name = names[0]
+                members[members.index(old_name)] = new_name
+                if old_name in hidden:
+                    hidden.discard(old_name)
+                    hidden.add(new_name)
+                headers.pop(old_name, None)
+                for group in own_groups:
+                    group["parameter_names"] = [
+                        new_name if name == old_name else name for name in group["parameter_names"]]
+                render_columns([new_name])
+
+            hint = (f"Puts the parameter you pick in place of {old_name}, keeping its place, header groups and "
+                    "hidden setting. The section's own header for it goes. Saving shows what changes in the "
+                    "schedules using the section.")
+            return self._pick_names(
+                table.winfo_toplevel(), f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True,
+                action="Swap", other_buttons=[("Rename Parameter Instead...", rename)],
+                disabled_names=set(resolved_names()),
+            )
+
+        def rename_group(group):
+            """One click on a header group's caption renames it in place (blank keeps it)."""
+            table = view["table"]
+            bbox = table.group_bbox(group)
+            if bbox is None:
+                return None
+            names = list(group["parameter_names"])
+            caption_now = caption_var.get().strip()
+            own = next((g for g in own_groups
+                        if g["caption"] == group["caption"] and set(names) <= set(g["parameter_names"])), None)
+            if own is None and group["caption"] != caption_now:
+                messagebox.showinfo(
+                    "Header Group",
+                    f"Header group '{group['caption']}' comes from an included section; rename it there.",
+                    parent=window)
+                return None
+
+            def commit(text):
+                text = text.strip()
+                if not text or text == group["caption"]:
+                    return
+                if own is None:
+                    caption_var.set(text)  # the caption over every column; redraws itself
+                    return
+                own["caption"] = text
+                render_columns()
+
+            return table.start_cell_edit(-1, -1, group["caption"], commit, placeholder="Group Name", bbox=bbox)
+
+        # Undo inside the unsaved draft (user, 2026-12-11): every draft change ends in a redraw, which
+        # records the draft as it was before it.
+        def draft_state():
+            return copy.deepcopy({
+                "name": name_var.get(), "caption": caption_var.get(), "linker": linker_var.get(),
+                "members": list(members), "hidden": sorted(hidden), "headers": dict(headers),
+                "groups": own_groups,
+            })
+
+        draft_history = DraftHistory()
+        tracked = {"state": None, "restoring": False}
+
+        def track_draft():
+            now = draft_state()
+            if tracked["state"] is not None and now != tracked["state"] and not tracked["restoring"]:
+                draft_history.record(tracked["state"])
+            tracked["state"] = now
+            undo_bar = view.get("undo_bar")
+            if undo_bar is not None:
+                undo_bar.update_buttons()
+
+        def restore_draft(state):
+            tracked["restoring"] = True
+            try:
+                name_var.set(state["name"])
+                linker_var.set(state["linker"])
+                members[:] = copy.deepcopy(state["members"])
+                hidden.clear()
+                hidden.update(state["hidden"])
+                headers.clear()
+                headers.update(state["headers"])
+                own_groups[:] = copy.deepcopy(state["groups"])
+                caption_var.set(state["caption"])  # redraws, through its trace
+                render_columns()
+            finally:
+                tracked["restoring"] = False
+            tracked["state"] = draft_state()
+
+        class DraftUndo:
+            """The draft's own steps, for the Undo and Redo buttons and keys."""
+            can_undo = staticmethod(draft_history.can_undo)
+            can_redo = staticmethod(draft_history.can_redo)
+
+            @staticmethod
+            def undo():
+                state = draft_history.undo(draft_state())
+                if state is not None:
+                    restore_draft(state)
+
+            @staticmethod
+            def redo():
+                state = draft_history.redo(draft_state())
+                if state is not None:
+                    restore_draft(state)
+
+        def render_columns(selection=None, follow=False):
+            """Redraw the table where it was scrolled to; ``follow`` scrolls to keep the selected
+            columns in view (after a move)."""
+            track_draft()
             if selection is None:
                 selection = selected_names()
+            old = view["table"]
+            scrolled = (old.xview()[0], old.yview()[0]) if old is not None and old.winfo_exists() else None
             for child in table_box.winfo_children():
                 child.destroy()
             view["table"] = None
@@ -280,22 +474,15 @@ class SectionWindows:
             groups = [
                 {"caption": caption, "parameter_names": list(columns)} for caption, columns in drafted.bands()
             ] if drafted is not None else []
-            found = origins()
-            rows = [{
-                "section": "Section",
-                "label": "Included From",
-                "cells": [
-                    self._table_cell(found.get(name, ""), "inherited" if name in found else "set") for name in names
-                ],
-            }]
-            for row in self._parameter_table_rows(names, [], schedule_window=True):
-                for cell in row["cells"]:
-                    cell["editable"] = False
-                rows.append(row)
+            rows = build_rows()
             table = self._build_override_table(
                 table_box, names, rows,
                 header_texts={name: header_text(name) for name in names},
                 groups=groups,
+                on_header_click=edit_header,
+                on_group_click=rename_group,
+                edit_on_click=True,
+                on_cell_double_click=edit_cell,
                 hidden_names=drafted.hidden_parameter_names if drafted is not None else set(hidden),
                 on_hidden_toggle=toggle_hidden_column,
                 grid_column_widths=[column_width(name) for name in names],
@@ -304,6 +491,13 @@ class SectionWindows:
             table.selected_indices = {index for index, name in enumerate(names) if name in set(selection)}
             table._draw_grid()
             view["table"] = table
+            if scrolled is not None:
+                window.update_idletasks()
+                table.xview_moveto(scrolled[0])
+                table.yview_moveto(scrolled[1])
+                table.on_view_changed()
+            if follow:
+                table.see_columns(selection)
             refresh_counts()
 
         def insert_members(picked):
@@ -401,10 +595,21 @@ class SectionWindows:
             indices = [index for index, member in enumerate(members) if member in chosen]
             if not indices or (step < 0 and indices[0] == 0) or (step > 0 and indices[-1] == len(members) - 1):
                 return
+            before = list(members)
             for index in (indices if step < 0 else reversed(indices)):
                 if members[index + step] not in chosen:
                     members[index], members[index + step] = members[index + step], members[index]
-            render_columns(selection)
+            # A column moved under one of the section's header groups joins it; moved out, it leaves.
+            try:
+                regrouped = regroup_after_move(
+                    resolved_names(), selection, [group["parameter_names"] for group in own_groups])
+            except ValueError as exc:
+                members[:] = before
+                messagebox.showwarning("Move Columns", str(exc), parent=window)
+                return
+            for group, names in zip(own_groups, regrouped):
+                group["parameter_names"] = list(names)
+            render_columns(selection, follow=True)
 
         def toggle_hidden_column(name):
             if name not in members:
@@ -544,7 +749,7 @@ class SectionWindows:
                 name=name_var.get(), members=list(members), caption=caption_var.get().strip() or None,
                 hidden_parameter_names=set(hidden),
                 header_groups=[dict(group, parameter_names=list(group["parameter_names"])) for group in own_groups],
-                linker_tag_set=linker_var.get(),
+                linker_tag_set=linker_var.get(), header_texts=own_headers(),
             )
             if section is not None:
                 return section.edited(**changes)
@@ -589,8 +794,39 @@ class SectionWindows:
 
         if section is not None:
             ttk.Button(bottom, text="Delete Section", command=delete).pack(side="left")
-        ttk.Button(bottom, text="Preview Changes...", command=preview, style="Action.TButton").pack(side="right")
-        ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        # Apply Changes... shows what changes in the schedules, then saves (user, 2026-12-11). Close and
+        # the window's X ask first when the draft has changes.
+        opened_state = draft_state()
+
+        def changed():
+            return draft_state() != opened_state
+
+        def close():
+            if changed():
+                choice = self._ask_section_close(window)
+                if choice is None:
+                    return
+                if choice == "apply":
+                    preview()
+                    return
+            window.destroy()
+
+        ttk.Button(bottom, text="Close", command=close).pack(side="right")
+        ttk.Button(bottom, text="Apply Changes...", command=preview, style="Action.TButton").pack(
+            side="right", padx=(0, 6))
+        window.protocol("WM_DELETE_WINDOW", close)
+
+        def after_undo():
+            # Undo or redo made new database objects: keep the draft, on the restored section.
+            nonlocal section
+            if section is not None:
+                section = self.catalog.get_section_by_guid(section.guid)
+            render_columns()
+            return True
+
+        if hasattr(self, "add_undo_controls"):
+            view["undo_bar"] = self.add_undo_controls(window, bottom, refresh=after_undo, local=DraftUndo)
+            view["undo_bar"].pack(side="right", padx=(0, 12))
         # The columns pane gets 3 of 4 parts of the width: wide enough there for its button row.
         window.update_idletasks()
         row = left_buttons.winfo_reqwidth()
@@ -600,6 +836,9 @@ class SectionWindows:
         window.name_var, window.caption_var = name_var, caption_var
         window.linker_var = linker_var
         window.names, window.hidden = members, hidden
+        window.headers, window.edit_header, window.own_groups = headers, edit_header, own_groups
+        window.edit_cell, window.swap_member, window.rename_group = edit_cell, swap_member, rename_group
+        window.close, window.changed, window.draft_undo = close, changed, DraftUndo
         window.schedule_vars = schedule_vars
         window.only_existing_var = only_existing_var
         window.preview, window.delete = preview, delete
@@ -618,12 +857,41 @@ class SectionWindows:
         window.lift()
         return window
 
+
+    def _ask_section_close(self, parent):
+        """Closing the section window with changes: "apply", "discard", or ``None`` to keep editing."""
+        dialog = tk.Toplevel(parent)
+        dialog.title("Unapplied Changes")
+        owned(dialog, parent, fixed_size=True)
+        ttk.Label(dialog, text="Apply Your Section Changes Before Closing?", style="Section.TLabel").pack(
+            anchor="w", padx=12, pady=(12, 4))
+        ttk.Label(
+            dialog, text="Apply Changes shows what changes in the schedules using the section before saving it. "
+                         "Discard closes without saving.", wraplength=380, justify="left",
+        ).pack(anchor="w", padx=12, pady=(0, 10))
+        choice = {"value": None}
+
+        def pick(value):
+            choice["value"] = value
+            dialog.destroy()
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=12, pady=(0, 12))
+        ttk.Button(buttons, text="Keep Editing", command=lambda: pick(None)).pack(side="right")
+        ttk.Button(buttons, text="Discard Changes", command=lambda: pick("discard")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Apply Changes...", command=lambda: pick("apply"), style="Action.TButton").pack(
+            side="right", padx=(0, 6))
+        dialog.protocol("WM_DELETE_WINDOW", lambda: pick(None))
+        grab(dialog)
+        dialog.wait_window()
+        return choice["value"]
+
     @staticmethod
     def _ask_group_caption(parent, on_caption):
         """The Schedule Builder's Name Header Group box; Group calls ``on_caption(text)``."""
         editor = tk.Toplevel(parent)
         editor.title("Name Header Group")
-        editor.transient(parent)
+        owned(editor, parent)
         grab(editor)
         editor.geometry("360x130")
         ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
@@ -672,8 +940,7 @@ class SectionWindows:
         window = tk.Toplevel(parent)
         window.title(title)
         window.geometry("1100x660")
-        window.transient(parent)
-
+        owned(window, parent)
         top = ttk.Frame(window)
         top.pack(fill="x", padx=10, pady=(10, 6))
         bottom = ttk.Frame(window)
@@ -726,12 +993,13 @@ class SectionWindows:
                 cell(row_number, 1, "\n".join(summary), foreground="#4b5563", columnspan=2)
                 row_number += 1
             for name, local, standard in change.local_headers:
+                source = "Section's" if name in getattr(change, "section_headers", {}) else "Parameter's"
                 header_var = tk.BooleanVar(window, value=False)
                 header_vars.append((row, name, header_var))
                 tk.Checkbutton(
                     grid, variable=header_var, background="#fef3c7", activebackground="#fef3c7", font=_BODY_FONT,
-                    anchor="w", text=f"Use the Parameter's Header for {name}: this schedule shows '{local}', "
-                    f"the parameter says '{standard or ''}'",
+                    anchor="w", text=f"Use the {source} Header for {name}: this schedule shows '{local}', "
+                    f"the {source[:-2].lower()} says '{standard or ''}'",
                 ).grid(row=row_number, column=1, columnspan=2, sticky="ew", padx=1, pady=1)
                 row_number += 1
         if problems:

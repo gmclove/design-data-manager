@@ -14,7 +14,7 @@ import pandas as pd
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from ddm_windows import grab
+from ddm_windows import grab, owned
 
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_family_category_definitions import REVIT_FAMILY_CATEGORY_TABLE
@@ -53,6 +53,7 @@ from ddm_clipboard import context_menu, copy_text, install_mouse_wheel, paste_te
 from ddm_combined import CombinedParamWindows
 from ddm_dropdown import SearchableCombobox
 from ddm_formula import FormulaBuilderWindows
+from ddm_history import History
 from ddm_revit_sync import RevitSyncWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
@@ -230,6 +231,10 @@ class DDMGUI(
         apply_table_style(self.root)
 
         self.catalog = Catalog()
+        # One undo history for the whole database, whatever window changes it (user, 2026-12-11).
+        self.history = History()
+        self._restoring_history = False
+        self._undo_windows = []
         self.load_issues: List[str] = []
         self.warning_text = None
         self.param_tree = None
@@ -288,6 +293,8 @@ class DDMGUI(
         header.columnconfigure(0, weight=1)
 
         ttk.Label(header, text="DDM Review", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        self.undo_bar = self.add_undo_controls(self.root, header)
+        self.undo_bar.grid(row=0, column=1, sticky="e")
 
         toolbar = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         toolbar.grid(row=1, column=0, sticky="ew")
@@ -384,6 +391,7 @@ class DDMGUI(
                 self.catalog, Path(self.checkpoint_path).name,
                 widths_folder=get_revit_widths_folder(Path(self.checkpoint_path).resolve()),
                 sync_path=get_revit_sync_path(Path(self.checkpoint_path).resolve()),
+                schedule_data_path=Path(get_database_output_paths(self.checkpoint_path)["schedule_data"]).resolve(),
                 **({"namespace": module.namespace} if module else {}),
             )
             output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -645,7 +653,7 @@ class DDMGUI(
 
         dialog = tk.Toplevel(root)
         dialog.title("Revit Macro Settings")
-        dialog.transient(root)
+        owned(dialog, root)
         dialog.geometry("520x220")
         ttk.Label(dialog, text="Install the Schedule Macro In", style="Section.TLabel").pack(anchor="w", padx=10, pady=(10, 4))
         ttk.Label(
@@ -1129,7 +1137,7 @@ class DDMGUI(
 
         popup = tk.Toplevel(self.root)
         popup.title(f"Edit {self._humanize_column_name(field_name)}")
-        popup.transient(self.root)
+        owned(popup, self.root)
         grab(popup)
         popup.geometry("360x110")
 
@@ -1267,6 +1275,7 @@ class DDMGUI(
             session["pending"] = True
             if session.get("on_pending") is not None:
                 session["on_pending"]()
+            self._record_history()
             return []
         for schedule in self.catalog.schedules:
             schedule.refresh_params()
@@ -1276,6 +1285,7 @@ class DDMGUI(
             [f"{name}: {message}" for _kind, name, message in issues]
             or ["Validation passed. No warnings found."]
         )
+        self._record_history()
         return issues
 
     # --- editing ----------------------------------------------------------------
@@ -1340,8 +1350,10 @@ class DDMGUI(
                 # Refuse a bad type before asking about the GUID.
                 param._validate_dtype_name(value)
                 param._validate_formula_compatibility(value)
-                if not self._confirm_dtype_change(param, value):
+                keep_guid = self._confirm_dtype_change(param, value)
+                if keep_guid is None:
                     return
+                param.set_dtype(value, keep_guid=keep_guid)
             param.dtype = value
         elif column_name == "group_under":
             param.group_under = value or None
@@ -1382,19 +1394,42 @@ class DDMGUI(
             return None
         return not choice
 
-    def _confirm_dtype_change(self, param, new_dtype: str) -> bool:
-        """Warn that a new data type gives the parameter a new GUID. True to go ahead."""
-        return messagebox.askokcancel(
+    def _confirm_dtype_change(self, param, new_dtype: str) -> Optional[bool]:
+        """Warn that a new data type gives the parameter a new GUID. Returns ``keep_guid`` (``False``:
+        new GUID, the normal way), or ``None`` to cancel. Keeping the GUID needs a second confirmation
+        (user, 2026-12-14)."""
+        root = getattr(self, "root", None)
+        choice = messagebox.askyesnocancel(
             "Parameter GUID Will Change",
             f"Changing '{param.name}' from {param.dtype} to {new_dtype} gives it a new GUID: Revit ties a "
             "shared parameter's GUID to its data type.\n\n"
             "In Revit it becomes a different parameter. Families and projects that use the old one keep "
             "their values under the old GUID until the parameter is replaced there.\n\n"
-            "OK: change the data type and assign a new GUID\nCancel: keep the current data type",
+            "Yes: change the data type and assign a new GUID (default)\n"
+            "No: change the data type but keep the current GUID\n"
+            "Cancel: keep the current data type",
+            icon=messagebox.WARNING,
+            default=messagebox.YES,
+            parent=root,
+        )
+        if choice is None:
+            return None
+        if choice:
+            return False
+        confirmed = messagebox.askokcancel(
+            "Keep the Same GUID?",
+            f"Keep GUID {param.guid} for '{param.name}' as a {new_dtype} parameter?\n\n"
+            "Revit treats a shared parameter GUID as one parameter with one data type. Any family or project "
+            f"that already has '{param.name}' as {param.dtype} will clash with the new shared parameter file: "
+            "Revit may refuse to load it, or keep the old data type.\n\n"
+            "Only keep the GUID if no family or project has this parameter yet, or you will replace it in each "
+            "one by hand.\n\n"
+            "OK: keep the same GUID\nCancel: don't change the data type",
             icon=messagebox.WARNING,
             default=messagebox.CANCEL,
-            parent=getattr(self, "root", None),
+            parent=root,
         )
+        return True if confirmed else None
 
     def _set_family_field(self, fam, column_name: str, new_value):
         value = cell_text(new_value)
@@ -1443,7 +1478,7 @@ class DDMGUI(
         owner = (parent or self.root).winfo_toplevel()
         dialog = tk.Toplevel(owner)
         dialog.title(f"Add New {label}")
-        dialog.transient(owner)
+        owned(dialog, owner)
         dialog.geometry("420x200")
         previous_grab = owner.grab_current()
 
@@ -1556,7 +1591,7 @@ class DDMGUI(
 
         window = tk.Toplevel(self.root)
         window.title("Family Name Builder")
-        window.transient(self.root)
+        owned(window, self.root)
         grab(window)
         window.geometry("720x480")
 
@@ -1672,7 +1707,7 @@ class DDMGUI(
 
         window = tk.Toplevel(self.root)
         window.title("Parameter Name Builder")
-        window.transient(self.root)
+        owned(window, self.root)
         grab(window)
         window.geometry("720x480" if param is None else "720x400")
 
@@ -1974,7 +2009,7 @@ class DDMGUI(
         heading, list_label, parameter_text = self._override_questions(param_name, value, location, attribute)
         dialog = tk.Toplevel(self.root)
         dialog.title("Override Default Value")
-        dialog.transient(self.root)
+        owned(dialog, self.root)
         grab(dialog)
         dialog.geometry("480x420" if connected else "480x220")
 
@@ -2027,7 +2062,7 @@ class DDMGUI(
         owner = parent.winfo_toplevel()
         info = tk.Toplevel(owner)
         info.title("Override Rules")
-        info.transient(owner)
+        owned(info, owner)
         info.geometry("620x560")
 
         frame = ttk.Frame(info)
@@ -2079,9 +2114,10 @@ class DDMGUI(
     def _parameter_table_rows(self, parameter_names: Sequence[str], families, schedule_window: bool = False) -> List[dict]:
         """The Parameter section: each column's name and Parameter Default values.
 
-        In the schedule window (``schedule_window``) Default Header (the parameter's own
-        header text, in gray when it's just the name) and Default Column Width rows follow
-        the name, and the cells edit the parameter itself; elsewhere they're read-only.
+        In the schedule window (``schedule_window``) a Data Type row (for information, in gray),
+        Default Header (the parameter's own header text, in gray when it's just the name) and
+        Default Column Width rows follow the name, and the cells edit the parameter itself;
+        elsewhere they're read-only.
         """
         definitions = [
             self.catalog.get_column(name)
@@ -2098,6 +2134,18 @@ class DDMGUI(
             "cells": [self._table_cell(name, editable=editable(param)) for name, param in zip(parameter_names, definitions)],
         }]
         if schedule_window:
+            # For information only, in gray (user, 2026-12-14): a data type changes from the Parameters tab,
+            # where the GUID question is asked.
+            rows.append({
+                "section": "",
+                "label": "Data Type",
+                "info_only": True,
+                "cells": [
+                    self._table_cell(None) if param is None else self._table_cell(
+                        "Combined" if getattr(param, "is_combined", False) else param.dtype, "inherited")
+                    for param in definitions
+                ],
+            })
             rows.append({
                 "section": "",
                 "label": "Default Header",
@@ -2534,7 +2582,12 @@ class DDMGUI(
         )
 
     def _build_override_table(self, parent, parameter_names, rows, **kwargs) -> "OverrideTable":
-        """An ``OverrideTable`` with scroll bars, packed into ``parent``."""
+        """An ``OverrideTable`` with scroll bars, packed into ``parent``.
+
+        Every table window wraps body text and grows its rows to fit, except formula rows, which stay
+        one line (user, 2026-12-11: the standard for all table windows).
+        """
+        kwargs.setdefault("wrap_body", True)
         frame = ttk.Frame(parent)
         frame.pack(fill="both", expand=True)
         table = OverrideTable(frame, parameter_names, rows=rows, **kwargs)
@@ -2738,7 +2791,7 @@ class DDMGUI(
         parent = getattr(self, "root", None)
         dialog = tk.Toplevel(parent)
         dialog.title("Duplicate Schedule")
-        dialog.transient(parent)
+        owned(dialog, parent)
         grab(dialog)
         dialog.geometry("420x150")
         ttk.Label(dialog, text=f"Copy of: {schedule_name}").pack(anchor="w", padx=10, pady=(10, 2))
@@ -2785,7 +2838,7 @@ class DDMGUI(
         disabled_names = frozenset(disabled_names)
         picker = tk.Toplevel(parent)
         picker.title(title)
-        picker.transient(parent)
+        owned(picker, parent)
         grab(picker)
         picker.geometry("560x520")
 
@@ -3036,13 +3089,28 @@ class DDMGUI(
 
         form = tk.Toplevel(self.root)
         form.title(title)
-        form.transient(self.root)
+        owned(form, self.root)
         grab(form)
         form.geometry("960x760")
         title_bar = ttk.Frame(form)
         title_bar.pack(fill="x", padx=12, pady=(10, 4))
         ttk.Label(title_bar, text=title, style="Title.TLabel").pack(side="left")
         self._info_button(title_bar).pack(side="right")
+
+        def reopen_after_undo():
+            # Undo or redo made new database objects: open this family again (by name), in place.
+            geometry = form.geometry()
+            form.destroy()
+            names = [family.name for family in self.catalog.families]
+            if fam.name in names:
+                self._open_family_window(names.index(fam.name))
+                reopened = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)
+                            and w.title() == title and w.winfo_exists()]
+                if reopened:
+                    reopened[-1].geometry(geometry)
+            return False
+
+        self.add_undo_controls(form, title_bar, refresh=reopen_after_undo).pack(side="right", padx=(0, 8))
 
         row = self.families_df.iloc[row_index]
         entries = {}
@@ -3159,6 +3227,123 @@ class DDMGUI(
         self._generate_revit_schedule_macro_file()
         return True
 
+    # --- undo and redo (user, 2026-12-11) ------------------------------------------
+
+    def _record_history(self):
+        """After a change: the database as it is now becomes the newest undo step."""
+        history = getattr(self, "history", None)  # tests may build the app without its __init__
+        if history is not None and not getattr(self, "_restoring_history", False):
+            history.record(self._catalog_state())
+
+    def _reset_history(self):
+        """A database was loaded or imported: nothing to undo yet."""
+        if getattr(self, "history", None) is not None:
+            self.history.reset(self._catalog_state())
+
+    def undo(self, _event=None):
+        """Put the database back one step, in every window."""
+        return self._step_history(self.history.undo, "Undo")
+
+    def redo(self, _event=None):
+        return self._step_history(self.history.redo, "Redo")
+
+    def _step_history(self, step, label):
+        state = step()
+        root = getattr(self, "root", None)
+        if state is None:
+            if root is not None:
+                root.bell()
+            return "break"
+        self._restoring_history = True
+        try:
+            self.catalog = Catalog.from_dict(json.loads(state))
+            session = self._builder_session()
+            if session is not None:
+                # The Builder's schedule, in the restored database (found by GUID: undo can rename it).
+                old = session["schedule"]
+                session["schedule"] = next(
+                    (schedule for schedule in self.catalog.schedules if schedule.guid == old.guid), old)
+            self.validate_all()
+        finally:
+            self._restoring_history = False
+        self._refresh_undo_windows()
+        self._append_message(f"{label}: the database is back as it was {'one step earlier' if label == 'Undo' else 'before the undo'}.")
+        return "break"
+
+    def add_undo_controls(self, window, bar, refresh=None, local=None):
+        """Undo and Redo buttons in ``bar`` (packed by the caller) and Ctrl+Z / Ctrl+Shift+Z in ``window``.
+
+        After an undo or redo the database objects are new, so a window that shows them is redrawn:
+        ``refresh()`` redraws (or reopens) it; ``None`` leaves it as it is (the main window redraws
+        itself). ``local`` is a window's own draft history (``undo()``, ``redo()``, ``can_undo()``,
+        ``can_redo()``), used first while it has steps. Typing in a text box keeps its own keys.
+        """
+        if getattr(self, "history", None) is None:  # tests may build the app without its __init__
+            self.history, self._undo_windows = History(), []
+        frame = ttk.Frame(bar)
+        undo_button = ttk.Button(frame, text="\u21b6 Undo", width=8)
+        redo_button = ttk.Button(frame, text="Redo \u21b7", width=8)
+        undo_button.pack(side="left")
+        redo_button.pack(side="left", padx=(4, 0))
+
+        def do(which):
+            if local is not None and getattr(local, f"can_{which}")():
+                getattr(local, which)()
+                update()
+                return "break"
+            return getattr(self, which)()
+
+        def on_key(which, event):
+            if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Combobox, tk.Spinbox)):
+                return None  # typing: the text box keeps the keys
+            return do(which)
+
+        def update():
+            if not frame.winfo_exists():
+                self.history.forget(update)
+                return
+            can_undo = self.history.can_undo() or (local is not None and local.can_undo())
+            can_redo = self.history.can_redo() or (local is not None and local.can_redo())
+            undo_button.state(["!disabled"] if can_undo else ["disabled"])
+            redo_button.state(["!disabled"] if can_redo else ["disabled"])
+
+        undo_button.configure(command=lambda: do("undo"))
+        redo_button.configure(command=lambda: do("redo"))
+        window.bind("<Control-z>", lambda event: on_key("undo", event), add="+")
+        # Ctrl+Shift+Z: with Shift held, the key is "Z".
+        window.bind("<Control-Z>", lambda event: on_key("redo", event), add="+")
+        self.history.listen(update)
+        frame.bind("<Destroy>", lambda event: event.widget is frame and self.history.forget(update), add="+")
+        if refresh is not None:
+            self._undo_windows.append((window, refresh))
+        update()
+        frame.update_buttons = update
+        frame.undo, frame.redo, frame.on_key = (lambda: do("undo")), (lambda: do("redo")), on_key
+        return frame
+
+    def _refresh_undo_windows(self):
+        """After an undo or redo: redraw (or reopen, or close) each open window that shows the database."""
+        windows, self._undo_windows = self._undo_windows, []
+        for window, refresh in windows:
+            try:
+                alive = bool(window.winfo_exists())
+            except tk.TclError:
+                alive = False
+            if not alive:
+                continue
+            kept = refresh()
+            # A window redrawn in place stays registered; one reopened registered itself again.
+            if kept:
+                self._undo_windows.append((window, refresh))
+
+    def _close_on_undo(self, window, name):
+        """For a tool window that works on what it read when it opened: close it after an undo."""
+        def refresh():
+            window.destroy()
+            self._append_message(f"{name} closed: undo or redo changed the database it was showing. Open it again.")
+            return False
+        return refresh
+
     # --- unsaved changes ----------------------------------------------------------
 
     def _catalog_state(self) -> str:
@@ -3236,8 +3421,7 @@ class DDMGUI(
         root = self.root
         dialog = tk.Toplevel(root)
         dialog.title("Unsaved Changes")
-        dialog.transient(root)
-        dialog.resizable(False, False)
+        owned(dialog, root, fixed_size=True)
         ttk.Label(dialog, text="Unsaved Changes", style="Section.TLabel").pack(anchor="w", padx=14, pady=(12, 4))
         ttk.Label(
             dialog,
@@ -3321,6 +3505,7 @@ class DDMGUI(
         self.checkpoint_path = Path(checkpoint_path)
         self.validate_all()
         self._mark_saved()
+        self._reset_history()
         lines = [f"Loaded database from {checkpoint_path}"]
         if issues:
             lines.append(f"{len(issues)} problem(s) in the file were fixed or skipped while loading:")
@@ -3369,6 +3554,7 @@ class DDMGUI(
         self.catalog = result.catalog
         self.load_issues = result.issues
         self.validate_all()
+        self._reset_history()
         lines = list(result.summary)
         lines.extend(f"  {correction}" for correction in result.corrections)
         if result.issues:

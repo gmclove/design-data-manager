@@ -2,6 +2,184 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: A schedule can rename a section's header group for itself
+- User: renaming a section header group in the Schedule Builder now asks **This Schedule Only** or **Update
+  Section**. Before, only the section could rename it.
+- `Schedule.section_caption_overrides` stores captions by section guid, then band key (the section's
+  caption and its columns). `set_section_group_caption` sets or clears one. A schedule group showing its own
+  caption keeps the section's in `section_caption`, so the section can still find it.
+- Captions survive section edits, save, load and the CSV (a `section_caption` column). A caption for a band
+  the section renamed or removed is dropped.
+
+## 2026-12-14: Hidden break columns no longer undo sheet parts
+- User: rebuilding the MAU updated only 3 schedules, not its parts. Its Part B break was on
+  `IPS_COIL_PreClg_Air_Design_CFM`, now hidden. A break on a hidden column was ignored, so the schedule
+  counted as unsplit and its parts weren't built. Boiler (Steam) had the same problem.
+- `sheet_part_breaks_in_use` now moves a break on a hidden column to the next shown column. The MAU's
+  Part B starts at `IPS_COIL_PreClg_QTY` again.
+
+## 2026-12-14: Build summary names its data and code
+- User: widths and header groups still didn't come through. The Review Revit Changes file Revit sent at
+  15:03 has no header groups, which Revit has sent back since cbd0473 (12-10). So Revit was running a
+  macro or add-in build from before then.
+- The build summary now ends with where the schedules came from (the file and its save time, or the data
+  built into the macro) and the macro's generation time or the add-in's version. An old build in use is
+  then plain to see.
+
+## 2026-12-14: Split header groups from Revit column orders
+- User: the IPS database wouldn't open ("Header group parameters must be contiguous"). Review Revit Changes
+  had accepted Revit's older column order for 22 schedules, which split 3 header groups in 2 schedules
+  (`_SPACES - Air Balance`, `DUCT MOUNTED HEATING  COIL (HHW)`). It also broke section order in 16 more.
+- Data: restored the 12-11 order for those 18 schedules and kept the 4 clean reorders (MAU, Enthalpy ER
+  AHU, AHU Exhaust (SHR), Boiler (Steam)). Backup: `database.ddm.backup-2026-12-14-uploaded.json`.
+- Code:
+  - A split group now loads and flags the schedule (`allow_split`, `split_header_groups` in validate),
+    instead of stopping the load.
+  - `set_field_names` refuses an order that splits a group.
+  - Review Revit Changes' column order also checks section blocks.
+  - A column added from Revit goes through `add_columns`, so it joins the group it lands in.
+
+## 2026-12-14: Header group and width changes reach Revit
+- User: header group and width changes weren't always showing in rebuilt schedules. Two causes:
+  - **The macro used old data.** The macro carried its schedules data built in, and Revit can keep
+    running an older build of the macro module after a save. Each macro run now reads the schedules file
+    Save writes (`schedule_data_path`) and falls back to the built-in data only if it can't.
+  - **The add-in skipped header groups after a save.** Its after-save check
+    (`CheckSaved` → `DdmMatches`, `DdmOtherRolesMatch`, `DdmSheetPartsMatch`) didn't compare header groups.
+    A header-group-only change counted as "already in Revit" and was marked synced without a rebuild. They
+    now compare the captions over the columns each schedule shows (`DdmHeaderGroupsMatch`), reading the
+    table in a rolled-back transaction.
+
+## 2026-12-14: Unit formats only for unit types; Unit Format window like Revit's; add-in skips mismatches
+- User: Build Schedules failed whole schedules (MAU, Enthalpy ER AHU) with "specTypeId is not a measurable
+  spec identifier". This happens when a column with a number format is Text or Integer in the Revit project.
+  The add-in now checks `UnitUtils.IsMeasurableSpec` and skips that column's format. It lists the column and
+  its Revit type under Problems and builds the rest. Any other single-column format error is reported the
+  same way, instead of stopping the schedule. Format compare and Send Schedules skip such columns too.
+- User: unit formats are only for types with units (`can_have_unit_format`, `unit_format_fits`).
+  - Param and schedule formats on Text, Integer and Yes/No are refused.
+  - A data type change clears formats that no longer fit.
+  - Older files drop them on load.
+  - `column_format_options` sends none for those types.
+  - The Builder's Unit Format rows read "No Unit Format", shaded.
+- User: the Unit Format window (`ddm_unit_format.py`) now follows Revit's Format window.
+  - Parameter default / Use default settings / This format choices.
+  - Units, a Rounding drop-down (Revit's list plus Custom with an increment) and Unit symbol.
+  - Checkboxes for the zeros and digit grouping, saved explicitly.
+  - Inherited settings show grayed out.
+  - A live sample, and OK in place of Save.
+- Future task noted in `standardizing-schedules-tasks.md`: TSP and ESP parameters from Text to numbers.
+
+## 2026-12-14: Data Type row in the Parameter section
+- User: a gray, information-only Data Type row under Name in the Schedule Builder's and section window's
+  Parameter rows. A combined column shows "Combined".
+
+## 2026-12-14: Keep the GUID when changing a data type
+- User: the data type warning now offers to keep the same GUID instead of assigning a new one: Yes is a new
+  GUID (the default), No keeps the GUID, Cancel. Keeping it opens a second "Keep the Same GUID?" window first,
+  and cancelling there changes nothing. `Param.set_dtype(new, keep_guid=False)`.
+
+## 2026-12-11: Undo and redo everywhere; section window Apply Changes and Close
+- User: Undo and Redo buttons in every window, with Ctrl+Z and Ctrl+Shift+Z. There's one shared history of
+  database steps (`ddm_history.py`, recorded in `validate_all`). Open windows redraw or reopen after an undo,
+  and tool windows that work on what they read close. The section window has draft steps until you apply.
+  On the IPS database, an undo takes about 2 s, and the Builder reopens the MAU in place.
+- User: the section window's Preview Changes... is now Apply Changes.... Close, and the window's X, ask
+  Apply/Discard/Keep Editing when there are unapplied changes.
+
+## 2026-12-11: Moved columns join and leave header groups
+- User: a column moved left or right should join the header group it ends up under, so the database groups
+  what the GUI shows. `regroup_after_move` does this in `Schedule.move_columns` and in the section window's
+  move. Moves that would overlap two groups, or leave two over the same columns, are refused. Tests updated
+  for the old "split header group" refusal.
+
+## 2026-12-11: Clicking away from a section header edit no longer errors
+- The DDM log showed a Tk error: saving a section window edit by clicking elsewhere redrew the window with a new
+  table, and the click then reached for the old one. `OverrideTable._on_mouse_down` now stops when its table is
+  gone.
+
+## 2026-12-11: The section window catches up with the Schedule Builder
+- User: the section window didn't wrap text, its Parameter rows were grayed out, and a parameter couldn't be
+  swapped by clicking its name. Now every table window wraps text, except formula rows. The section window's
+  Parameter rows can be edited, its Name cell swaps the column (part of the section draft), and clicking a
+  header group's caption renames it.
+- User: moving a column scrolled the view back to the far left. The section window now keeps its scroll
+  position when it redraws. Both it and the Builder follow a moved column once it leaves the view
+  (`OverrideTable.see_columns`).
+
+## 2026-12-11: The Schedule Builder asks before changing a section
+- User: editing a section's columns in the Builder didn't say whether it reached the section. Header edits
+  on a section column now ask: This Schedule Only, or Update Section, which lists the schedules using it.
+  Moves inside a section and renaming or ungrouping a section's header group, which were refused, now offer
+  to make the change in the section. New `Catalog` helpers: `section_of_column`, `set_section_header`,
+  `move_in_section`, `section_group_source` and `change_section_group`. Fixed the user guide, which said
+  ungrouping a section's group changed the section when the Builder actually refused it.
+
+## 2026-12-11: Sections can set column headers
+- User: under a section's header group, short headers like `QTY` and `FPI` give enough context. A section now
+  has its own headers (`ScheduleSection.own_header_texts`, saved as `header_texts` and in the CSV as
+  `section_header_texts`). Linking writes them into the schedule's header overrides, a change to the section
+  reaches every schedule still showing its old header, and a schedule's own header is kept and listed in the
+  preview. The section window edits a header with one click on it. In the Builder, clearing a section
+  column's header goes back to the section's header.
+
+## 2026-12-11: Default Header bold updates when a header is cleared
+- User: clearing a schedule column header didn't bold the Default Header until something else redrew. The header
+  edit now redraws the rows too, as a width edit already did.
+
+## 2026-12-11: Schedule Builder fast on big schedules
+- User: the Builder took over a minute to open the Makeup Air Unit master (160 columns) and froze on every click.
+  Profiled: 80 of 94 s were 82,648 `Font.measure` calls (about 1 ms each on Linux/Wayland) from wrapping headers
+  and cells, and every click redraws the grid. `ddm_override_table.text_width` now sums per-character widths,
+  each measured once per font (kerning ignored: a pixel or so, only where lines wrap); line breaks are found by
+  binary search; `font_line_height` is cached. Opening the MAU: 94 s -> 3 s; a click's redraw: ~23 s -> 0.26 s.
+
+## 2026-12-11: New windows open in front again
+- User: the Schedule Builder didn't show. Since windows stopped being transient (for minimize/maximize), GNOME on
+  Wayland opened them behind the app. `ddm_windows.owned` now puts a new window on top for a moment when it first
+  shows and gives it the focus. The binding has to come before `lift()`, which shows an unshown window at once.
+
+## 2026-12-11: Header Groups From Revit
+- User: copy header groups made in Revit onto an existing schedule without taking anything else; Review Revit
+  Changes can't compare schedules it doesn't track (the new MAU master, ones built by hand in Revit). Schedule
+  Builder > **Header Groups From Revit...** (`open_header_groups_from_revit` in `ddm_schedule_import.py`) reads the
+  ExportScheduleWidths files; `revit_schedule_import.plan_header_groups` / `apply_header_groups` match columns by
+  GUID then name, replace the schedule's own groups and keep section groups (skipping ones a section makes or that
+  cut across one). A held Builder edit. Chosen over a Revit Helpers macro: the export already carries the groups,
+  and the merge needs the database's rules.
+- Plan: one "sync" workflow for all Revit <-> DDM data, for the future (user).
+
+## 2026-12-10: Minimize and maximize on every window
+- User: every app window gets the title bar's minimize and maximize buttons. Tk drops them from transient
+  windows, so `ddm_windows.owned(window, parent)` replaces all 29 `transient()` calls: not transient, grouped with
+  the app, raised, `window.owner` kept. A modal window is lifted once it holds its grab, so it can't hide behind
+  the app. The four small fixed-size windows stay fixed (user): Unsaved Changes, Unapplied Changes, the Unit Format
+  editor and Sorting/Grouping (`fixed_size=True`: minimize and close only).
+
+## 2026-12-10: Header groups read back from Revit
+- User: the Revit exports didn't capture header grouping. The add-in (C# not compiled on Linux) reads each
+  schedule's groups from its table (`DdmReadHeaderGroups`: the merged caption cells above the heading row,
+  innermost first, each over its first-to-last shown column with hidden ones between) into the sync snapshot and
+  the ExportScheduleWidths file (`header_groups`, same shape as the schedules file). The widths export now reads in
+  a rolled-back transaction, since table cells need one.
+- Review Revit Changes: a Header Groups row (`revit_sync.HEADER_GROUPS`) compares groups by the shown columns
+  they cover; accepting replaces the schedule's own groups (section groups can't change: a problem). Older
+  add-ins send none: not compared.
+- Import Schedules From Revit brings groups over matched columns; a group over a left-out column is noted.
+
+## 2026-12-10: Sections no longer decide visibility
+- User: a schedule's columns keep their shown/hidden state when it links (or re-applies) a section; the section's
+  hidden columns only seed columns the schedule gains. `plan_section` changed; two tests rewritten for the rule.
+
+## 2026-12-10: Schedule-name values in Revit exports
+- User: future Revit exports say which IPS_GROUP_Schedule_Name each family's elements carry. The snapshot the Design
+  Data Manager button sends (`<database>.revit-sync.json`) and the ExportScheduleWidths file get a top-level
+  `schedule_name_values: [{value, family, count}]` over the project's family instances (instance value, else type).
+  Readers ignore it so far; no version bump. Prompted by merging the Makeup Air Unit parts: the AMAT export (version 1)
+  couldn't say which value the AHUs carry. C# not compiled on Linux.
+- Cleanup list for later (user): Text parameters that hold numbers, in the IPS database folder
+  (`cleanup-text-to-number.md`).
+
 ## 2026-12-07: Linker tab with actions
 - User: the Linker table is now a main tab after Families (`LinkerPanel` in `ddm_linker.py`, while the Linker is on),
   replacing the window and the Families button. ID rows open to their elements. It reloads when Revit sends and

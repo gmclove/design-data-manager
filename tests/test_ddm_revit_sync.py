@@ -162,7 +162,7 @@ def test_large_review_populates_in_batches_without_per_cell_widgets():
         window = gui._build_revit_changes_window(
             {"project": "Large project", "sent_at": "now"}, differences,
         )
-        assert str(window.tk.call("wm", "transient", window._w)) == str(root)
+        assert window.owner is root and window.resizable() == (True, True)
         assert window.loading
         assert 0 < len(window.diff_tree.get_children()) < len(differences)
         assert len(window.winfo_children()) < 10

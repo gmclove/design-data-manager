@@ -753,13 +753,14 @@ def test_schedule_columns_move_left_and_right_without_splitting_header_groups(sc
 	assert schedule.move_columns(['Depth', 'Height'], -1) and names() == ['Depth', 'Height', 'Width']
 
 	schedule.add_header_group('Pair', ['Depth', 'Height'])
-	with pytest.raises(ValueError, match="split header group 'Pair'"):
-		schedule.move_columns(['Width'], -1)
-	assert names() == ['Depth', 'Height', 'Width']
-	# Inside the group, or the whole group together, is fine.
-	assert schedule.move_columns(['Height'], -1) and names() == ['Height', 'Depth', 'Width']
-	assert schedule.header_groups[0]['parameter_names'] == ['Height', 'Depth']
-	assert schedule.move_columns(['Height', 'Depth'], 1) and names() == ['Width', 'Height', 'Depth']
+	# Moved under the group, a column joins it (user, 2026-12-11); moved out past its edge, it leaves.
+	assert schedule.move_columns(['Width'], -1) and names() == ['Depth', 'Width', 'Height']
+	assert schedule.header_groups[0]['parameter_names'] == ['Depth', 'Width', 'Height']
+	assert schedule.move_columns(['Depth'], 1) and names() == ['Width', 'Depth', 'Height']
+	assert schedule.header_groups[0]['parameter_names'] == ['Width', 'Depth', 'Height']
+	assert schedule.move_columns(['Height'], -1) and names() == ['Width', 'Height', 'Depth']
+	assert schedule.header_groups[0]['parameter_names'] == ['Width', 'Height', 'Depth']
+	assert schedule.move_columns(['Width', 'Height', 'Depth'], 1) is False  # the whole group, at the end
 
 
 def test_columns_added_inside_a_header_group_join_it(scheduled):
@@ -1196,3 +1197,30 @@ def test_linker_tag_set_round_trips_through_json_and_csv(linker_catalog, tmp_pat
 	assert not issues
 	assert from_csv.linker_families() == catalog.linker_families()
 	assert from_csv.get_family('PFD Distribution 2D').linker_role == 'linked'
+
+
+def test_a_data_type_change_assigns_a_new_guid_unless_kept():
+	param = Param('Width', 'Text')
+	guid = param.guid
+	param.set_dtype('Number', keep_guid=True)
+	assert (param.dtype, param.guid) == ('Number', guid)
+	param.dtype = 'Text'
+	assert param.guid != guid
+
+
+def test_a_file_with_a_split_header_group_still_opens_and_flags_it():
+	"""2026-12-14: a split group used to stop the whole database loading."""
+	import json as _json
+	catalog = Catalog()
+	for name in ('A', 'B', 'C'):
+		catalog.add_param(name, 'Text')
+	schedule = catalog.add_schedule('S', field_names=['A', 'B', 'C'])
+	schedule.add_header_group('AB', ['A', 'B'])
+	data = _json.loads(_json.dumps(catalog.to_dict()))
+	data['schedules'][0]['field_names'] = ['A', 'C', 'B']
+
+	loaded = Catalog.from_dict(data).get_schedule('S')
+
+	assert "Header group 'AB' isn't over side-by-side columns" in loaded.validation_message
+	with pytest.raises(ValueError, match="split header group"):
+		loaded.set_field_names(['B', 'C', 'A'])

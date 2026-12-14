@@ -53,6 +53,12 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
+        /// Which data and code did the build, ending its summary (2026-12-14): an older macro or data
+        /// file in use is then plain to see.
+        /// </summary>
+        public string DataLabel { get; set; } = "";
+
+        /// <summary>
         /// Create or update three Revit schedules for each database schedule chosen: a
         /// multi-category model schedule ("3D - name"), a Detail Items working schedule showing
         /// every column ("name - Working") and a Detail Items schedule with hidden columns
@@ -120,6 +126,10 @@ namespace DesignDataManager.Schedules
             {
                 message += "\n\nProblems:\n" + string.Join("\n", problems);
             }
+            if (DataLabel.Length > 0)
+            {
+                message += "\n\n" + DataLabel;
+            }
             return message;
         }
 
@@ -135,6 +145,26 @@ namespace DesignDataManager.Schedules
         {
             var tracker = new DdmTracker(doc, DdmSchedules);
             var check = new DdmSavedCheck();
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
+            try
+            {
+                DdmSortSaved(doc, tracker, check);
+            }
+            finally
+            {
+                if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+                {
+                    reading.RollBack();
+                }
+            }
+            return check;
+        }
+
+        private void DdmSortSaved(Document doc, DdmTracker tracker, DdmSavedCheck check)
+        {
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 string? synced = tracker.Synced(spec.Guid);
@@ -168,7 +198,6 @@ namespace DesignDataManager.Schedules
                     check.ChangedInBoth.Add(spec);
                 }
             }
-            return check;
         }
 
         /// <summary>Apply a save: rebuild <paramref name="specs"/>' schedules. Returns the summary.</summary>
@@ -244,7 +273,35 @@ namespace DesignDataManager.Schedules
                 spec.Sorting.GrandTotalTitle);
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
                 == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
+                && DdmHeaderGroupsMatch(doc, schedule, spec)
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        /// <summary>
+        /// Whether the schedule's header groups are the database's, over the columns it shows: same
+        /// captions over the same shown columns (2026-12-14: a header-group-only change used to count as
+        /// already in Revit, so a save never rebuilt it). Needs an open transaction to read the table.
+        /// </summary>
+        private static bool DdmHeaderGroupsMatch(Document doc, ViewSchedule schedule, DdmSchedule spec)
+        {
+            ScheduleDefinition definition = schedule.Definition;
+            List<string> shown = definition.GetFieldOrder()
+                .Select(id => definition.GetField(id))
+                .Where(field => !field.IsHidden)
+                .Select(field => DdmFieldName(doc, field))
+                .ToList();
+            string Key(string caption, IEnumerable<string> parameters) =>
+                caption.Trim() + "\u0001" + string.Join("\u0002", parameters.Where(shown.Contains).OrderBy(shown.IndexOf));
+            List<string> expected = spec.HeaderGroups
+                .Where(group => group.Parameters.Any(shown.Contains))
+                .Select(group => Key(group.Caption, group.Parameters))
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToList();
+            List<string> actual = DdmHeaderGroupList(schedule, field => DdmFieldName(doc, field))
+                .Select(group => Key(group.Caption, group.Parameters))
+                .OrderBy(key => key, StringComparer.Ordinal)
+                .ToList();
+            return expected.SequenceEqual(actual);
         }
 
         /// <summary>
@@ -275,6 +332,10 @@ namespace DesignDataManager.Schedules
                     {
                         return false;
                     }
+                }
+                if (!DdmHeaderGroupsMatch(doc, schedule, spec))
+                {
+                    return false;
                 }
             }
             return DdmSheetPartsMatch(doc, tracker, spec);
@@ -315,6 +376,10 @@ namespace DesignDataManager.Schedules
                     {
                         return false;
                     }
+                }
+                if (!DdmHeaderGroupsMatch(doc, schedule, spec))
+                {
+                    return false;
                 }
             }
             return true;
@@ -579,6 +644,8 @@ namespace DesignDataManager.Schedules
                     review,
                     schedules = found,
                     unlinked,
+                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
+                    schedule_name_values = DdmScheduleNameValues(doc),
                     // What was last synced, per schedule GUID, for a three-way comparison.
                     synced = tracker.AllSynced().ToDictionary(
                         pair => pair.Key, pair => System.Text.Json.Nodes.JsonNode.Parse(pair.Value)),
@@ -653,6 +720,7 @@ namespace DesignDataManager.Schedules
                 comments = comments.Comments,
                 comments_error = comments.Error,
                 unavailable,
+                header_groups = DdmReadHeaderGroups(schedule, field => DdmFieldName(doc, field)),
             };
         }
 
@@ -722,6 +790,10 @@ namespace DesignDataManager.Schedules
                 .Cast<ViewSchedule>()
                 .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule)
                 .OrderBy(view => view.Name);
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
             foreach (ViewSchedule view in views)
             {
                 if (recorded.Contains(view.UniqueId) || databaseNames.Contains(view.Name))
@@ -746,7 +818,13 @@ namespace DesignDataManager.Schedules
                     schedule_name_values = elements.ScheduleNames,
                     filters = DdmDescribeFilters(doc, view.Definition),
                     columns,
+                    header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
                 });
+            }
+
+            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+            {
+                reading.RollBack();
             }
 
             string fileName = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
@@ -761,6 +839,8 @@ namespace DesignDataManager.Schedules
                     exported_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
                     skipped_database_schedules = skipped,
                     schedules,
+                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
+                    schedule_name_values = DdmScheduleNameValues(doc),
                 }, new JsonSerializerOptions { WriteIndented = true });
                 // Through a temporary file, so the app never reads a half-written one.
                 string temporary = target + ".tmp";
@@ -872,6 +952,117 @@ namespace DesignDataManager.Schedules
                 }
             }
             return (families.ToList(), scheduleNames.ToList());
+        }
+
+        /// <summary>
+        /// Every IPS_GROUP_Schedule_Name value the project's family instances carry (on the
+        /// instance, else its type), with how many elements of each family have it, so the Design
+        /// Data Manager can tell which schedule each family's elements are set up for:
+        /// <c>[{"value", "family", "count"}]</c>, by value then family. Blank values are counted as "".
+        /// </summary>
+        private static List<object> DdmScheduleNameValues(Document doc)
+        {
+            var counts = new SortedDictionary<(string Value, string Family), int>();
+            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                Parameter? parameter = instance.LookupParameter(DdmFilterParameter) ?? instance.Symbol?.LookupParameter(DdmFilterParameter);
+                if (parameter == null)
+                {
+                    continue;
+                }
+                string value = parameter.AsString() ?? "";
+                if (value.Length == 0 && instance.Symbol?.LookupParameter(DdmFilterParameter)?.AsString() is string typeValue)
+                {
+                    value = typeValue;
+                }
+                var key = (value, instance.Symbol?.FamilyName ?? "");
+                counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
+            }
+            return counts.Select(pair => (object)new { value = pair.Key.Value, family = pair.Key.Family, count = pair.Value }).ToList();
+        }
+
+        /// <summary>
+        /// The schedule's header groups, read from the table: the captions in the rows above the
+        /// column headings, each with the columns under it, innermost first, as the schedules file
+        /// lists them: <c>[{"caption", "parameters"}]</c>. A group's columns run from its first to its
+        /// last shown column, with any hidden columns between (Revit groups ranges of fields).
+        /// Empty if the headings can't be found. Reading table cells needs an open transaction.
+        /// </summary>
+        private static List<object> DdmReadHeaderGroups(ViewSchedule schedule, Func<ScheduleField, string> nameOf) =>
+            DdmHeaderGroupList(schedule, nameOf)
+                .Select(group => (object)new { caption = group.Caption, parameters = group.Parameters }).ToList();
+
+        /// <summary><see cref="DdmReadHeaderGroups"/> as captions and column names.</summary>
+        private static List<(string Caption, List<string> Parameters)> DdmHeaderGroupList(
+            ViewSchedule schedule, Func<ScheduleField, string> nameOf)
+        {
+            ScheduleDefinition definition = schedule.Definition;
+            List<ScheduleField> fields = definition.GetFieldOrder().Select(id => definition.GetField(id)).ToList();
+            List<ScheduleField> shown = fields.Where(field => !field.IsHidden).ToList();
+            var groups = new List<(int Row, int Span, string Caption, List<string> Parameters)>();
+            if (shown.Count == 0)
+            {
+                return new List<(string, List<string>)>();
+            }
+            TableData table = schedule.GetTableData();
+            // The headings are in the body section's first rows; look in the header section too.
+            foreach (SectionType type in new[] { SectionType.Body, SectionType.Header })
+            {
+                TableSectionData? section = table.GetSectionData(type);
+                if (section == null || section.NumberOfColumns != shown.Count)
+                {
+                    continue;
+                }
+                int firstRow = section.FirstRowNumber;
+                int firstColumn = section.FirstColumnNumber;
+                int lastColumn = firstColumn + shown.Count - 1;
+                // The heading row: most cells read the columns' headings.
+                int headingRow = -1;
+                for (int row = firstRow; row <= Math.Min(section.LastRowNumber, firstRow + 12) && headingRow < 0; row++)
+                {
+                    int matches = 0;
+                    for (int index = 0; index < shown.Count; index++)
+                    {
+                        if (section.GetCellText(row, firstColumn + index).Trim() == shown[index].ColumnHeading.Trim())
+                        {
+                            matches++;
+                        }
+                    }
+                    if (matches * 2 > shown.Count)
+                    {
+                        headingRow = row;
+                    }
+                }
+                if (headingRow < 0)
+                {
+                    continue;
+                }
+                for (int row = firstRow; row < headingRow; row++)
+                {
+                    int column = firstColumn;
+                    while (column <= lastColumn)
+                    {
+                        TableMergedCell merged = section.GetMergedCell(row, column);
+                        int left = Math.Max(Math.Min(merged.Left, column), firstColumn);
+                        int right = Math.Min(Math.Max(merged.Right, column), lastColumn);
+                        // A caption cell starts on this row and ends above the headings; an ungrouped
+                        // column's heading cell reaches down to the heading row instead.
+                        string caption = merged.Top == row || merged.Top > row ? section.GetCellText(row, left).Trim() : "";
+                        if (caption.Length > 0 && Math.Max(merged.Bottom, row) < headingRow)
+                        {
+                            int start = fields.IndexOf(shown[left - firstColumn]);
+                            int end = fields.IndexOf(shown[right - firstColumn]);
+                            groups.Add((row, right - left, caption,
+                                fields.GetRange(start, end - start + 1).Select(nameOf).ToList()));
+                        }
+                        column = right + 1;
+                    }
+                }
+                break;
+            }
+            // Innermost (lowest, then narrowest) first, as the database lists them.
+            return groups.OrderByDescending(group => group.Row).ThenBy(group => group.Span)
+                .Select(group => (group.Caption, group.Parameters)).ToList();
         }
 
         /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>
@@ -1184,7 +1375,16 @@ namespace DesignDataManager.Schedules
                         // A sheet part also hides the columns of the other parts.
                         field.IsHidden = (hideHiddenColumns && column.Hidden)
                             || (shownColumns != null && !shownColumns.Contains(column.Parameter));
-                        DdmApplyFormatOptions(doc, field, column.FormatOptions);
+                        try
+                        {
+                            DdmApplyFormatOptions(doc, field, column.FormatOptions, viewName, column.Parameter, problems);
+                        }
+                        catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                            || ex is Autodesk.Revit.Exceptions.ApplicationException)
+                        {
+                            // One column's format mustn't stop the whole schedule (user, 2026-12-14).
+                            problems.Add($"{viewName}: {column.Parameter}: unit format skipped. {ex.Message}");
+                        }
                         try
                         {
                             field.HorizontalAlignment = ScheduleHorizontalAlignment.Center;
@@ -1392,10 +1592,55 @@ namespace DesignDataManager.Schedules
             return definition.InsertCombinedParameterField(data, column.Parameter, definition.GetFieldCount());
         }
 
-        private static void DdmApplyFormatOptions(Document doc, ScheduleField field, DdmFormatOptions? requested)
+        /// <summary>Whether Revit can give this column a unit format: a number with units (Number, Length,
+        /// Airflow...). Text, Integer and Yes/No columns can't; asking Revit to format them throws
+        /// "specTypeId is not a measurable spec identifier".</summary>
+        private static bool DdmCanFormat(ScheduleField field)
+        {
+            try
+            {
+                ForgeTypeId spec = field.GetSpecTypeId();
+                return spec != null && UnitUtils.IsMeasurableSpec(spec);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                || ex is Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>A column's type as Revit names it, e.g. "Integer" or "Text".</summary>
+        private static string DdmSpecLabel(ScheduleField field)
+        {
+            try
+            {
+                ForgeTypeId spec = field.GetSpecTypeId();
+                string label = spec == null || string.IsNullOrEmpty(spec.TypeId) ? "" : LabelUtils.GetLabelForSpec(spec);
+                return string.IsNullOrEmpty(label) ? "not a number with units" : label;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                || ex is Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return "not a number with units";
+            }
+        }
+
+        private static void DdmApplyFormatOptions(
+            Document doc, ScheduleField field, DdmFormatOptions? requested, string viewName, string parameter, List<string> problems)
         {
             if (requested == null)
             {
+                return;
+            }
+            if (!DdmCanFormat(field))
+            {
+                // The database formats it as a number, but in this project it's another type: usually a family
+                // or project parameter of the same name with a different type. Build the rest; say which.
+                if (requested.UseDefault != true)
+                {
+                    problems.Add($"{viewName}: {parameter} is {DdmSpecLabel(field)} in Revit, so its unit format "
+                        + "was skipped. Check that parameter's type in the families or project parameters.");
+                }
                 return;
             }
             if (requested.UseDefault == true)
@@ -1456,6 +1701,11 @@ namespace DesignDataManager.Schedules
 
         private static bool DdmFormatMatches(Document doc, ScheduleField field, DdmFormatOptions? requested)
         {
+            if (!DdmCanFormat(field))
+            {
+                // No format is possible, so there's nothing to update (the build reports it).
+                return true;
+            }
             FormatOptions actual = field.GetFormatOptions();
             if (requested == null)
             {
@@ -1484,6 +1734,10 @@ namespace DesignDataManager.Schedules
             Document doc, ScheduleField field, DdmSchedule spec, string parameter)
         {
             DdmFormatOptions? requested = spec.Columns.FirstOrDefault(column => column.Parameter == parameter)?.FormatOptions;
+            if (!DdmCanFormat(field))
+            {
+                return null;
+            }
             if (DdmFormatMatches(doc, field, requested))
             {
                 return requested == null ? null : DdmScheduleData.FormatOptionsJson(requested);

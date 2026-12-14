@@ -1,3 +1,4 @@
+import json
 """Schedule sections: standard blocks of columns that schedules link to."""
 import pytest
 
@@ -92,14 +93,18 @@ def test_applying_twice_changes_nothing(catalog, electrical):
 	assert len(schedule.header_groups) == 1
 
 
-def test_section_sets_which_columns_are_hidden(catalog):
+def test_section_hides_only_the_columns_it_adds(catalog):
+	# A schedule decides what it shows (user, 2026-12-10): its own columns keep their state, and the
+	# section's hidden columns are the default for the ones it gains.
 	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'])
-	schedule = catalog.add_schedule('Fan', field_names=['Tag', 'Notes'], hidden_field_names=['Notes'])
-	change = schedule.plan_section(admin)
-	assert change.hidden_now == ['Linker']
-	assert change.shown_now == ['Notes']
-	schedule.apply_section_change(change)
-	assert schedule.hidden_field_names == {'Linker'}
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Notes', 'Linker'], hidden_field_names=['Notes'])
+	change = fan.plan_section(admin)
+	assert change.hidden_now == [] and change.shown_now == []
+	fan.apply_section_change(change)
+	assert fan.hidden_field_names == {'Notes'}
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	pump.apply_section(admin)
+	assert pump.hidden_field_names == {'Linker'}
 
 
 def test_section_without_a_caption_makes_no_header_group(catalog):
@@ -229,7 +234,14 @@ def test_removing_every_column_ends_the_use(catalog, electrical):
 def test_columns_put_out_of_order_elsewhere_show_on_the_schedule(catalog, electrical):
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
 	schedule.apply_section(electrical)
-	schedule.set_field_names(['Phase', 'Tag', 'Volts', 'Hertz', 'FLA', 'MCA'])
+	# Out of order in a file (an older one, or edited elsewhere): the order would split its header
+	# group, which set_field_names refuses, so it comes from the file.
+	data = json.loads(json.dumps(catalog.to_dict()))
+	next(item for item in data['schedules'] if item['name'] == 'Fan')['field_names'] = [
+		'Phase', 'Tag', 'Volts', 'Hertz', 'FLA', 'MCA']
+	catalog = Catalog.from_dict(data)
+	schedule = catalog.get_schedule('Fan')
+	electrical = catalog.get_section(electrical.name)
 	assert schedule.status == 'Error'
 	assert 'Electrical' in schedule.validation_message
 	schedule.apply_section(electrical)
@@ -392,7 +404,8 @@ def test_a_use_of_an_unknown_section_is_refused(catalog):
 
 
 def test_sections_survive_the_csv(catalog, electrical, tmp_path):
-	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'])
+	admin = catalog.add_section('Admin', ['Linker', 'Notes'], hidden_parameter_names=['Linker'],
+								header_texts={'Notes': 'REMARKS'})
 	fan = catalog.add_schedule('Fan', field_names=['Tag'])
 	fan.apply_section(electrical, excluded=['MCA'])
 	fan.apply_section(admin)
@@ -666,3 +679,197 @@ def test_ungroup_refuses_a_group_from_a_section(catalog, electrical):
 	with pytest.raises(ValueError, match="section 'Electrical'"):
 		schedule.remove_header_group(['Volts'])
 	assert groups(schedule) == {'ELEC DATA': ELECTRICAL}
+
+
+# --- section headers (user, 2026-12-11) -----------------------------------
+
+def test_a_section_header_shows_in_every_schedule_that_uses_it(catalog):
+	# Under a header group a short header is enough, so the section can set one in place of the parameter's.
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], caption='COOLING COIL', header_texts={'Flow': 'FLOW'})
+	assert coil.header_texts == {'Flow': 'FLOW'}
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(coil)
+	assert fan.header_text_overrides == {'Flow': 'FLOW'}
+	assert fan.section_header_text('Flow') == 'FLOW' and fan.section_header_text('Height') is None
+	with pytest.raises(ValueError, match="doesn't list"):
+		catalog.add_section('Stray', ['Volts'], header_texts={'Tag': 'T'})
+
+
+def test_a_schedule_keeps_its_own_header_and_can_take_the_sections(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Height'])
+	fan.override_param('Flow', header_text='DESIGN FLOW')
+	fan.override_param('Height', header_text='HEIGHT')  # the parameter's own: not the schedule's
+	change = fan.plan_section(coil)
+	assert change.local_headers == [('Flow', 'DESIGN FLOW', 'FLOW')]
+	fan.apply_section_change(change)
+	assert fan.header_text_overrides == {'Flow': 'DESIGN FLOW'}
+	fan.apply_section_change(fan.plan_section(coil), clear_headers=['Flow'])
+	assert fan.header_text_overrides == {'Flow': 'FLOW'}
+
+
+def test_changing_a_section_header_reaches_its_schedules_but_not_their_own_headers(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(coil)
+	pump.apply_section(coil)
+	pump.override_param('Flow', header_text='PUMP FLOW')
+	catalog.update_section(coil, header_texts={'Flow': 'GPM', 'Height': 'HT.'})
+	assert fan.header_text_overrides == {'Flow': 'GPM', 'Height': 'HT.'}
+	assert pump.header_text_overrides == {'Flow': 'PUMP FLOW', 'Height': 'HT.'}
+	catalog.update_section(coil, header_texts={})
+	assert fan.header_text_overrides == {}
+
+
+def test_section_headers_save_and_follow_renames_and_includes(catalog, tmp_path):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], header_texts={'Flow': 'FLOW'})
+	unit = catalog.add_section('Unit', ['Tag', {'section': coil.guid}], header_texts={'Tag': 'NO.'})
+	assert unit.header_texts == {'Flow': 'FLOW', 'Tag': 'NO.'}
+	catalog.rename_param('Flow', 'Water_Flow')
+	assert coil.own_header_texts == {'Water_Flow': 'FLOW'}
+	path = tmp_path / 'db.ddm.json'
+	catalog.save(path)
+	loaded, _ = Catalog.load(path)
+	assert loaded.get_section('Coil').own_header_texts == {'Water_Flow': 'FLOW'}
+	# Deleting an included section hands its headers to the section that included it.
+	loaded.remove_section('Coil')
+	assert loaded.get_section('Unit').own_header_texts == {'Tag': 'NO.', 'Water_Flow': 'FLOW'}
+
+
+# --- section edits started from a schedule (user, 2026-12-11) -------------
+
+def test_a_schedule_can_change_its_sections_header_for_every_schedule(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height'], caption='COIL')
+	unit = catalog.add_section('Unit', ['Tag', {'section': coil.guid}])
+	fan = catalog.add_schedule('Fan', field_names=['Notes'])
+	pump = catalog.add_schedule('Pump', field_names=['Notes'])
+	fan.apply_section(unit)
+	pump.apply_section(coil)
+	owner = catalog.section_of_column(fan, 'Flow')
+	assert owner is coil and catalog.section_of_column(fan, 'Notes') is None
+	catalog.set_section_header(owner, 'Flow', 'GPM')
+	assert coil.own_header_texts == {'Flow': 'GPM'}
+	assert fan.header_text_overrides == {'Flow': 'GPM'} and pump.header_text_overrides == {'Flow': 'GPM'}
+	catalog.set_section_header(owner, 'Flow', 'FLOW')  # the parameter's own: no section header
+	assert coil.own_header_texts == {} and fan.header_text_overrides == {}
+
+
+def test_a_schedule_can_reorder_its_section_for_every_schedule(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(electrical)
+	pump.apply_section(electrical, excluded=['Phase'])
+	assert catalog.move_in_section(electrical, ['Hertz'], -1) is True
+	assert electrical.members == ['Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
+	assert columns(fan) == ['Tag', 'Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
+	# A move from Pump, which leaves Phase out, passes a column Pump shows.
+	assert catalog.move_in_section(electrical, ['Hertz'], 1, shown=set(columns(pump))) is True
+	assert electrical.members == ['Volts', 'Phase', 'FLA', 'Hertz', 'MCA']
+	assert catalog.move_in_section(electrical, ['Volts'], -1) is False
+	with pytest.raises(ValueError, match='lists itself'):
+		catalog.move_in_section(electrical, ['Tag'], 1)
+
+
+def test_a_schedule_can_rename_or_remove_its_sections_header_groups(catalog):
+	coil = catalog.add_section('Coil', ['Flow', 'Height', 'Width'], caption='COIL',
+							   header_groups=[{'caption': 'SIZE', 'parameter_names': ['Height', 'Width']}])
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(coil, excluded=['Width'])
+	section, group = catalog.section_group_source(coil, 'SIZE', ['Height'])
+	assert section is coil and group['caption'] == 'SIZE'
+	catalog.change_section_group(section, group, 'DIMENSIONS')
+	assert groups(fan) == {'COIL': ['Flow', 'Height'], 'DIMENSIONS': ['Height']}
+	section, group = catalog.section_group_source(coil, 'COIL', ['Flow', 'Height'])
+	assert group is None
+	catalog.change_section_group(section, None, '')
+	assert groups(fan) == {'DIMENSIONS': ['Height']}
+
+
+# --- moving columns into and out of header groups (user, 2026-12-11) -------
+
+def test_a_column_moved_under_a_header_group_joins_it_and_one_moved_out_leaves(catalog):
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Notes', 'Height', 'Width'])
+	fan.add_header_group('SIZE', ['Height', 'Width'])
+	fan.move_columns(['Notes'], 1)  # Tag Flow Height Notes Width: between SIZE's columns
+	assert columns(fan) == ['Tag', 'Flow', 'Height', 'Notes', 'Width']
+	assert groups(fan) == {'SIZE': ['Height', 'Notes', 'Width']}
+	fan.move_columns(['Notes'], 1)  # still inside, at the end of the group
+	assert groups(fan) == {'SIZE': ['Height', 'Width', 'Notes']}
+	fan.move_columns(['Width'], 1)  # inside the group: stays in it
+	assert groups(fan) == {'SIZE': ['Height', 'Notes', 'Width']}
+	fan.move_columns(['Height'], -1)  # past the group's edge: leaves it
+	assert columns(fan) == ['Tag', 'Height', 'Flow', 'Notes', 'Width']
+	assert groups(fan) == {'SIZE': ['Notes', 'Width']}
+	fan.move_columns(['Notes', 'Width'], -1)  # the whole group moves with its columns
+	assert groups(fan) == {'SIZE': ['Notes', 'Width']}
+
+
+def test_a_moved_column_joins_every_group_it_lands_inside(catalog):
+	fan = catalog.add_schedule('Fan', field_names=['Tag', 'Flow', 'Notes', 'Height', 'Width'])
+	fan.add_header_group('INNER', ['Flow', 'Notes'])
+	fan.add_header_group('OUTER', ['Flow', 'Notes', 'Height'])
+	fan.move_columns(['Tag'], 1)
+	assert columns(fan) == ['Flow', 'Tag', 'Notes', 'Height', 'Width']
+	assert groups(fan) == {'INNER': ['Flow', 'Tag', 'Notes'], 'OUTER': ['Flow', 'Tag', 'Notes', 'Height']}
+	fan.move_columns(['Tag'], 1)  # to the end of INNER, still inside it
+	assert groups(fan) == {'INNER': ['Flow', 'Notes', 'Tag'], 'OUTER': ['Flow', 'Notes', 'Tag', 'Height']}
+	# Moving Height out of OUTER would leave it over INNER's columns: refused.
+	with pytest.raises(ValueError, match='same columns'):
+		fan.move_columns(['Height'], 1)
+
+
+def test_a_column_cant_move_into_a_section_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	with pytest.raises(ValueError):
+		fan.move_columns(['Tag'], 1)
+	assert groups(fan) == {'ELEC DATA': ELECTRICAL}
+
+
+# --- a schedule's own caption for a section header group (user, 2026-12-14) -----------
+
+def test_a_schedule_can_show_its_own_caption_for_a_section_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(electrical)
+	pump.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	assert groups(fan) == {'MOTOR': ELECTRICAL}
+	assert groups(pump) == {'ELEC DATA': ELECTRICAL}
+	# The section still finds its group, and changes to the section's columns keep the caption.
+	assert catalog.section_group_source(electrical, fan.header_groups[0]['section_caption'], ELECTRICAL)[0] is electrical
+	catalog.update_section(electrical, hidden_parameter_names=['Phase'])
+	fan.set_field_names([name for name in columns(fan) if name != 'Hertz'])
+	assert list(groups(fan)) == ['MOTOR']
+	# It saves, loads and survives the CSV.
+	loaded = Catalog.from_dict(json.loads(json.dumps(catalog.to_dict())))
+	assert list(groups(loaded.get_schedule('Fan'))) == ['MOTOR']
+	assert list(groups(loaded.get_schedule('Pump'))) == ['ELEC DATA']
+	# The section's caption, or a blank, goes back to the section's.
+	fan.set_section_group_caption(fan.header_groups[0]['parameter_names'], 'ELEC DATA')
+	assert list(groups(fan)) == ['ELEC DATA'] and fan.section_caption_overrides == {}
+
+
+def test_a_section_rename_replaces_schedule_captions_for_that_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	catalog.change_section_group(electrical, None, 'ELECTRICAL DATA')
+	assert groups(fan) == {'ELECTRICAL DATA': ELECTRICAL}
+	assert fan.section_caption_overrides == {}
+
+
+def test_a_schedules_own_section_caption_round_trips_through_the_csv(catalog, electrical, tmp_path):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	path = tmp_path / 'db.csv'
+	write_database_csv(catalog, path)
+	tables, header_groups = read_database_csv(path)
+	loaded, issues = catalog_from_tables(header_groups=header_groups, **tables)
+	assert issues == []
+	schedule = loaded.get_schedule('Fan')
+	assert groups(schedule) == {'MOTOR': ELECTRICAL}
+	assert schedule.header_groups[0]['section_caption'] == 'ELEC DATA'
+	assert list(schedule.section_caption_overrides.values()) == [{next(iter(fan.section_caption_overrides[electrical.guid])): 'MOTOR'}]

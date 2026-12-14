@@ -6,6 +6,7 @@ from tkinter import messagebox, ttk
 import pandas as pd
 
 from table_view import HeaderSort
+from ddm_windows import owned
 
 
 class CombinedParamWindows:
@@ -42,7 +43,7 @@ class CombinedParamWindows:
         root = getattr(self, "root", None)
         window = tk.Toplevel(root)
         if root is not None:
-            window.transient(root)
+            owned(window, root)
         window.title(f"Combined Parameter: {combined.name}" if combined else "Add Combined Parameter")
         window.geometry("820x560")
         parts = [dict(part) for part in combined.parts] if combined else []
@@ -200,6 +201,16 @@ class CombinedParamWindows:
         ).pack(side="left", padx=(12, 0))
         ttk.Button(bottom, text="Save", command=save, style="Action.TButton").pack(side="right")
         ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+
+        def after_undo():
+            # Undo or redo made new database objects: edit the restored one (same name); the draft stays.
+            nonlocal combined
+            if combined is not None:
+                combined = next((other for other in self.catalog.combined_params if other.name == combined.name), None)
+            return True
+
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=after_undo).pack(side="right", padx=(0, 12))
         render()
 
         # For tests.

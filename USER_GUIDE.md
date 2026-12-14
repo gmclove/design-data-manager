@@ -14,6 +14,7 @@ Detailed instructions for using the Design Data Manager. For installation and se
 - [Combined Parameters](#combined-parameters)
 - [Drop-Down Lists](#drop-down-lists)
 - [Scrolling, Copy and Paste](#scrolling-copy-and-paste)
+- [Undo and Redo](#undo-and-redo)
 - [Formula Builder](#formula-builder)
 - [Deleting](#deleting)
 - [Families: Codes and Names](#families-codes-and-names)
@@ -107,13 +108,30 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   one or several. They go to the right of the selected column (the rightmost one, if several
   are selected), or at the right end with none selected.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
-  so click again to keep moving. A move that would split a header group is refused: select all
-  of the group's columns to move the group.
+  so click again to keep moving. The view stays where it is until a moved column would go out of sight;
+  then it scrolls along with it.
+  - **Header groups follow what you see:** a column moved in between a group's columns joins the group, and
+    a group's column moved out past its edge leaves it. Moving a column within its group keeps it there,
+    and selecting all of a group's columns moves the group.
+  - **Refused moves:** a move that would make two groups overlap, or leave two groups over the same
+    columns. A section's groups change only in the section.
 - **Group Selected Headers** (above the table, in the Header Groups row) puts a header group over the
   selected columns. **Ungroup Selected
-  Headers** removes the innermost group around them; a group that comes from a section is changed
-  in that section instead. To rename a group, click its name once and type over it: Enter or clicking
-  away keeps the new name, Escape cancels.
+  Headers** removes the innermost group around them. To rename a group, click its name once and type over
+  it: Enter or clicking away keeps the new name, Escape cancels. A group that comes from a section can only
+  change in the section, so DDM asks first (see **Editing a section's columns in the Schedule Builder**).
+- **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
+  this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
+  Changes can't compare, such as one built by hand in Revit or a new master.
+  - **Where the groups come from:** the ExportScheduleWidths files, from macros and add-ins built 2026-12-10
+    or later. Older exports have no groups.
+  - **Picking:** the left list shows the exported Revit schedules that have groups, starting on the one
+    whose name is closest. The right list shows what changes.
+  - **What it copies:** Revit's groups replace this schedule's own groups, over the columns this schedule
+    has (matched by shared parameter GUID, then name). A group with none of this schedule's shown columns
+    is skipped, and so is one a section already makes or one that would cut across a section's group.
+    Groups from sections stay.
+  - **Keeping it:** **Copy Header Groups**, then **Apply** in the Builder.
 - **Add Family...** does the same for families not yet in the schedule. Each linked family is a
   row in the table.
 - **Remove Parameter** and **Remove Family** act on the selection and ask first. A removed column
@@ -126,18 +144,41 @@ parameter's default (or Project Units) it follows; click it to set this schedule
 Format** is the parameter's default, used by schedules without their own; click it to change it.
 Combined columns have no unit format and are shaded.
 
-**Digit grouping is on by default:** every number column (lengths, areas, airflow, plain numbers and the
-other measured types) shows 1,000 rather than 1000 in Revit, unless its format turns **Use Digit
-Grouping** Off, or the schedule's format asks for the Revit project's settings. Text and combined
-columns aren't affected. In the editor, Digit Grouping's unset choice reads **Default (On)**. The **Parameters** tab's **Default Unit
-Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
-click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
-into another parameter with the same data type to give it the same format. To clear a default, set
-every setting in the editor back to **Use Project Default** and clear Accuracy. The editor offers units supported by Revit
-for measurable parameter types, plus accuracy, symbol, zero suppression and digit grouping where
-available. An unset schedule override inherits the parameter default; **Use Project Default** makes
-that column use the Revit project's unit settings instead. Formatting changes made in Revit can be
-reviewed with **Review Revit Changes**.
+**Only number types with units take a unit format:** Number, Length, HVAC Airflow, HVAC Pressure and the
+other measured types. Text, Integer and Yes/No columns read **No Unit Format**, shaded, and clicking them
+explains why. Revit refuses a format for them. Changing a parameter to one of those types clears its
+format and every schedule's format for it. Changing to another unit type keeps only formats whose unit
+still fits.
+
+**The Unit Format window** is laid out like Revit's Format window. At the top, choose where the format
+comes from:
+- **Parameter default** (a schedule's window only): follow the parameter's format, shown in brackets.
+- **Use default settings (Revit project units)**.
+- **This format** (or **This schedule's own format**): the settings below.
+
+While the format is inherited, the settings show what applies, grayed out. Choosing **This format**
+starts from them. The settings are:
+- **Units:** the unit, or **Project unit**.
+- **Rounding:** Revit's choices (to the nearest 1000, 100 or 10, or 0 to 3 decimal places), **Project
+  rounding**, or **Custom**, which turns on **Rounding increment** (for example 0.125).
+- **Unit symbol:** the symbol, **No symbol**, or **Project symbol**.
+- **Suppress trailing 0's**, **Suppress leading 0's** and **Use digit grouping:** checkboxes, grayed out when
+  the unit can't use them. Every checkbox the unit allows is saved, so Revit shows what the window shows.
+  Digit grouping starts ticked.
+
+A **Sample** line shows how 1234.5678 and 0.25 will read. **OK** saves.
+
+**Digit grouping is on by default:** every number column shows 1,000 rather than 1000 in Revit, unless
+its format unticks **Use digit grouping** or the schedule's format uses the default settings. The
+**Parameters** tab's **Default Unit Format** column shows each parameter's default in short form (for
+example `Inches, in, 0.01`); click a cell to open the same window. Blank means Revit's project units. Copy
+a cell and paste it into another parameter with the same data type to give it the same format. Formatting
+changes made in Revit can be reviewed with **Review Revit Changes**.
+
+**Build Schedules and a type mismatch:** if a column is a number in the database but a different type in
+the Revit project, Build Schedules skips that column's unit format and builds the rest. This happens when a
+family or project parameter with the same name is Text or Integer. The Problems list names the schedule,
+the parameter and its Revit type. Fix that parameter's type in the family or project, then build again.
 
 Linking families doesn't change the Revit macro: Revit finds a schedule's elements by
 `IPS_GROUP_Schedule_Name`.
@@ -181,7 +222,8 @@ Each import is a new database schedule with:
   and listed in the notes. Add them as parameters first and import again to keep them.
 - the families that are in the database, matched by name.
 - the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
-  they differ from the parameter's default; and its sorting/grouping and itemize setting.
+  they differ from the parameter's default; its sorting/grouping and itemize setting; and its header groups
+  (exports from 2026-12-10 on). A group over a column that's left out isn't imported and is listed in the notes.
 - its Schedule Filter: like every database schedule, it lists the elements whose
   `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
   value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
@@ -217,6 +259,11 @@ taken back from Revit). So every change knows which side made it:
   Revit leaves those schedules alone until they're reviewed.
 - Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
   add-in just records that as the last sync.
+- **A column order from Revit is refused** if it would split a header group or break a section's column
+  order. The review lists it under the problems instead. A column added in Revit inside a header group
+  joins that group, and a section's column goes back into the section's order.
+- **A database with a split header group still opens:** that schedule shows an error ("Header group … isn't
+  over side-by-side columns"). Move the group's columns together, or remove the group.
 
 Schedules built before this (no last sync yet) get a plain side-by-side comparison until they're next built.
 
@@ -398,6 +445,13 @@ under your module and click **Run**. If Revit was open when you saved and the ma
 appear, restart Revit. To build by hand instead, open the module with **Edit** and press
 **Ctrl+Shift+B**.
 
+**The macro always builds your latest save.** Each run reads the schedules file Save writes
+(`database.schedules.json`, next to the database), so new header groups, widths and other changes
+apply even when Revit is still running an older build of the module. The data built into the macro
+is used only if that file can't be read (for example, Dropbox hasn't synced it to this computer).
+You still need to rebuild the module, or restart Revit, after updating DDM, to pick up new macro
+code.
+
 When it runs, the macro asks what to build:
 - **Rebuild All Schedules** (the default) or **Rebuild Selected Schedules**. Pick schedules from
   the list; the search box narrows it, and **Select All** / **Clear** act on the schedules shown.
@@ -447,7 +501,9 @@ Each schedule in the database becomes three Revit schedules:
     - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
       schedule is left out and listed as a problem. Removing or renaming a column updates its level.
     - **Review Revit Changes:** sorting changed in Revit shows as a Sorting/Grouping row; accepting
-      it takes Revit's settings.
+      it takes Revit's settings. Header groups changed in Revit (added, renamed, regrouped or removed)
+      show as a Header Groups row; accepting it makes the schedule's groups Revit's. A group that comes
+      from a section can't be changed this way: change the section. Needs the add-in from 2026-12-10.
   - **View Template:** the name of a schedule view template in the Revit project. It's applied
     to all three schedules after they're built. If the template controls fields or filters, its
     settings win. A name the project doesn't have is listed as a problem.
@@ -460,7 +516,8 @@ Each schedule in the database becomes three Revit schedules:
     - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
       **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
       the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
-      ones move with the widths. The summary lists each part's columns and width, and flags a part
+      ones move with the widths. If you hide the column a part starts at, the part starts at the
+      next shown column instead. The summary lists each part's columns and width, and flags a part
       wider than the sheet.
     - **Keeping them in step:** every change to the schedule (columns, headers, widths, sorting,
       notes) reaches the parts the next time you save and apply in Revit; there's nothing to edit
@@ -489,13 +546,34 @@ A section is a standard block of columns that many schedules share, such as elec
 the section and every schedule using it changes. Sections only change a schedule's columns: they never
 add a parameter to the Revit project.
 
-- **What a section decides:** which columns travel together, their order, their header groups and
-  which columns are hidden. Headers and widths still come from each parameter, and a schedule can
-  still override a header.
+- **What a section decides:** which columns travel together, their order, their header groups and,
+  optionally, their headers. Widths come from each parameter.
+- **Section headers:** under a header group a short header is often enough, such as `QTY` under
+  `COOLING COIL`. Click a column header in the section window to give the section its own header; leave it
+  blank to use the parameter's Default Header.
+  - Every schedule using the section shows the section's header, and a change to it reaches them all.
+  - A schedule can still have its own header for a column, such as the MAU's `DESCRIPTION`. A change to the
+    section's header doesn't overwrite it. When you link a section, the preview lists those headers; tick one
+    to use the section's header instead.
+  - In the Schedule Builder, clearing a header on a section column goes back to the section's header.
+- **What it doesn't decide:** which columns a schedule shows. A schedule's own columns keep their shown or
+  hidden state when it links a section; the section's hidden columns are only the default for columns the
+  schedule gains from it.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
   like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
-  the most of its columns are listed first.
+  the most of its columns are listed first. Long text wraps and rows grow to fit, except formulas, as in
+  every table window.
+- **Editing in the section window,** as in the Schedule Builder:
+  - **Parameter rows:** click a cell to edit the parameter itself, such as its Default Header, Default Column
+    Width or formula. This changes it everywhere, at once.
+  - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
+    groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
+  - **Header group name:** click it once to rename it.
+  - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you
+    click **Apply Changes...**, which shows what changes in each schedule first.
+  - **Close:** with unapplied changes, Close and the window's X ask first: Apply Changes..., Discard
+    Changes or Keep Editing.
 - **Start From Schedule...:** builds a section from an existing schedule. Pick a schedule, and the section gets:
   - its columns, in its order (columns the section already has stay where they are),
   - which of them are hidden,
@@ -519,7 +597,21 @@ add a parameter to the Revit project.
   the parameter's, a check lets you go back to the parameter's.
 - **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column, and a label
   names the sections in use. Remove a section's column to leave it out of that schedule; add it back and it
-  returns to its place. A section's columns move only together, and only the section can reorder them.
+  returns to its place. A section's columns move only together.
+- **Editing a section's columns in the Schedule Builder:** when an edit touches a section, DDM says which
+  section it is and which schedules use it, then asks:
+  - **Header text:** **This Schedule Only** gives this schedule its own header. **Update Section** changes the
+    section's header for every schedule using it. Clearing a header doesn't ask: it goes back to the
+    section's header.
+  - **Renaming one of its header groups:** **This Schedule Only** shows your caption in this schedule, and
+    the other schedules keep the section's. **Update Section** renames it in the section for every schedule,
+    including this one. Renaming it back to the section's caption returns this schedule to the section's.
+    If the section later renames that group, the section's new caption replaces this schedule's own.
+  - **Moving columns inside the section, or ungrouping one of its header groups:** only the section can
+    change these, so you choose **Update Section** or **Cancel**.
+  - **No question:** hiding or showing a column, and removing one, are for this schedule only.
+  - **Discard:** Update Section changes other schedules too, but it's still one of the Builder's held edits,
+    so Discard undoes it everywhere.
 - **Rules:** a parameter can be in only one section of a schedule. If you don't accept an edit for a schedule,
   it keeps its columns and stops using its section. Deleting a section leaves its columns as ordinary ones,
   and any section including it lists them directly. Adding a section takes over any section inside it that
@@ -569,6 +661,27 @@ containing what you typed. Choices that start with it come first, and case doesn
 - **Right-click** a cell for Copy and Paste (and Copy Rows on the main tabs).
 - Pasting into an empty box replaces its gray hint.
 
+## Undo and Redo
+
+- **Buttons and keys:** every window that changes the database has **↶ Undo** and **Redo ↷** buttons.
+  Ctrl+Z undoes and Ctrl+Shift+Z redoes. While you're typing in a text box, the keys stay with the box.
+- **One shared history:** each change to the database is one step, whichever window made it, so Undo in
+  any window steps back the last change anywhere. DDM keeps the last 100 steps. Making a new change after
+  an undo drops the steps you could have redone. Loading or importing a database starts a new history.
+  Save doesn't, so you can undo past a save, and DDM then shows unsaved changes.
+- **After an undo or redo, open windows catch up:**
+  - The main tabs redraw.
+  - The Schedule Builder and Family Details reopen in place, on the same schedule or family.
+  - The section and Combined Parameter windows keep your unsaved draft.
+  - Tool windows that read the database when they opened close, with a note in Messages: Review Revit
+    Changes, Column Widths, Import Schedules, Header Groups From Revit, Sheet Parts and Schedule Notes.
+    Open them again.
+- **Schedule Builder:** its edits are steps like any other, and Apply and Discard work as before.
+- **Section window:** until you apply, Undo and Redo step through your draft (moves, swaps, headers,
+  groups, hidden columns). With no draft steps left, they act on the database. Applying a section change
+  is one step.
+- **Short prompts,** such as pickers and name boxes, have no undo: nothing changes until you press OK.
+
 ## Formula Builder
 
 Clicking (or double-clicking) a formula anywhere (the Default Formula column on the Parameters
@@ -604,8 +717,13 @@ The Formula Builder:
   family; they stay in the database, and the family's Default Values for them go.
 - **Schedules tab, Delete Schedules...:** the macro stops making them; schedules it already made
   stay in Revit until deleted there.
-- Changing a parameter's **Data Type** asks first: Revit ties a shared parameter's GUID to its data
-  type, so the parameter gets a new GUID.
+- Changing a parameter's **Data Type** asks first. Revit ties a shared parameter's GUID to its data type,
+  so normally the parameter gets a new GUID.
+  - **Yes** (the default): change the data type and assign a new GUID.
+  - **No**: change the data type but keep the current GUID. A second warning asks you to confirm, because
+    families and projects that already have the parameter under its old data type will clash. Only keep
+    the GUID if none has it yet, or you'll replace it in each one.
+  - **Cancel**: keep the current data type.
 
 ## Families: Codes and Names
 
@@ -696,6 +814,9 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
   only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
   by every schedule that doesn't set its own.
+- **Data Type** (schedule and section windows, Parameter section): the parameter's data type, in gray, for
+  information only. Change it on the Parameters tab, which asks about the GUID. A combined column shows
+  Combined.
 - **Default Header** (schedule window, Parameter section): the parameter's own header text, which
   a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.

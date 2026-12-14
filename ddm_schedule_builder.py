@@ -7,15 +7,16 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import List, Optional, Sequence
 
-from config.revit_unit_format_definitions import describe_unit_format, get_format_options_definition
+from config.revit_unit_format_definitions import describe_unit_format
 from ddm_dropdown import SearchableCombobox
 from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
 from ddm_tables import text as cell_text
-from ddm_windows import grab
+from ddm_unit_format import open_unit_format_editor
+from ddm_windows import grab, owned
 from revit_parameter_manager import (
-    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, normalized_sorting, totals_option,
+    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, can_have_unit_format,
+    normalized_sorting, totals_option,
 )
-from revit_schedule_macro_generator import DEFAULT_DIGIT_GROUPING
 
 
 class ScheduleBuilderWindows:
@@ -76,183 +77,10 @@ class ScheduleBuilderWindows:
     def _open_unit_format_editor(
         self, parent, parameter, initial_options, title, on_save, allow_project_default=False,
     ):
-        definition = get_format_options_definition(parameter.dtype)
-        default_label = "Use Project Default"
-        unit_choices = list((definition or {}).get("units", []))
-        units_by_label = {unit["label"]: unit for unit in unit_choices}
-        unit_labels = [default_label] + list(units_by_label)
-        current_unit = (initial_options or {}).get("unit_type_id")
-        if current_unit and current_unit not in {unit["unit_type_id"] for unit in unit_choices}:
-            unknown_label = "Unlisted unit ({})".format(current_unit)
-            unit_labels.append(unknown_label)
-            units_by_label[unknown_label] = {
-                "unit_type_id": current_unit, "symbols": [], "can_have_symbol": False,
-                "can_suppress_leading_zeros": False, "can_suppress_trailing_zeros": False,
-            }
-        selected_unit = next(
-            (label for label, unit in units_by_label.items() if unit["unit_type_id"] == current_unit),
-            default_label,
+        """The Unit Format window (``ddm_unit_format``), laid out like Revit's Format window."""
+        return open_unit_format_editor(
+            parent, parameter, initial_options, title, on_save, allow_project_default=allow_project_default,
         )
-
-        editor = tk.Toplevel(parent)
-        editor.title(title)
-        editor.transient(parent)
-        grab(editor)
-        editor.resizable(False, False)
-        body = ttk.Frame(editor, padding=12)
-        body.pack(fill="both", expand=True)
-        ttk.Label(
-            body,
-            text="No DDM format means Revit project units. Accuracy is a rounding increment in the selected unit.",
-            wraplength=480,
-            justify="left",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ttk.Label(body, text="Display Unit").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=4)
-        unit_var = tk.StringVar(value=selected_unit)
-        unit_combo = ttk.Combobox(body, textvariable=unit_var, values=unit_labels, state="readonly", width=42)
-        unit_combo.grid(row=1, column=1, sticky="ew", pady=4)
-        project_default_var = tk.BooleanVar(
-            value=allow_project_default and (initial_options or {}).get("use_default") is True
-        )
-        if allow_project_default:
-            ttk.Checkbutton(
-                body, text="Ignore the parameter default and use Revit project settings",
-                variable=project_default_var,
-            ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 6))
-
-        ttk.Label(body, text="Unit Symbol").grid(row=3, column=0, sticky="w", padx=(0, 12), pady=4)
-        symbol_var = tk.StringVar()
-        symbol_combo = ttk.Combobox(body, textvariable=symbol_var, state="readonly", width=42)
-        symbol_combo.grid(row=3, column=1, sticky="ew", pady=4)
-        symbol_ids = {}
-
-        def symbols_for_unit():
-            unit = units_by_label.get(unit_var.get())
-            symbols = [] if unit is None else list(unit.get("symbols", []))
-            counts = {}
-            for symbol in symbols:
-                counts[symbol["label"]] = counts.get(symbol["label"], 0) + 1
-            labels = [default_label]
-            symbol_ids.clear()
-            if unit is not None and unit.get("can_have_symbol"):
-                labels.append("No Symbol")
-                symbol_ids["No Symbol"] = ""
-            for symbol in symbols:
-                label = symbol["label"]
-                display = "{} [{}]".format(label, symbol["symbol_type_id"].rsplit(":", 1)[-1]) \
-                    if counts[label] > 1 else label
-                labels.append(display)
-                symbol_ids[display] = symbol["symbol_type_id"]
-            current_symbol = (initial_options or {}).get("symbol_type_id")
-            if unit is not None and unit.get("unit_type_id") == current_unit \
-                    and current_symbol and current_symbol not in symbol_ids.values():
-                display = "Unlisted symbol ({})".format(current_symbol)
-                labels.append(display)
-                symbol_ids[display] = current_symbol
-            symbol_var.set(next(
-                (label for label, symbol_id in symbol_ids.items() if symbol_id == current_symbol),
-                default_label,
-            ))
-            symbol_combo.configure(values=labels)
-            symbol_combo.state(["!disabled"] if unit and unit.get("can_have_symbol") else ["disabled"])
-
-        unit_combo.bind("<<ComboboxSelected>>", lambda _event: symbols_for_unit())
-        symbols_for_unit()
-
-        ttk.Label(body, text="Accuracy").grid(row=4, column=0, sticky="w", padx=(0, 12), pady=4)
-        accuracy_entry = ttk.Entry(body, width=44)
-        accuracy_entry.grid(row=4, column=1, sticky="ew", pady=4)
-        accuracy = (initial_options or {}).get("accuracy")
-        if accuracy is not None:
-            accuracy_entry.insert(0, str(accuracy))
-
-        flag_vars = {}
-        flag_specs = [
-            ("suppress_leading_zeros", "Suppress Leading Zeros", "can_suppress_leading_zeros"),
-            ("suppress_trailing_zeros", "Suppress Trailing Zeros", "can_suppress_trailing_zeros"),
-            ("use_digit_grouping", "Use Digit Grouping", None),
-        ]
-        flag_widgets = {}
-        for row, (key, label, capability) in enumerate(flag_specs, start=5):
-            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
-            value = (initial_options or {}).get(key)
-            # Digit grouping is on unless turned off (DEFAULT_DIGIT_GROUPING): its default says so.
-            unset = "Default (On)" if key == "use_digit_grouping" and DEFAULT_DIGIT_GROUPING else default_label
-            var = tk.StringVar(value=unset if value is None else "On" if value else "Off")
-            widget = ttk.Combobox(
-                body, textvariable=var, values=[unset, "On", "Off"], state="readonly", width=42
-            )
-            widget.grid(row=row, column=1, sticky="ew", pady=4)
-            flag_vars[key] = var
-            flag_widgets[key] = (widget, capability)
-
-        def update_capability_states(_event=None):
-            unit = units_by_label.get(unit_var.get())
-            for _key, (widget, capability) in flag_widgets.items():
-                supported = capability is None or unit is None or unit.get(capability, False)
-                enabled = supported and not project_default_var.get()
-                widget.state(["!disabled"] if enabled else ["disabled"])
-
-        def update_project_default_state():
-            using_default = project_default_var.get()
-            unit_combo.state(["disabled"] if using_default or not unit_choices else ["!disabled"])
-            symbol_combo.state(
-                ["disabled"] if using_default or not units_by_label.get(unit_var.get(), {}).get("can_have_symbol")
-                else ["!disabled"]
-            )
-            accuracy_entry.state(["disabled"] if using_default else ["!disabled"])
-            update_capability_states()
-
-        unit_combo.bind("<<ComboboxSelected>>", update_capability_states, add="+")
-        if allow_project_default:
-            for child in body.winfo_children():
-                if isinstance(child, ttk.Checkbutton):
-                    child.configure(command=update_project_default_state)
-        update_capability_states()
-        update_project_default_state()
-        if definition is None or not unit_choices:
-            ttk.Label(
-                body, text="No spec-specific unit list is available; Revit validates any format settings.",
-                foreground="#666666",
-            ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
-
-        def save():
-            if allow_project_default and project_default_var.get():
-                on_save({"use_default": True})
-                editor.destroy()
-                return
-            options = {}
-            unit = units_by_label.get(unit_var.get())
-            if unit is not None:
-                options["unit_type_id"] = unit["unit_type_id"]
-            symbol = symbol_ids.get(symbol_var.get())
-            if symbol is not None:
-                options["symbol_type_id"] = symbol
-            if accuracy_entry.get().strip():
-                try:
-                    options["accuracy"] = float(accuracy_entry.get().strip())
-                except ValueError:
-                    messagebox.showwarning("Invalid Accuracy", "Accuracy must be a positive number.", parent=editor)
-                    return
-            for key, var in flag_vars.items():
-                if var.get() == "On":
-                    options[key] = True
-                elif var.get() == "Off":
-                    options[key] = False
-            try:
-                normalized = Param._coerce_unit_format(options) if options else None
-                on_save(normalized)
-            except ValueError as exc:
-                messagebox.showwarning("Invalid Unit Format", str(exc), parent=editor)
-                return
-            editor.destroy()
-
-        buttons = ttk.Frame(body)
-        buttons.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        ttk.Button(buttons, text="Save", command=save, style="Action.TButton").pack(side="right")
-        ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
-        body.columnconfigure(1, weight=1)
-        editor.bind("<Escape>", lambda _event: editor.destroy())
 
     def _schedule_format_rows(self, schedule, parameter_names: Sequence[str], column_parameter) -> List[dict]:
         """The Unit Format rows under the Schedule Builder's headers: the format this schedule uses
@@ -264,6 +92,11 @@ class ScheduleBuilderWindows:
             if parameter is None or getattr(parameter, "is_combined", False):
                 own.append(self._table_cell("", "none"))
                 defaults.append(self._table_cell("", "none"))
+                continue
+            if not can_have_unit_format(parameter.dtype):
+                # Text, Integer, Yes/No: Revit has no unit format for them (user, 2026-12-14).
+                own.append(self._table_cell("No Unit Format", "none"))
+                defaults.append(self._table_cell("No Unit Format", "none"))
                 continue
             default = getattr(parameter, "unit_format", None)
             default_text = describe_unit_format(parameter.dtype, default) or PROJECT_UNITS
@@ -439,9 +272,8 @@ class ScheduleBuilderWindows:
 
         window = tk.Toplevel(parent)
         window.title("Sorting/Grouping")
-        window.transient(parent)
+        owned(window, parent, fixed_size=True)
         grab(window)
-        window.resizable(False, False)
         body = ttk.Frame(window, padding=(12, 12, 12, 0))
         body.pack(fill="both", expand=True)
         body.columnconfigure(1, weight=1)
@@ -725,7 +557,26 @@ class ScheduleBuilderWindows:
             try:
                 moved = self._move_schedule_parameters(schedule.name, names, step)
             except ValueError as exc:
-                messagebox.showwarning("Move Parameters", str(exc), parent=bar)
+                # A move inside one section can only be made in the section: offer that.
+                sections = {self.catalog.section_of_column(schedule, name) for name in names}
+                section = sections.pop() if len(sections) == 1 else None
+                if section is None or not set(names) <= set(section.own_parameter_names):
+                    messagebox.showwarning("Move Parameters", str(exc), parent=bar)
+                    return
+                if self._ask_section_scope(
+                    bar.winfo_toplevel(), "Move Section Columns",
+                    f"These columns are in section '{section.name}', which sets their order. Move them in the "
+                    f"section, for every schedule using it?", section, schedule_only=False,
+                ) != "section":
+                    return
+                result = {}
+
+                def change():
+                    result["moved"] = self.catalog.move_in_section(
+                        section, names, step, shown={param.name for param in schedule.params})
+
+                if self._section_edit(bar, "Move Section Columns", change) and result.get("moved"):
+                    on_change(names)
                 return
             if moved:
                 on_change(names)
@@ -817,6 +668,51 @@ class ScheduleBuilderWindows:
             other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
         )
 
+    # --- section edits from the Schedule Builder (user, 2026-12-11) ---------------
+
+    def _ask_section_scope(self, parent, title, what, section, schedule_only=True):
+        """Ask whether an edit to a section's columns is for this schedule only or for the section and
+        every schedule using it. Returns "schedule", "section" or ``None`` (cancelled)."""
+        using = [schedule.name for schedule in self.catalog.schedules_using(section)]
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title(title)
+        listed = ", ".join(using[:8]) + (f" and {len(using) - 8} more" if len(using) > 8 else "")
+        message = f"{what}\n\nSection '{section.name}' is used by {len(using)} schedule(s): {listed}."
+        if not schedule_only:
+            message += "\n\nOnly the section can change this."
+        ttk.Label(dialog, text=message, wraplength=520, justify="left").pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(
+            buttons, text=f"Update Section ({len(using)} Schedules)", command=lambda: choose("section"),
+            style="Action.TButton",
+        ).pack(side="right", padx=(0, 6))
+        if schedule_only:
+            ttk.Button(buttons, text="This Schedule Only", command=lambda: choose("schedule")).pack(
+                side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        grab(dialog)
+        dialog.wait_window()
+        return answer["value"]
+
+    def _section_edit(self, parent, title, action):
+        """Run ``action`` (a section change), warning instead if it can't be made. ``True`` if made."""
+        try:
+            action()
+        except ValueError as exc:
+            messagebox.showwarning(title, str(exc), parent=parent)
+            return False
+        self.validate_all()
+        return True
+
     def _swap_schedule_column(self, schedule_name: str, old_name: str, new_name: str):
         self._get_schedule(schedule_name).swap_column(old_name, new_name)
         self.validate_all()
@@ -883,9 +779,8 @@ class ScheduleBuilderWindows:
         """Closing with unapplied edits: "apply", "discard", or ``None`` to keep editing."""
         dialog = tk.Toplevel(parent)
         dialog.title("Unapplied Changes")
-        dialog.transient(parent)
+        owned(dialog, parent, fixed_size=True)
         grab(dialog)
-        dialog.resizable(False, False)
         ttk.Label(
             dialog, text="Apply Your Schedule Builder Changes Before Closing?", style="Section.TLabel",
         ).pack(anchor="w", padx=12, pady=(12, 4))
@@ -986,7 +881,7 @@ class ScheduleBuilderWindows:
 
         form = tk.Toplevel(self.root)
         form.title(f"Schedule Builder: {selected_name}")
-        form.transient(self.root)
+        owned(form, self.root)
         grab(form)
         geometry = view["geometry"] if view else "1040x840"
         form.geometry(geometry)
@@ -995,6 +890,24 @@ class ScheduleBuilderWindows:
         title_bar.pack(fill="x", padx=12, pady=(10, 4))
         ttk.Label(title_bar, text="Schedule:", style="Title.TLabel").pack(side="left")
         self._info_button(title_bar).pack(side="right")
+
+        def reopen_after_undo():
+            # Undo or redo made new database objects: open the Builder again on this schedule, in place.
+            current = session["schedule"]
+            reopened_view = {"geometry": form.geometry(),
+                             "selected": table.get_selected_parameter_names() if table is not None else []}
+            if table is not None:
+                reopened_view.update(xview=table.xview()[0], yview=table.yview()[0])
+            session["form"] = None
+            form.destroy()
+            if current in self.catalog.schedules:
+                self._open_schedule_window(current.name, reopened_view)
+            else:
+                self._schedule_builder_session = None  # the schedule isn't in the database at this step
+                self.validate_all()
+            return False
+
+        self.add_undo_controls(form, title_bar, refresh=reopen_after_undo).pack(side="right", padx=(0, 8))
         self._build_schedule_name_entry(title_bar, form, schedule).pack(
             side="left", fill="x", expand=True, padx=(8, 12)
         )
@@ -1036,6 +949,7 @@ class ScheduleBuilderWindows:
                 selected_names=selected_parameters,
                 format_rows=format_rows(),
             )
+            table.see_columns(selected_parameters)
             edit_buttons.refresh_sections()
 
         def reopen_discarded(name, discarded_geometry):
@@ -1049,7 +963,7 @@ class ScheduleBuilderWindows:
             """Standardize Into Schedule Section...: a new section started from this schedule. Saving
             it is one of the Builder's held edits (Apply or Discard Changes covers it)."""
             window = self.open_section_window(None, on_saved=lambda _section: reopen())
-            window.transient(form)
+            owned(window, form)
             grab(window)
             window.name_var.set(schedule.name)
             window.use_schedule([schedule.name])
@@ -1102,14 +1016,44 @@ class ScheduleBuilderWindows:
             current = schedule.header_text_overrides.get(parameter_name, "")
             width_override = schedule.grid_column_width_overrides.get(parameter_name)
 
+            # A section's header stands in for the parameter's (blank goes back to it).
+            standard = schedule.section_header_text(parameter_name) or column_parameter(parameter_name).header_text
+
             def commit(text):
                 if cell_text(text) == current:
                     return
+                section = self.catalog.section_of_column(schedule, parameter_name)
+                # Blank goes back to the section's header in this schedule: nothing to ask.
+                if section is not None and cell_text(text) and \
+                        cell_text(text) != (schedule.section_header_text(parameter_name) or ""):
+                    scope = self._ask_section_scope(
+                        form, "Section Column Header",
+                        f"'{parameter_name}' is in section '{section.name}'. Change its header in this schedule "
+                        f"only, or in the section for every schedule using it?", section)
+                    if scope is None:
+                        return
+                    if scope == "section":
+                        # The schedule follows the section, so its own header goes.
+                        def change():
+                            saved = schedule.header_text_overrides.pop(parameter_name, None)
+                            try:
+                                self.catalog.set_section_header(section, parameter_name, cell_text(text))
+                            except ValueError:
+                                if saved is not None:
+                                    schedule.header_text_overrides[parameter_name] = saved
+                                raise
+                        if self._section_edit(form, "Section Column Header", change):
+                            table.set_header_texts(header_texts())
+                            table.set_rows(rows_builder())
+                        return
+                if not cell_text(text):
+                    text = schedule.section_header_text(parameter_name) or ""
                 self._set_schedule_column(
                     selected_name, parameter_name, text, "" if width_override is None else f"{width_override:g}")
                 table.set_header_texts(header_texts())
+                table.set_rows(rows_builder())  # the Default Header's bold follows the override
 
-            table.start_cell_edit(-1, index, current, commit, placeholder=column_parameter(parameter_name).header_text,
+            table.start_cell_edit(-1, index, current, commit, placeholder=standard,
                                   bbox=table.header_cell_bbox(index))
 
         def format_rows():
@@ -1173,17 +1117,47 @@ class ScheduleBuilderWindows:
                 renamed = dict(zip(old, new)) if len(old) == len(new) else {}
                 refresh_columns([renamed.get(name, name) for name in table.get_selected_parameter_names()])
 
+        def section_group(group):
+            """``(section, its group or None)`` a schedule header group comes from, or ``(None, None)``."""
+            linked = self.catalog.get_section_by_guid(group["section_guid"])
+            if linked is None:
+                return None, None
+            # A schedule showing its own caption keeps the section's in "section_caption".
+            return self.catalog.section_group_source(
+                linked, group.get("section_caption", group["caption"]), group["parameter_names"])
+
+        def rename_section_group(group, caption):
+            # This schedule only (its own caption), or the section and every schedule using it
+            # (user, 2026-12-14).
+            section, own = section_group(group)
+            if section is None:
+                return
+            section_caption = group.get("section_caption", group["caption"])
+            scope = self._ask_section_scope(
+                form, "Section Header Group",
+                f"Header group '{section_caption}' comes from section '{section.name}'. Rename it to "
+                f"'{caption}' for this schedule only, or in the section for every schedule using it?", section,
+            )
+            if scope == "schedule":
+                names = list(group["parameter_names"])
+                if self._section_edit(form, "Section Header Group",
+                                      lambda: schedule.set_section_group_caption(names, caption)):
+                    table.set_groups(schedule.header_groups)
+            elif scope == "section":
+                def rename_everywhere():
+                    # This schedule follows the section again, like every other one.
+                    if group.get("section_caption"):
+                        schedule.set_section_group_caption(list(group["parameter_names"]), None)
+                    self.catalog.change_section_group(section, own, caption)
+
+                if self._section_edit(form, "Section Header Group", rename_everywhere):
+                    table.set_groups(schedule.header_groups)
+
+        form.section_group = section_group  # for tests
+        form.rename_section_group = rename_section_group  # for tests
+
         def rename_header_group(group):
             # One click on a header group's caption edits it in place; Enter or clicking away keeps it.
-            if group.get("section_guid"):
-                section = self.catalog.get_section_by_guid(group["section_guid"])
-                messagebox.showinfo(
-                    "Section Header Group",
-                    "Header group '{}' comes from section '{}'; rename it there.".format(
-                        group["caption"], section.name if section is not None else "a section"),
-                    parent=form,
-                )
-                return
             bbox = table.group_bbox(group)
             if bbox is None:
                 return
@@ -1192,6 +1166,9 @@ class ScheduleBuilderWindows:
             def commit(text):
                 caption = text.strip()
                 if not caption or caption == group["caption"]:
+                    return
+                if group.get("section_guid"):
+                    rename_section_group(group, caption)
                     return
                 try:
                     self._rename_schedule_header_group(selected_name, names, caption)
@@ -1229,7 +1206,6 @@ class ScheduleBuilderWindows:
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
-            wrap_body=True,
         )
 
         if view:
@@ -1261,7 +1237,7 @@ class ScheduleBuilderWindows:
 
             editor = tk.Toplevel(form)
             editor.title("Name Header Group")
-            editor.transient(form)
+            owned(editor, form)
             grab(editor)
             editor.geometry("360x130")
             ttk.Label(editor, text="Group name:", style="Section.TLabel").pack(
@@ -1296,6 +1272,23 @@ class ScheduleBuilderWindows:
             caption_entry.bind("<Return>", lambda _event: save_header_group())
 
         def ungroup_headers():
+            names = set(table.get_selected_parameter_names())
+            around = [group for group in schedule.header_groups if names and names <= set(group["parameter_names"])]
+            innermost = min(around, key=lambda group: (len(group["parameter_names"]), -group["top_row"]), default=None)
+            if innermost is not None and innermost.get("section_guid"):
+                section, own = section_group(innermost)
+                if section is None:
+                    return
+                if self._ask_section_scope(
+                    form, "Section Header Group",
+                    f"Header group '{innermost['caption']}' comes from section '{section.name}'. Remove it from "
+                    f"the section, for every schedule using it?", section, schedule_only=False,
+                ) != "section":
+                    return
+                if self._section_edit(form, "Section Header Group",
+                                      lambda: self.catalog.change_section_group(section, own, None)):
+                    table.set_groups(schedule.header_groups)
+                return
             try:
                 self._remove_schedule_header_group(selected_name, table.get_selected_parameter_names())
             except ValueError as exc:
@@ -1306,4 +1299,9 @@ class ScheduleBuilderWindows:
         ttk.Label(header_controls, text="Header Groups:").pack(side="left", padx=(0, 6))
         ttk.Button(header_controls, text="Group Selected Headers", command=begin_header_group).pack(side="left")
         ttk.Button(header_controls, text="Ungroup Selected Headers", command=ungroup_headers).pack(side="left", padx=(6, 0))
+        ttk.Button(
+            header_controls, text="Header Groups From Revit...",
+            command=lambda: self.open_header_groups_from_revit(
+                schedule, on_applied=lambda: table.set_groups(schedule.header_groups), parent=form),
+        ).pack(side="left", padx=(6, 0))
         self._fit_window(form, group_controls, geometry, margin=24)

@@ -7,7 +7,7 @@ It checks the formula as it's typed, with the same checks validation uses
 import tkinter as tk
 from tkinter import ttk
 
-from ddm_windows import grab
+from ddm_windows import grab, owned
 
 # Functions offered in the builder, as inserted. The cursor goes after the "(".
 FORMULA_FUNCTION_TEMPLATES = [
@@ -46,7 +46,7 @@ class FormulaBuilderWindows:
         parent = parent or getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(f"Formula Builder: {param_name}" if param_name else "Formula Builder")
-        window.transient(parent)
+        owned(window, parent)
         grab(window)
         families = list(families)
 

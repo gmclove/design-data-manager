@@ -350,3 +350,50 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   finished schedule with the other parts' columns hidden (the user's Revit method), so rows line up; DDM keeps
   the one master and rebuilds every part from it. Breaks are worked out from a sheet width and can be moved by
   hand; repeated columns are per schedule (tag by default); the full schedule stays; notes on the last part.
+- **Sections don't decide what a schedule shows** (user, 2026-12-10). Linking a section keeps each of the
+  schedule's columns shown or hidden as it was; the section's hidden columns are only the default for columns
+  the schedule gains from it (`Schedule.plan_section`). Before, linking applied the section's hidden set, which
+  would have shown columns schedules hide on purpose (most data sections hide nothing).
+- **Every window has minimize and maximize** (user, 2026-12-10), so none is transient (Tk removes those buttons
+  from transient windows); small prompts and forms may stay fixed size. Use `ddm_windows.owned` for new windows.
+- **Sections can set column headers** (user, 2026-12-11). Under a section's header group a short header is
+  enough (e.g. `QTY` under COOLING COIL), so a section can override the parameter's Default Header for its
+  columns (`ScheduleSection.own_header_texts`). The result is still kept in each schedule's
+  `header_text_overrides`, so nothing downstream needs to know about sections. A schedule header counts as the
+  schedule's own unless it matches the parameter's header or what the section said before. Section edits don't
+  overwrite a schedule's own headers. Saved as `header_texts` within format 6 (format 7 is taken by categories),
+  so an older DDM drops the section's headers when it saves, but keeps the schedules' headers.
+- **Every table window wraps text** (user, 2026-12-11). Body text wraps and rows grow to fit in every
+  `OverrideTable` window (`_build_override_table` defaults `wrap_body` on); formula rows stay one line. The
+  main tabs' lists are Tk Treeviews, which can't wrap per row.
+- **Moving columns keeps the view** (user, 2026-12-11): the scroll stays put until a moved column would leave
+  the view, then follows it (`OverrideTable.see_columns`).
+- **The section window edits like the Schedule Builder** (user, 2026-12-11): editable Parameter rows, Name
+  swaps the column, and a click on a group caption renames it. Schedule-only rows (width, unit format,
+  families) stay out: sections don't hold them.
+- **Moved columns join and leave header groups** (user, 2026-12-11), so the database groups what the table shows.
+  A moved column joins a group when it lands between the group's columns that stayed put. A group's own column
+  stays while it stays next to the rest of the group, and leaves when it moves past the edge
+  (`regroup_after_move`, used by `Schedule.move_columns` and the section window). Before, these moves were
+  refused. Section groups still change only in the section.
+- **Undo and redo: one shared database history** (user, 2026-12-11). `DDMGUI.validate_all` runs after every
+  edit, so it records each step, compressed (`ddm_history.History`, last 100 steps). Undo rebuilds the catalog
+  from the step, and every open window that shows the database redraws, reopens or closes
+  (`add_undo_controls` `refresh`). The section window's unsaved draft has its own steps first (user's choice);
+  the Combined Parameter window keeps its draft but has no draft steps. Load and Import start a new history.
+  Short modal prompts have no undo.
+- **Section window buttons** (user, 2026-12-11): Preview Changes... became **Apply Changes...**. Cancel became
+  **Close**, which, like the window's X, asks Apply/Discard/Keep Editing when the draft has changes.
+- **A data type change can keep the GUID** (user, 2026-12-14). A new GUID stays the default
+  (`Param.set_dtype`). The warning offers No: keep the GUID, behind a second confirmation that explains the
+  clash with families and projects that already have the parameter, mirroring the rename prompt.
+- **Unit formats only for types with units** (user, 2026-12-14). DDM refuses a unit format on Text, Integer
+  or Yes/No, and clears formats a data type change makes unusable. The add-in still checks Revit's own type
+  (`UnitUtils.IsMeasurableSpec`), because a project can hold a same-named parameter of another type. It
+  skips and reports that column instead of failing the schedule.
+- **Unit Format window mirrors Revit's** (user, 2026-12-14). It has Revit's names and order, and a Rounding
+  drop-down with Custom. Checkboxes are saved explicitly, so the format no longer depends on the project's
+  zero settings. Inherited settings are shown grayed out, with a sample.
+- **Section header groups can be renamed per schedule** (user, 2026-12-14). The Builder offers This Schedule
+  Only or Update Section. A schedule's own caption is keyed to the section's caption and columns, so a
+  section rename of that group replaces it, since the section owner chose a new name for everyone.

@@ -7,8 +7,16 @@ The schedules come from the files the macro's ``ExportScheduleWidths`` writes (s
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from revit_schedule_import import free_schedule_name, import_schedule, schedule_candidates
-from table_view import CheckTable, select_bar
+from revit_schedule_import import (
+    apply_header_groups,
+    free_schedule_name,
+    import_schedule,
+    plan_header_groups,
+    revit_header_group_sources,
+    schedule_candidates,
+)
+from table_view import CheckTable, HeaderSort, select_bar
+from ddm_windows import owned
 TITLE = "Import Schedules From Revit"
 
 
@@ -28,7 +36,7 @@ class ScheduleImportWindows:
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(TITLE)
-        window.transient(parent)
+        owned(window, parent)
         candidates = schedule_candidates(self.catalog, exports)
         by_key = {candidate["key"]: candidate for candidate in candidates}
         names = {candidate["key"]: free_schedule_name(self.catalog, candidate["name"]) for candidate in candidates}
@@ -41,13 +49,15 @@ class ScheduleImportWindows:
             top, wraplength=1000, justify="left",
             text=(f"From {folder}. Each schedule checked becomes a new database schedule with the columns "
                   "that are in the database (matched by shared parameter GUID, then name), its families, "
-                  "headings, widths, hidden columns, formats and sorting. Columns not in the database and "
+                  "headings, widths, hidden columns, formats, sorting and header groups. Columns not in the database and "
                   "Revit's filters are left out; see the notes. The new schedule lists the elements whose "
                   "IPS_GROUP_Schedule_Name is its filter value."),
         ).pack(anchor="w", pady=(2, 0))
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Import Schedules From Revit")).pack(side="left")
         details = ttk.LabelFrame(window, text="Selected Schedule")
         details.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
         name_row = ttk.Frame(details)
@@ -164,3 +174,133 @@ class ScheduleImportWindows:
         window.toggle, window.select_all, window.deselect_all = toggle, select_all, deselect_all
         window.name_var, window.rename, window.do_import = name_var, rename, do_import
         return window
+
+    # --- Header Groups From Revit ---------------------------------------------------------
+
+    def open_header_groups_from_revit(self, schedule, on_applied=None, parent=None, folder=None):
+        """Header Groups From Revit... (Schedule Builder): copy one exported Revit schedule's header
+        groups onto ``schedule``, changing nothing else (user, 2026-12-11). Reads the same exports as
+        Import Schedules From Revit; ``on_applied`` runs after a copy."""
+        title = "Header Groups From Revit"
+        found = self._choose_revit_exports(title, "schedule exports", folder)
+        if found is None:
+            return None
+        exports, folder = found
+        sources = revit_header_group_sources(exports)
+        parent = parent or getattr(self, "root", None)
+        if not sources:
+            messagebox.showinfo(
+                title,
+                f"None of the Revit schedules exported to\n{folder}\nhas header groups.\n\nExports from before "
+                "2026-12-10 don't include them: rebuild the macro (Save here, then build it in Revit) and run "
+                "ExportScheduleWidths again.",
+                parent=parent,
+            )
+            return None
+
+        window = tk.Toplevel(parent)
+        window.title(title)
+        owned(window, parent)
+        top = ttk.Frame(window)
+        top.pack(fill="x", padx=12, pady=(10, 4))
+        ttk.Label(top, text=f"Header Groups From Revit Onto {schedule.name}", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            top, wraplength=900, justify="left",
+            text=("Pick a Revit schedule; its header groups replace this schedule's own groups, over the columns "
+                  "this schedule has (matched by shared parameter GUID, then name). Groups from sections stay, and "
+                  "nothing else about the schedule changes. Copy, then Apply in the Schedule Builder to keep it."),
+        ).pack(anchor="w", pady=(2, 0))
+
+        bottom = ttk.Frame(window)
+        bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Header Groups From Revit")).pack(side="left")
+        panes = ttk.Frame(window)
+        panes.pack(fill="both", expand=True, padx=12)
+        panes.columnconfigure(0, weight=2)
+        panes.columnconfigure(1, weight=3)
+        panes.rowconfigure(0, weight=1)
+
+        def table(frame, columns):
+            tree = ttk.Treeview(frame, columns=[name for name, _label, _width in columns], show="headings",
+                                selectmode="browse", height=14)
+            for name, label, width in columns:
+                tree.heading(name, text=label)
+                tree.column(name, width=width, anchor="w")
+            bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+            tree.configure(yscrollcommand=bar.set)
+            tree.pack(side="left", fill="both", expand=True)
+            bar.pack(side="right", fill="y")
+            return tree
+
+        left = ttk.LabelFrame(panes, text="Revit Schedules With Header Groups")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        tree = table(left, [("project", "Project", 140), ("name", "Revit Schedule", 280), ("groups", "Groups", 60)])
+        right = ttk.LabelFrame(panes, text="What Changes")
+        right.grid(row=0, column=1, sticky="nsew")
+        preview = table(right, [("caption", "Header Group", 180), ("columns", "Columns", 70), ("note", "Note", 330)])
+
+        by_key = {}
+        for key, project, source in sources:
+            by_key[key] = source
+            tree.insert("", "end", iid=key, values=(project, source.get("name", ""), len(source["header_groups"])))
+        tree.header_sort = HeaderSort(tree)
+        own = [group for group in schedule.header_groups if not group.get("section_guid")]
+        summary = ttk.Label(bottom, text="")
+        summary.pack(side="left")
+        plan = {"groups": None}
+
+        def on_select(_event=None):
+            preview.delete(*preview.get_children())
+            selection = tree.selection()
+            if not selection:
+                plan["groups"] = None
+                copy_button.configure(state="disabled")
+                summary.configure(text="")
+                return
+            groups, skipped = plan_header_groups(self.catalog, schedule, by_key[selection[0]])
+            plan["groups"] = groups
+            for index, group in enumerate(groups):
+                preview.insert("", "end", iid=f"g{index}", values=(group["caption"], len(group["parameter_names"]),
+                                                                     group["note"]))
+            for index, (caption, reason) in enumerate(skipped):
+                preview.insert("", "end", iid=f"s{index}", values=(caption, "", "Skipped: " + reason))
+            summary.configure(text=f"{len(groups)} group(s) to copy, {len(skipped)} skipped; "
+                                   f"replaces this schedule's {len(own)} own group(s).")
+            copy_button.configure(state="normal")
+
+        def do_copy():
+            if plan["groups"] is None:
+                return None
+            try:
+                apply_header_groups(schedule, plan["groups"])
+            except ValueError as exc:
+                messagebox.showwarning(title, f"Couldn't copy the header groups:\n{exc}", parent=window)
+                return None
+            self.validate_all()
+            if on_applied is not None:
+                on_applied()
+            window.destroy()
+            return plan["groups"]
+
+        copy_button = ttk.Button(bottom, text="Copy Header Groups", command=do_copy, style="Action.TButton",
+                                 state="disabled")
+        copy_button.pack(side="right")
+        ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        tree.bind("<<TreeviewSelect>>", on_select)
+        window.bind("<Escape>", lambda _event: window.destroy())
+        # Start on the Revit schedule whose name is closest to this one's.
+        wanted = schedule.name.casefold()
+        best = next((key for key, _project, source in sources if (source.get("name") or "").casefold() == wanted), None)
+        best = best or next((key for key, _project, source in sources
+                             if wanted in (source.get("name") or "").casefold()), None)
+        if best is not None:
+            tree.selection_set(best)
+            tree.see(best)
+            on_select()
+        self._fit_window(window, bottom, "1000x520", margin=24)
+
+        # For tests.
+        window.tree, window.preview, window.do_copy, window.select = tree, preview, do_copy, on_select
+        return window
+

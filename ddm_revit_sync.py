@@ -12,6 +12,7 @@ from tkinter import messagebox, ttk
 from config.app_paths import get_revit_sync_path
 from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
 from table_view import CheckTable
+from ddm_windows import owned
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -56,7 +57,7 @@ class RevitSyncWindows:
         root = getattr(self, "root", None)
         window = tk.Toplevel(root)
         if root is not None:
-            window.transient(root)
+            owned(window, root)
         window.title("Review Revit Changes")
         window.geometry("1100x640")
 
@@ -72,6 +73,8 @@ class RevitSyncWindows:
         top.pack(fill="x", padx=10, pady=(4, 6))
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=10, pady=(6, 10))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Review Revit Changes")).pack(side="left")
 
         # The For Information rows stay at the end, under their heading, however the table is sorted.
         table = CheckTable(window, [

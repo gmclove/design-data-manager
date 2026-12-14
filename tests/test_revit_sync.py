@@ -6,6 +6,7 @@ from config.app_paths import get_revit_sync_path
 from revit_parameter_manager import SCHEDULE_FILTER_PARAM, Catalog, normalized_sorting
 from revit_schedule_macro_generator import schedule_specs
 from revit_sync import (
+    HEADER_GROUPS,
     COLUMN_ADDED,
     COLUMN_ORDER,
     COLUMN_REMOVED,
@@ -62,6 +63,8 @@ def sent_from(catalog, role="Finished", name=None):
         "comments": [comment["text"] for comment in spec.get("comments", [])],
         "columns": columns,
         "unavailable": [],
+        # Add-ins from 2026-12-10 read the header groups back.
+        "header_groups": [dict(group) for group in spec["header_groups"]],
     }
 
 
@@ -113,6 +116,7 @@ def test_width_compares_in_inches_with_a_tolerance():
 
 def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_overrides():
     catalog = make_catalog()
+    catalog.get_param("DDM_Airflow").set_dtype("Length")  # a unit format needs a type with units
     sent = sent_from(catalog)
     column(sent, "DDM_Airflow")["format_options"] = {
         "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
@@ -134,6 +138,7 @@ def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_override
 
 def test_revit_project_default_can_override_a_parameter_format_default():
     catalog = make_catalog()
+    catalog.get_param("DDM_Airflow").set_dtype("Length")  # a unit format needs a type with units
     catalog.get_param("DDM_Airflow").unit_format = {"accuracy": 0.01}
     sent = sent_from(catalog)
     column(sent, "DDM_Airflow")["format_options"] = {"use_default": True}
@@ -559,3 +564,79 @@ def test_without_a_last_sync_it_is_a_plain_comparison():
     column(sent, "DDM_Airflow")["heading"] = "AIRFLOW (REVIT)"
     differences = schedule_differences(catalog, file_with(sent))
     assert [(d.kind, d.origin) for d in differences] == [(HEADING, "")]
+
+
+def test_header_groups_changed_in_revit_can_be_accepted():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # In Revit: renamed, and grown over the hidden Notes column too (it still shows over the same two).
+    sent["header_groups"] = [{"caption": "PERF.", "parameters": ["DDM_Airflow", "DDM_Capacity", "DDM_Notes"]}]
+    [difference] = schedule_differences(catalog, file_with(sent))
+    assert (difference.kind, difference.database_value, difference.revit_value) == (
+        HEADER_GROUPS, "PERFORMANCE (2 columns)", "PERF. (2 columns)")
+    applied, problems = apply_differences(catalog, [difference])
+    assert problems == [] and applied
+    assert [(g["caption"], g["parameter_names"]) for g in schedule.header_groups] == [
+        ("PERF.", ["DDM_Airflow", "DDM_Capacity"])]
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # Ungrouped in Revit.
+    sent["header_groups"] = []
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert problems == [] and schedule.header_groups == []
+
+
+def test_an_older_add_in_without_header_groups_compares_none():
+    catalog = make_catalog()
+    catalog.schedules[0].add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    del sent["header_groups"]
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+
+def test_a_section_header_group_changed_in_revit_is_a_problem():
+    catalog = make_catalog()
+    section = catalog.add_section("Perf", ["DDM_Airflow", "DDM_Capacity"], caption="PERFORMANCE")
+    schedule = catalog.schedules[0]
+    schedule.apply_section(section)
+    sent = sent_from(catalog)
+    sent["header_groups"] = []
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert applied == [] and "section" in problems[0]
+    assert [g["caption"] for g in schedule.header_groups] == ["PERFORMANCE"]
+
+
+
+def test_a_revit_column_order_that_splits_a_header_group_is_refused():
+    """2026-12-14: accepting Revit's older order split a group, and the database wouldn't open."""
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    sent["columns"] = [column(sent, "DDM_Airflow"), column(sent, "DDM_Notes"), column(sent, "DDM_Capacity")]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ORDER]
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert applied == []
+    assert "split header group(s) 'PERFORMANCE'" in problems[0]
+    assert schedule.field_names == ["DDM_Airflow", "DDM_Capacity", "DDM_Notes"]
+
+
+def test_a_column_added_in_revit_inside_a_header_group_joins_it():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    sent["columns"].insert(1, {"parameter": "DDM_Extra", "heading": "Extra", "width_feet": 1, "hidden": False})
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ADDED]
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert schedule.field_names[:3] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
+    assert schedule.header_groups[0]["parameter_names"] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]

@@ -151,3 +151,15 @@ def test_sheet_parts_window_moves_a_break_and_saves(catalog):
         assert shown(schedule.sheet_parts()) == [["Equipment Tag", "A", "B", "C", "D"], ["Equipment Tag", "A", "E"]]
     finally:
         root.destroy()
+
+
+def test_a_break_on_a_column_now_hidden_starts_at_the_next_shown_column(catalog):
+    """2026-12-14: hiding the column a part started at used to drop the split, and the parts weren't built."""
+    schedule = catalog.get_schedule("Pumps")
+    schedule.set_sheet_parts(7, breaks=["C"])
+    schedule.set_field_hidden("C", True)
+    assert schedule.sheet_part_breaks_in_use() == ["D"]
+    assert shown(schedule.sheet_parts()) == [["Equipment Tag", "A", "B"], ["Equipment Tag", "D", "E"]]
+    schedule.set_field_hidden("E", True)
+    schedule.set_sheet_parts(7, breaks=["E"])  # nothing shown after it: no break
+    assert schedule.sheet_parts() == []
