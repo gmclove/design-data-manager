@@ -2,6 +2,10 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Data Type row in the Parameter section
+- User: a gray, information-only Data Type row under Name in the Schedule Builder's and section window's
+  Parameter rows. A combined column shows "Combined".
+
 ## 2026-12-14: Keep the GUID when changing a data type
 - User: the data type warning now offers to keep the same GUID instead of assigning a new one: Yes is a new
   GUID (the default), No keeps the GUID, Cancel. Keeping it opens a second "Keep the Same GUID?" window first,

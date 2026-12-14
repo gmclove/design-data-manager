@@ -345,10 +345,15 @@ def test_the_section_window_looks_like_the_schedule_builder(app):
 	assert table.header_texts == {'Volts': 'VOLTS', 'Phase': 'PHASE', 'Hertz': 'HERTZ'}
 	assert table.hidden_names == {'Hertz'}
 	labels = [row['label'] for row in table.rows]
-	assert labels[:4] == ['Included From', 'Name', 'Default Header', 'Default Column Width (in)']
+	assert labels[:5] == ['Included From', 'Name', 'Data Type', 'Default Header', 'Default Column Width (in)']
 	# The Parameter rows edit the parameters themselves, as in the Schedule Builder (user, 2026-12-11).
 	assert not any(cell['editable'] for cell in table.rows[0]['cells'])
 	assert all(cell['editable'] for cell in table.rows[1]['cells'])
+	# Data Type is for information only, in gray (user, 2026-12-14).
+	data_type = table.rows[2]
+	assert [cell['text'] for cell in data_type['cells']] == ['Text', 'Text', 'Text']
+	assert not any(cell['editable'] for cell in data_type['cells'])
+	assert all(cell['state'] == 'inherited' for cell in data_type['cells'])
 	assert table.wrap_body
 	table.on_hidden_toggle('Volts')
 	assert window.hidden == {'Hertz', 'Volts'}
@@ -788,3 +793,16 @@ def test_a_column_moved_in_the_section_window_joins_the_group_it_lands_under(app
 	window.select(['Hertz'])
 	window.move(1)
 	assert [group['parameter_names'] for group in window.own_groups] == [['Phase', 'Volts']]
+
+
+def test_the_builder_shows_each_columns_data_type_for_information(app):
+	app.catalog.add_param('Count', 'Integer', header_text='COUNT')
+	fan = app.catalog.get_schedule('Fan')
+	fan.add_columns(['Count'])
+	_popup, table = open_builder_table(app, 'Fan')
+	labels = [row['label'] for row in table.rows]
+	assert labels[labels.index('Name') + 1] == 'Data Type'
+	row = table.rows[labels.index('Data Type')]
+	texts = dict(zip(table.parameter_names, (cell['text'] for cell in row['cells'])))
+	assert texts['Count'] == 'Integer' and texts['Tag'] == 'Text'
+	assert not any(cell['editable'] for cell in row['cells'])

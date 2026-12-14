@@ -774,6 +774,9 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
   only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
   by every schedule that doesn't set its own.
+- **Data Type** (schedule and section windows, Parameter section): the parameter's data type, in gray, for
+  information only. Change it on the Parameters tab, which asks about the GUID. A combined column shows
+  Combined.
 - **Default Header** (schedule window, Parameter section): the parameter's own header text, which
   a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.

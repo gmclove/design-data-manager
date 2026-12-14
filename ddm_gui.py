@@ -2113,9 +2113,10 @@ class DDMGUI(
     def _parameter_table_rows(self, parameter_names: Sequence[str], families, schedule_window: bool = False) -> List[dict]:
         """The Parameter section: each column's name and Parameter Default values.
 
-        In the schedule window (``schedule_window``) Default Header (the parameter's own
-        header text, in gray when it's just the name) and Default Column Width rows follow
-        the name, and the cells edit the parameter itself; elsewhere they're read-only.
+        In the schedule window (``schedule_window``) a Data Type row (for information, in gray),
+        Default Header (the parameter's own header text, in gray when it's just the name) and
+        Default Column Width rows follow the name, and the cells edit the parameter itself;
+        elsewhere they're read-only.
         """
         definitions = [
             self.catalog.get_column(name)
@@ -2132,6 +2133,18 @@ class DDMGUI(
             "cells": [self._table_cell(name, editable=editable(param)) for name, param in zip(parameter_names, definitions)],
         }]
         if schedule_window:
+            # For information only, in gray (user, 2026-12-14): a data type changes from the Parameters tab,
+            # where the GUID question is asked.
+            rows.append({
+                "section": "",
+                "label": "Data Type",
+                "info_only": True,
+                "cells": [
+                    self._table_cell(None) if param is None else self._table_cell(
+                        "Combined" if getattr(param, "is_combined", False) else param.dtype, "inherited")
+                    for param in definitions
+                ],
+            })
             rows.append({
                 "section": "",
                 "label": "Default Header",
