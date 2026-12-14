@@ -677,8 +677,13 @@ The Formula Builder:
   family; they stay in the database, and the family's Default Values for them go.
 - **Schedules tab, Delete Schedules...:** the macro stops making them; schedules it already made
   stay in Revit until deleted there.
-- Changing a parameter's **Data Type** asks first: Revit ties a shared parameter's GUID to its data
-  type, so the parameter gets a new GUID.
+- Changing a parameter's **Data Type** asks first. Revit ties a shared parameter's GUID to its data type,
+  so normally the parameter gets a new GUID.
+  - **Yes** (the default): change the data type and assign a new GUID.
+  - **No**: change the data type but keep the current GUID. A second warning asks you to confirm, because
+    families and projects that already have the parameter under its old data type will clash. Only keep
+    the GUID if none has it yet, or you'll replace it in each one.
+  - **Cancel**: keep the current data type.
 
 ## Families: Codes and Names
 

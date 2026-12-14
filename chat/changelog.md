@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Keep the GUID when changing a data type
+- User: the data type warning now offers to keep the same GUID instead of assigning a new one: Yes is a new
+  GUID (the default), No keeps the GUID, Cancel. Keeping it opens a second "Keep the Same GUID?" window first,
+  and cancelling there changes nothing. `Param.set_dtype(new, keep_guid=False)`.
+
 ## 2026-12-11: Undo and redo everywhere; section window Apply Changes and Close
 - User: Undo and Redo buttons in every window, with Ctrl+Z and Ctrl+Shift+Z. There's one shared history of
   database steps (`ddm_history.py`, recorded in `validate_all`). Open windows redraw or reopen after an undo,

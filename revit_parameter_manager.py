@@ -367,13 +367,19 @@ class Param(object):
 
 	@dtype.setter
 	def dtype(self, new_dtype):
+		self.set_dtype(new_dtype)
+
+	def set_dtype(self, new_dtype, keep_guid=False):
+		"""Change the data type. Revit ties a shared parameter's GUID to its data type, so this assigns
+		a new GUID unless ``keep_guid`` (the user overrode it, after a second warning: user, 2026-12-14)."""
 		if new_dtype == self._dtype:
 			return
 
 		self._validate_dtype_name(new_dtype)
 		self._validate_formula_compatibility(new_dtype)
 		self._dtype = new_dtype
-		self.guid = str(uuid.uuid4())
+		if not keep_guid:
+			self.guid = str(uuid.uuid4())
 
 	@property
 	def unit_format(self):

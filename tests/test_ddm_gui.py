@@ -4157,25 +4157,50 @@ def test_gui_warns_before_a_data_type_change_assigns_a_new_guid(monkeypatch):
     original_dtype, original_guid = param.dtype, param.guid
     new_dtype = "Text" if original_dtype != "Text" else "Number"
     prompts = []
-    answers = iter([False, True])
+    answers = iter([None, True])
 
     def answer(title, message, **kwargs):
         prompts.append((title, message))
         return next(answers)
 
-    monkeypatch.setattr(gui_module.messagebox, "askokcancel", answer)
+    monkeypatch.setattr(gui_module.messagebox, "askyesnocancel", answer)
     monkeypatch.setattr(param, "_validate_formula_compatibility", lambda dtype: None)
 
-    gui._apply_cell_value("params", 0, "dtype", new_dtype)
+    gui._apply_cell_value("params", 0, "dtype", new_dtype)  # Cancel: nothing changes
     assert (param.dtype, param.guid) == (original_dtype, original_guid)
     assert prompts[0][0] == "Parameter GUID Will Change"
     assert f"from {original_dtype} to {new_dtype} gives it a new GUID" in prompts[0][1]
+    assert "No: change the data type but keep the current GUID" in prompts[0][1]
 
-    gui._apply_cell_value("params", 0, "dtype", new_dtype)
+    gui._apply_cell_value("params", 0, "dtype", new_dtype)  # Yes: the normal way, a new GUID
     assert param.dtype == new_dtype and param.guid != original_guid
 
     gui._apply_cell_value("params", 0, "dtype", new_dtype)  # no change, no question
     assert len(prompts) == 2
+
+
+def test_a_data_type_change_can_keep_the_guid_after_a_second_confirmation(monkeypatch):
+    # User, 2026-12-14: an option to keep the GUID, with an extra confirm window first.
+    gui = make_test_gui()
+    param = gui.catalog.params[0]
+    original_dtype, original_guid = param.dtype, param.guid
+    new_dtype = "Text" if original_dtype != "Text" else "Number"
+    monkeypatch.setattr(param, "_validate_formula_compatibility", lambda dtype: None)
+    monkeypatch.setattr(gui_module.messagebox, "askyesnocancel", lambda *args, **kwargs: False)  # No: keep it
+    confirms = []
+    answer = {"value": False}
+
+    def confirm(title, message, **kwargs):
+        confirms.append((title, message))
+        return answer["value"]
+
+    monkeypatch.setattr(gui_module.messagebox, "askokcancel", confirm)
+    gui._apply_cell_value("params", 0, "dtype", new_dtype)  # the second window cancelled: nothing changes
+    assert (param.dtype, param.guid) == (original_dtype, original_guid)
+    assert confirms[0][0] == "Keep the Same GUID?" and original_guid in confirms[0][1]
+    answer["value"] = True
+    gui._apply_cell_value("params", 0, "dtype", new_dtype)
+    assert (param.dtype, param.guid) == (new_dtype, original_guid)
 
 
 class _FakeTree:

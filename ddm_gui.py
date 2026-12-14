@@ -1349,8 +1349,10 @@ class DDMGUI(
                 # Refuse a bad type before asking about the GUID.
                 param._validate_dtype_name(value)
                 param._validate_formula_compatibility(value)
-                if not self._confirm_dtype_change(param, value):
+                keep_guid = self._confirm_dtype_change(param, value)
+                if keep_guid is None:
                     return
+                param.set_dtype(value, keep_guid=keep_guid)
             param.dtype = value
         elif column_name == "group_under":
             param.group_under = value or None
@@ -1391,19 +1393,42 @@ class DDMGUI(
             return None
         return not choice
 
-    def _confirm_dtype_change(self, param, new_dtype: str) -> bool:
-        """Warn that a new data type gives the parameter a new GUID. True to go ahead."""
-        return messagebox.askokcancel(
+    def _confirm_dtype_change(self, param, new_dtype: str) -> Optional[bool]:
+        """Warn that a new data type gives the parameter a new GUID. Returns ``keep_guid`` (``False``:
+        new GUID, the normal way), or ``None`` to cancel. Keeping the GUID needs a second confirmation
+        (user, 2026-12-14)."""
+        root = getattr(self, "root", None)
+        choice = messagebox.askyesnocancel(
             "Parameter GUID Will Change",
             f"Changing '{param.name}' from {param.dtype} to {new_dtype} gives it a new GUID: Revit ties a "
             "shared parameter's GUID to its data type.\n\n"
             "In Revit it becomes a different parameter. Families and projects that use the old one keep "
             "their values under the old GUID until the parameter is replaced there.\n\n"
-            "OK: change the data type and assign a new GUID\nCancel: keep the current data type",
+            "Yes: change the data type and assign a new GUID (default)\n"
+            "No: change the data type but keep the current GUID\n"
+            "Cancel: keep the current data type",
+            icon=messagebox.WARNING,
+            default=messagebox.YES,
+            parent=root,
+        )
+        if choice is None:
+            return None
+        if choice:
+            return False
+        confirmed = messagebox.askokcancel(
+            "Keep the Same GUID?",
+            f"Keep GUID {param.guid} for '{param.name}' as a {new_dtype} parameter?\n\n"
+            "Revit treats a shared parameter GUID as one parameter with one data type. Any family or project "
+            f"that already has '{param.name}' as {param.dtype} will clash with the new shared parameter file: "
+            "Revit may refuse to load it, or keep the old data type.\n\n"
+            "Only keep the GUID if no family or project has this parameter yet, or you will replace it in each "
+            "one by hand.\n\n"
+            "OK: keep the same GUID\nCancel: don't change the data type",
             icon=messagebox.WARNING,
             default=messagebox.CANCEL,
-            parent=getattr(self, "root", None),
+            parent=root,
         )
+        return True if confirmed else None
 
     def _set_family_field(self, fam, column_name: str, new_value):
         value = cell_text(new_value)

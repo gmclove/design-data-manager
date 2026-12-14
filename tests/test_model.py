@@ -1197,3 +1197,12 @@ def test_linker_tag_set_round_trips_through_json_and_csv(linker_catalog, tmp_pat
 	assert not issues
 	assert from_csv.linker_families() == catalog.linker_families()
 	assert from_csv.get_family('PFD Distribution 2D').linker_role == 'linked'
+
+
+def test_a_data_type_change_assigns_a_new_guid_unless_kept():
+	param = Param('Width', 'Text')
+	guid = param.guid
+	param.set_dtype('Number', keep_guid=True)
+	assert (param.dtype, param.guid) == ('Number', guid)
+	param.dtype = 'Text'
+	assert param.guid != guid

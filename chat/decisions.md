@@ -384,3 +384,6 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
   Short modal prompts have no undo.
 - **Section window buttons** (user, 2026-12-11): Preview Changes... became **Apply Changes...**. Cancel became
   **Close**, which, like the window's X, asks Apply/Discard/Keep Editing when the draft has changes.
+- **A data type change can keep the GUID** (user, 2026-12-14). A new GUID stays the default
+  (`Param.set_dtype`). The warning offers No: keep the GUID, behind a second confirmation that explains the
+  clash with families and projects that already have the parameter, mirroring the rename prompt.
