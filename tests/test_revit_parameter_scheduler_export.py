@@ -175,3 +175,15 @@ def test_rfps_writes_formulas_exactly_and_group_under_as_rf_tools_codes():
         "PHASING", "MECHANICALAIRFLOW", "GEOMETRY", "IDENTITYDATA", "",
     ]
     assert rows[4]["Value"] == "a b c"  # a tab or line break can't split the row
+
+
+def test_a_familys_no_formula_overrides_the_parameters_formula():
+    families = pd.DataFrame([{"name": "AHU"}, {"name": "FCU"}])
+    links = pd.DataFrame([
+        {"family_name": "AHU", "parameter_name": "Width", "formula": "(No Formula)"},
+        {"family_name": "FCU", "parameter_name": "Width", "formula": ""},
+    ])
+    parameters = pd.DataFrame([{"name": "Width", "dtype": "Number", "group_under": "", "formula": "Height * 2"}])
+    lines = generate_rfps_content(families, links, parameters).split("\r\n")
+    rows = [dict(zip(RFPS_COLUMNS, line.split("\t"))) for line in lines[1:] if line]
+    assert [row["Formula"] for row in rows] == ["", "Height * 2"]

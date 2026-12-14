@@ -694,6 +694,12 @@ Revit, where a formula sets the value. In the schedule and family windows it's g
 Parameters tab only the text changes, because that table can't gray out a single cell. In Apply to
 All Families it shows only when every family uses a formula. Clear the formula to enter a value again.
 
+**A family with no formula.** A family's Default Formula left blank uses the parameter's Default Formula.
+To give one family no formula even though the parameter has one, open its Default Formula and click **No
+Formula**. The cell then shows **(No Formula)**, its Default Value can be edited, and RF Tools gets an
+empty formula for that family. **Clear** and Save go back to the parameter's formula. The button is
+there for families, including Apply to All Families, but not for the parameter's own Default Formula.
+
 The Formula Builder:
 
 - Type the formula, or double-click a parameter or function to insert it at the cursor. The

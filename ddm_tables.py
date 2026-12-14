@@ -18,7 +18,7 @@ import pandas as pd
 from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
 from revit_parameter_manager import (
-    CODE_LABELS, CODED_KINDS, COMMON_PARAM_NAMES, PARAM_NAME_TERMS, Catalog, Param, ScheduleSection,
+    CODE_LABELS, CODED_KINDS, COMMON_PARAM_NAMES, NO_FORMULA, PARAM_NAME_TERMS, Catalog, Param, ScheduleSection,
 )
 from revit_shared_parameter_export import parameter_guid
 
@@ -536,6 +536,8 @@ def links_table(catalog):
             row = {"family_name": fam.name, "parameter_name": param.name}
             for column, attribute in LINK_OVERRIDE_COLUMNS.items():
                 value = overrides.get(attribute)
+                if attribute == "formula" and value == "":
+                    value = NO_FORMULA  # "no formula", not "use the default"
                 row[column] = "" if value is None else value
             rows.append(row)
     return pd.DataFrame(rows, columns=LINK_COLUMNS)

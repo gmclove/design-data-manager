@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: No Formula for a family
+- User: a blank family formula uses the parameter's default formula. Families can now choose **No Formula**
+  instead: a Formula Builder button, shown for family formulas only.
+- In the model it's an empty formula override (`''`), which `_merge_overrides` keeps. Only `None` clears an
+  override. `NO_FORMULA` (`"(No Formula)"`) is how cells, the CSV and the links table show it, and
+  `Fam.override_param` turns it back into `''`. The RF Tools export writes an empty formula for it, and no
+  "make it the parameter default" question is asked.
+
 ## 2026-12-14: A schedule can rename a section's header group for itself
 - User: renaming a section header group in the Schedule Builder now asks **This Schedule Only** or **Update
   Section**. Before, only the section could rename it.

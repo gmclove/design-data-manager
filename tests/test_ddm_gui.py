@@ -4517,3 +4517,44 @@ def test_header_groups_from_revit_copies_one_revit_schedules_groups_onto_a_sched
         assert applied == [True] and not window.winfo_exists()
     finally:
         root.destroy()
+
+
+def test_a_family_can_be_given_no_formula_from_the_schedule_builder(monkeypatch):
+    """User, 2026-12-14: blank uses the default formula; No Formula is the family's own choice."""
+    gui = three_family_gui()
+    asked = []
+    monkeypatch.setattr(gui, "_ask_override_scope", answering({}, asked))
+    gui.catalog.get_param("Width").formula = "1 + 1"
+    schedule = gui.catalog.get_schedule("S1")
+
+    assert gui._override_value(("F1", None), "Width", "(No Formula)", "formula") is True
+    assert all(not question[-1] for question in asked)  # never "make it the parameter default"
+    rows = gui._schedule_table_rows(schedule)
+    assert cells(rows, "Default Formula", "F1") == [("(No Formula)", "set", True)]
+    assert cells(rows, "Default Formula", "F2") == [("1 + 1", "inherited", True)]
+    # F1's value is editable again: it has no formula.
+    assert cells(rows, "Default Value", "F1")[0][0] != "Formula in Use"
+
+    gui._override_all_families("S1", "Width", "(No Formula)", "formula")
+    rows = gui._schedule_table_rows(schedule)
+    assert cells(rows, "Default Formula", "Apply to All Families") == [("(No Formula)", "set", True)]
+
+
+def test_the_formula_builder_offers_no_formula_for_a_family(monkeypatch):
+    gui = three_family_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    try:
+        saved = []
+        gui.open_formula_builder("", saved.append, param_name="Width", no_formula="(No Formula)")
+        root.update()
+        window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
+        find_button(window, "No Formula").invoke()
+        assert saved == ["(No Formula)"]
+        gui.open_formula_builder("", saved.append, param_name="Width")
+        root.update()
+        window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
+        assert not [w for w in descendants(window) if isinstance(w, ttk.Button) and w.cget("text") == "No Formula"]
+    finally:
+        root.destroy()

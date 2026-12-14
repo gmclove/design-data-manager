@@ -67,7 +67,7 @@ from ddm_sections import SectionWindows
 from excel_import import import_workbook
 from revit_parameter_manager import (
     CODE_KINDS, CODE_LABELS, CODED_KINDS, COMMON_PARAM_NAMES, FAMILY_NAME_TERMS, PARAM_NAME_COMPANY, PARAM_NAME_LONG_LENGTH,
-    PARAM_NAME_TERMS, SCHEDULE_FILTER_PARAM, Catalog, Param, Schedule,
+    NO_FORMULA, PARAM_NAME_TERMS, SCHEDULE_FILTER_PARAM, Catalog, Param, Schedule,
     build_param_name, guid_change_warning, linker_role_text,
 )
 from revit_addin import install_all, refresh_installed
@@ -1912,7 +1912,8 @@ class DDMGUI(
 
     def _asks_parameter(self, param, attribute: str, value) -> bool:
         """Offer the Parameter checkbox? A parameter is always Instance or Type, so never to clear it."""
-        return param is not None and not (attribute == "instance_param" and value is None)
+        # "No formula" is a family's own choice; a parameter without a default formula is just blank.
+        return param is not None and not (attribute == "instance_param" and value is None) and value != NO_FORMULA
 
     @classmethod
     def _attribute_term(cls, attribute: str) -> str:
@@ -2250,9 +2251,10 @@ class DDMGUI(
                     cells.append(self._formula_in_use_cell())
                     continue
                 is_set = editable and attribute in set_here.get(name, {})
-                cells.append(self._table_cell(
-                    self._attribute_text(attribute, getattr(param, attribute)), "set" if is_set else "inherited", editable
-                ))
+                shown = self._attribute_text(attribute, getattr(param, attribute))
+                if attribute == "formula" and is_set and not shown:
+                    shown = NO_FORMULA  # this family has none, whatever the default is
+                cells.append(self._table_cell(shown, "set" if is_set else "inherited", editable))
             rows.append({
                 "section": "" if rows else fam.name,
                 "label": label,
@@ -2308,6 +2310,8 @@ class DDMGUI(
                     ).get(name, {}).get(attribute))
                     for fam in families
                 }
+                if attribute == "formula" and "" in values:
+                    values = (values - {""}) | {NO_FORMULA}
                 if len(values) > 1:
                     cells.append(self._table_cell("(Varies)", "inherited", True))
                 else:
@@ -2466,6 +2470,8 @@ class DDMGUI(
             placeholder = f"Blank Uses Family {self._attribute_term(attribute)}"
         current = self._attribute_text(attribute, own.get(attribute))
         current = "" if current is None else str(current)
+        if attribute == "formula" and own.get("formula") == "":
+            current = NO_FORMULA
         # A family-level setting on a schedule's family row sets the family itself.
         location_schedule = None if attribute in self._family_level_attributes else schedule_name
 
@@ -2498,8 +2504,9 @@ class DDMGUI(
                 families = [self.catalog.get_family(family_name)]
                 context = f"Family Default Formula for {family_name}. {placeholder}."
             return self.open_formula_builder(
-                current, commit, param_name=param_name, families=families, context=context,
-                parent=table.winfo_toplevel(),
+                "" if current == NO_FORMULA else current, commit, param_name=param_name, families=families,
+                context=context + " No Formula gives the family no formula, whatever the default is.",
+                parent=table.winfo_toplevel(), no_formula=NO_FORMULA,
             )
 
         return table.start_cell_edit(

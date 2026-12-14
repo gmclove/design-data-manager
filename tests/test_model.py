@@ -1224,3 +1224,30 @@ def test_a_file_with_a_split_header_group_still_opens_and_flags_it():
 	assert "Header group 'AB' isn't over side-by-side columns" in loaded.validation_message
 	with pytest.raises(ValueError, match="split header group"):
 		loaded.set_field_names(['B', 'C', 'A'])
+
+
+def test_a_family_can_have_no_formula_whatever_the_default(scheduled):
+	"""User, 2026-12-14: blank still means "use the default"; No Formula is the family's own choice."""
+	from revit_parameter_manager import NO_FORMULA
+	scheduled.get_param('Width').formula = 'Height * 2'
+	scheduled.apply_override(('F1', None), 'Width', formula=NO_FORMULA)
+	assert scheduled.get_family('F1').overrides['Width']['formula'] == ''
+	assert not scheduled.resolved_value(('F1', None), 'Width', 'formula')
+	assert scheduled.resolved_value(('F2', None), 'Width', 'formula') == 'Height * 2'
+	loaded = Catalog.from_dict(json.loads(json.dumps(scheduled.to_dict())))
+	assert not loaded.resolved_value(('F1', None), 'Width', 'formula')
+	scheduled.apply_override(('F1', None), 'Width', formula=None)  # cleared: the default again
+	assert scheduled.resolved_value(('F1', None), 'Width', 'formula') == 'Height * 2'
+
+
+def test_no_formula_survives_the_csv(scheduled, tmp_path):
+	from ddm_tables import catalog_from_tables, read_database_csv, write_database_csv
+	from revit_parameter_manager import NO_FORMULA
+	scheduled.get_param('Width').formula = 'Height * 2'
+	scheduled.apply_override(('F1', None), 'Width', formula=NO_FORMULA)
+	path = tmp_path / 'db.csv'
+	write_database_csv(scheduled, path)
+	tables, header_groups = read_database_csv(path)
+	loaded, issues = catalog_from_tables(header_groups=header_groups, **tables)
+	assert loaded.get_family('F1').overrides['Width']['formula'] == ''
+	assert loaded.resolved_value(('F2', None), 'Width', 'formula') == 'Height * 2'
