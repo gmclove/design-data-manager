@@ -1,3 +1,4 @@
+import json
 """Schedule sections: standard blocks of columns that schedules link to."""
 import pytest
 
@@ -233,7 +234,14 @@ def test_removing_every_column_ends_the_use(catalog, electrical):
 def test_columns_put_out_of_order_elsewhere_show_on_the_schedule(catalog, electrical):
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
 	schedule.apply_section(electrical)
-	schedule.set_field_names(['Phase', 'Tag', 'Volts', 'Hertz', 'FLA', 'MCA'])
+	# Out of order in a file (an older one, or edited elsewhere): the order would split its header
+	# group, which set_field_names refuses, so it comes from the file.
+	data = json.loads(json.dumps(catalog.to_dict()))
+	next(item for item in data['schedules'] if item['name'] == 'Fan')['field_names'] = [
+		'Phase', 'Tag', 'Volts', 'Hertz', 'FLA', 'MCA']
+	catalog = Catalog.from_dict(data)
+	schedule = catalog.get_schedule('Fan')
+	electrical = catalog.get_section(electrical.name)
 	assert schedule.status == 'Error'
 	assert 'Electrical' in schedule.validation_message
 	schedule.apply_section(electrical)

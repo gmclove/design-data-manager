@@ -1132,6 +1132,17 @@ def regroup_after_move(order, moving, groups, fixed=lambda group: False):
 	return result
 
 
+def split_header_groups(order, groups):
+	"""Captions of the header groups whose columns aren't side by side in ``order``."""
+	position = {name: index for index, name in enumerate(order)}
+	split = []
+	for group in groups:
+		indices = sorted(position[name] for name in group['parameter_names'] if name in position)
+		if indices and indices[-1] - indices[0] + 1 != len(indices):
+			split.append(group['caption'])
+	return split
+
+
 def _section_block_issue(section, order):
 	"""Why columns ``order`` break ``section``'s block (together, in its order), or ``None``."""
 	columns = [order.index(name) for name in section.parameter_names if name in order]
@@ -1572,6 +1583,7 @@ class Schedule(object):
 				top_row=group.get('top_row', 0),
 				bottom_row=group.get('bottom_row', group.get('top_row', 0)),
 				section_guid=group.get('section_guid'),
+				allow_split=True,
 			)
 		self.validate()
 
@@ -1858,6 +1870,14 @@ class Schedule(object):
 		return next((fam for fam in self.fams if fam.name == family_name), None)
 
 	def set_field_names(self, field_names):
+		if field_names is not None:
+			names = [_clean_name(name) for name in field_names]
+			kept_groups = [group for group in self.header_groups if set(group['parameter_names']) <= set(names)]
+			split = split_header_groups(names, kept_groups)
+			if split:
+				# A split group can't be loaded again (2026-12-14: an order accepted from Revit did this).
+				raise ValueError("That column order would split header group(s) {}. Move each group's columns "
+								 "together, or remove the group first.".format(', '.join("'{}'".format(c) for c in split)))
 		self.field_names = None if field_names is None else [_clean_name(name) for name in field_names]
 		if self.field_names is not None:
 			# A header group can't span a field that is no longer in the schedule.
@@ -2505,6 +2525,10 @@ class Schedule(object):
 			return self
 
 		issues = []
+		order = [param.name for param in self.params]
+		for caption in split_header_groups(order, self.header_groups):
+			issues.append("Header group '{}' isn't over side-by-side columns; move its columns together or "
+						  "remove the group".format(caption))
 		for fam in self.fams:
 			fam.validate()
 			if fam.status == 'Error':
@@ -2597,7 +2621,10 @@ class Schedule(object):
 				param = param.with_overrides(**param_overrides)
 			self.params.append(param)
 
-	def add_header_group(self, caption, parameter_names, top_row=0, bottom_row=0, section_guid=None):
+	def add_header_group(self, caption, parameter_names, top_row=0, bottom_row=0, section_guid=None,
+						 allow_split=False):
+		"""``allow_split``: loading a file whose group isn't side by side keeps it and flags the schedule,
+		so the database still opens and the group can be fixed (user, 2026-12-14)."""
 		clean_caption = '' if caption is None else str(caption).strip()
 		if not clean_caption:
 			raise ValueError('Header group caption is required.')
@@ -2619,7 +2646,7 @@ class Schedule(object):
 
 		group_parameter_names.sort(key=parameter_order.index)
 		column_indices = [parameter_order.index(name) for name in group_parameter_names]
-		if column_indices[-1] - column_indices[0] + 1 != len(column_indices):
+		if column_indices[-1] - column_indices[0] + 1 != len(column_indices) and not allow_split:
 			raise ValueError('Header group parameters must be contiguous in the schedule.')
 
 		if not isinstance(top_row, int) or not isinstance(bottom_row, int):

@@ -2,6 +2,19 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Split header groups from Revit column orders
+- User: the IPS database wouldn't open ("Header group parameters must be contiguous"). Review Revit Changes
+  had accepted Revit's older column order for 22 schedules, which split 3 header groups in 2 schedules
+  (`_SPACES - Air Balance`, `DUCT MOUNTED HEATING  COIL (HHW)`). It also broke section order in 16 more.
+- Data: restored the 12-11 order for those 18 schedules and kept the 4 clean reorders (MAU, Enthalpy ER
+  AHU, AHU Exhaust (SHR), Boiler (Steam)). Backup: `database.ddm.backup-2026-12-14-uploaded.json`.
+- Code:
+  - A split group now loads and flags the schedule (`allow_split`, `split_header_groups` in validate),
+    instead of stopping the load.
+  - `set_field_names` refuses an order that splits a group.
+  - Review Revit Changes' column order also checks section blocks.
+  - A column added from Revit goes through `add_columns`, so it joins the group it lands in.
+
 ## 2026-12-14: Header group and width changes reach Revit
 - User: header group and width changes weren't always showing in rebuilt schedules. Two causes:
   - **The macro used old data.** The macro carried its schedules data built in, and Revit can keep

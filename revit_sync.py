@@ -515,7 +515,11 @@ def _reorder(schedule, revit_order):
     position = {name: index for index, name in enumerate(revit_order)}
     current = _current_columns(schedule)
     # Sorting is stable: a column Revit doesn't have keeps its place among those at the end.
-    schedule.set_field_names(sorted(current, key=lambda name: position.get(name, len(position))))
+    order = sorted(current, key=lambda name: position.get(name, len(position)))
+    # Revit's order mustn't break a section's order or split a header group (2026-12-14: one did, and
+    # the database wouldn't open again). set_field_names checks the groups.
+    schedule._check_section_blocks(order)
+    schedule.set_field_names(order)
 
 
 def _with_column_added(current, parameter, revit_order):
@@ -541,7 +545,15 @@ def _apply_one(catalog, schedule, difference):
         parameter = value["parameter"]
         if catalog.get_param(parameter) is None:
             raise ValueError(f"'{parameter}' isn't a parameter in the database.")
-        schedule.set_field_names(_with_column_added(_current_columns(schedule), parameter, value["order"]))
+        current = _current_columns(schedule)
+        added = _with_column_added(current, parameter, value["order"])
+        position = added.index(parameter)
+        if position > 0 and schedule.field_names is not None:
+            # Like adding it in the Builder: it joins a header group it lands inside, and a section
+            # column goes back into its section's order.
+            schedule.add_columns([parameter], after=added[position - 1])
+        else:
+            schedule.set_field_names(added)
         schedule.override_param(parameter, header_text=value["heading"], grid_column_width=value["inches"])
         schedule.set_field_hidden(parameter, bool(value["hidden"]))
         if value.get("format_options") is not None:

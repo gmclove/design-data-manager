@@ -1206,3 +1206,21 @@ def test_a_data_type_change_assigns_a_new_guid_unless_kept():
 	assert (param.dtype, param.guid) == ('Number', guid)
 	param.dtype = 'Text'
 	assert param.guid != guid
+
+
+def test_a_file_with_a_split_header_group_still_opens_and_flags_it():
+	"""2026-12-14: a split group used to stop the whole database loading."""
+	import json as _json
+	catalog = Catalog()
+	for name in ('A', 'B', 'C'):
+		catalog.add_param(name, 'Text')
+	schedule = catalog.add_schedule('S', field_names=['A', 'B', 'C'])
+	schedule.add_header_group('AB', ['A', 'B'])
+	data = _json.loads(_json.dumps(catalog.to_dict()))
+	data['schedules'][0]['field_names'] = ['A', 'C', 'B']
+
+	loaded = Catalog.from_dict(data).get_schedule('S')
+
+	assert "Header group 'AB' isn't over side-by-side columns" in loaded.validation_message
+	with pytest.raises(ValueError, match="split header group"):
+		loaded.set_field_names(['B', 'C', 'A'])

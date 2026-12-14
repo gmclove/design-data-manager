@@ -259,6 +259,11 @@ taken back from Revit). So every change knows which side made it:
   Revit leaves those schedules alone until they're reviewed.
 - Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
   add-in just records that as the last sync.
+- **A column order from Revit is refused** if it would split a header group or break a section's column
+  order. The review lists it under the problems instead. A column added in Revit inside a header group
+  joins that group, and a section's column goes back into the section's order.
+- **A database with a split header group still opens:** that schedule shows an error ("Header group … isn't
+  over side-by-side columns"). Move the group's columns together, or remove the group.
 
 Schedules built before this (no last sync yet) get a plain side-by-side comparison until they're next built.
 

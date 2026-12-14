@@ -609,3 +609,34 @@ def test_a_section_header_group_changed_in_revit_is_a_problem():
     assert applied == [] and "section" in problems[0]
     assert [g["caption"] for g in schedule.header_groups] == ["PERFORMANCE"]
 
+
+
+def test_a_revit_column_order_that_splits_a_header_group_is_refused():
+    """2026-12-14: accepting Revit's older order split a group, and the database wouldn't open."""
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    sent["columns"] = [column(sent, "DDM_Airflow"), column(sent, "DDM_Notes"), column(sent, "DDM_Capacity")]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ORDER]
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert applied == []
+    assert "split header group(s) 'PERFORMANCE'" in problems[0]
+    assert schedule.field_names == ["DDM_Airflow", "DDM_Capacity", "DDM_Notes"]
+
+
+def test_a_column_added_in_revit_inside_a_header_group_joins_it():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    schedule.add_header_group("PERFORMANCE", ["DDM_Airflow", "DDM_Capacity"])
+    sent = sent_from(catalog)
+    sent["columns"].insert(1, {"parameter": "DDM_Extra", "heading": "Extra", "width_feet": 1, "hidden": False})
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ADDED]
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert schedule.field_names[:3] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
+    assert schedule.header_groups[0]["parameter_names"] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
