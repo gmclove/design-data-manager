@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Hidden break columns no longer undo sheet parts
+- User: rebuilding the MAU updated only 3 schedules, not its parts. Its Part B break was on
+  `IPS_COIL_PreClg_Air_Design_CFM`, now hidden. A break on a hidden column was ignored, so the schedule
+  counted as unsplit and its parts weren't built. Boiler (Steam) had the same problem.
+- `sheet_part_breaks_in_use` now moves a break on a hidden column to the next shown column. The MAU's
+  Part B starts at `IPS_COIL_PreClg_QTY` again.
+
 ## 2026-12-14: Build summary names its data and code
 - User: widths and header groups still didn't come through. The Review Revit Changes file Revit sent at
   15:03 has no header groups, which Revit has sent back since cbd0473 (12-10). So Revit was running a

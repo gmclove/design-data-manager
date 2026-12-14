@@ -2371,8 +2371,20 @@ class Schedule(object):
 		columns = self._sheet_columns(columns)
 		repeat = set(self.sheet_repeat_names(columns))
 		others = [name for name, _width in columns if name not in repeat]
-		# A break on the first column, a repeated one or one no longer shown does nothing.
-		return [name for name in others[1:] if name in set(self.sheet_part_breaks)]
+		# A break on a column that is now hidden starts its part at the next shown column, so hiding a
+		# column doesn't undo the split (2026-12-14: the MAU's parts vanished that way). A break on the
+		# first column, a repeated one or one no longer in the schedule does nothing.
+		shown = set(others)
+		order = [param.name for param in self.params]
+		breaks = set()
+		for name in self.sheet_part_breaks:
+			if name in shown:
+				breaks.add(name)
+			elif name in order:
+				following = next((later for later in order[order.index(name) + 1:] if later in shown), None)
+				if following is not None:
+					breaks.add(following)
+		return [name for name in others[1:] if name in breaks]
 
 	def sheet_parts(self, columns=None):
 		"""The parts, as ``[{"columns": [names shown, in order], "width": inches}]``; empty when the

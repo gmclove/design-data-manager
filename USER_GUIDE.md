@@ -516,7 +516,8 @@ Each schedule in the database becomes three Revit schedules:
     - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
       **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
       the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
-      ones move with the widths. The summary lists each part's columns and width, and flags a part
+      ones move with the widths. If you hide the column a part starts at, the part starts at the
+      next shown column instead. The summary lists each part's columns and width, and flags a part
       wider than the sheet.
     - **Keeping them in step:** every change to the schedule (columns, headers, widths, sorting,
       notes) reaches the parts the next time you save and apply in Revit; there's nothing to edit
