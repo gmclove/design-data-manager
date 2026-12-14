@@ -208,6 +208,7 @@ def generate_schedule_macro_source(catalog, source_name="the database", namespac
         .replace("/*WIDTHS_FOLDER*/", _csharp_string(widths_folder))
         .replace("/*SYNC_PATH*/", _csharp_string(sync_path))
         .replace("/*SCHEDULE_DATA_PATH*/", _csharp_string(str(schedule_data_path or "")))
+        .replace("/*GENERATED_AT*/", datetime.now().strftime("%Y-%m-%d %H:%M"))
         .replace("            /*DATA*/\n", "".join(f"            {_csharp_string(line)},\n" for line in lines))
     )
 
@@ -354,8 +355,14 @@ namespace /*NAMESPACE*/
             {
                 data = null;  // mid-write, unreadable or another version: use the data built in
             }
+            string from = data == null ? "the data built into this macro" : DdmScheduleDataPath;
             data ??= DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
-            return new DdmScheduleRoutine(data.Schedules, data.Notes);
+            return new DdmScheduleRoutine(data.Schedules, data.Notes)
+            {
+                DataLabel = $"Built from {from}"
+                    + (data.SavedAt.Length > 0 ? $", saved {data.SavedAt}" : "")
+                    + ". Macro generated /*GENERATED_AT*/.",
+            };
         }
 
         // Where ExportScheduleWidths writes, one file per project, for the Design Data Manager to read.

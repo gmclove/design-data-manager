@@ -53,6 +53,12 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
+        /// Which data and code did the build, ending its summary (2026-12-14): an older macro or data
+        /// file in use is then plain to see.
+        /// </summary>
+        public string DataLabel { get; set; } = "";
+
+        /// <summary>
         /// Create or update three Revit schedules for each database schedule chosen: a
         /// multi-category model schedule ("3D - name"), a Detail Items working schedule showing
         /// every column ("name - Working") and a Detail Items schedule with hidden columns
@@ -119,6 +125,10 @@ namespace DesignDataManager.Schedules
             if (problems.Count > 0)
             {
                 message += "\n\nProblems:\n" + string.Join("\n", problems);
+            }
+            if (DataLabel.Length > 0)
+            {
+                message += "\n\n" + DataLabel;
             }
             return message;
         }

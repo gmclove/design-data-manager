@@ -32,8 +32,12 @@ namespace DesignDataManager.Revit
                 TaskDialog.Show("Build Schedules", $"Couldn't read the schedules file:\n{path}\n\n{ex.Message}");
                 return Result.Failed;
             }
-            new DdmScheduleRoutine(data.Schedules, data.Notes)
-                .CreateSchedules(application.ActiveUIDocument?.Document, application.MainWindowHandle);
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes)
+            {
+                DataLabel = $"Built from {path}, saved {data.SavedAt}. Add-in "
+                    + $"{typeof(BuildSchedulesCommand).Assembly.GetName().Version}.",
+            };
+            routine.CreateSchedules(application.ActiveUIDocument?.Document, application.MainWindowHandle);
             return Result.Succeeded;
         }
     }

@@ -473,3 +473,13 @@ def test_the_macro_reads_the_latest_schedules_file_when_it_runs():
     assert source.count("DdmRoutine().") == 3
     # Without a path, only the data built in.
     assert 'DdmScheduleDataPath = "";' in generate_schedule_macro_source(Catalog())
+
+
+def test_the_macro_says_which_data_and_build_it_used():
+    """The build summary ends with where the schedules came from and when the macro was generated, so an
+    older macro or data file in use shows (2026-12-14)."""
+    from revit_parameter_manager import Catalog
+    source = generate_schedule_macro_source(Catalog(), schedule_data_path="database.schedules.json")
+    assert "DataLabel = $\"Built from {from}\"" in source
+    assert "/*GENERATED_AT*/" not in source
+    assert ". Macro generated 20" in source

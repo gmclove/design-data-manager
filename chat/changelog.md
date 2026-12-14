@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Build summary names its data and code
+- User: widths and header groups still didn't come through. The Review Revit Changes file Revit sent at
+  15:03 has no header groups, which Revit has sent back since cbd0473 (12-10). So Revit was running a
+  macro or add-in build from before then.
+- The build summary now ends with where the schedules came from (the file and its save time, or the data
+  built into the macro) and the macro's generation time or the add-in's version. An old build in use is
+  then plain to see.
+
 ## 2026-12-14: Split header groups from Revit column orders
 - User: the IPS database wouldn't open ("Header group parameters must be contiguous"). Review Revit Changes
   had accepted Revit's older column order for 22 schedules, which split 3 header groups in 2 schedules
