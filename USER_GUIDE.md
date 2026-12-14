@@ -603,8 +603,12 @@ add a parameter to the Revit project.
   - **Header text:** **This Schedule Only** gives this schedule its own header. **Update Section** changes the
     section's header for every schedule using it. Clearing a header doesn't ask: it goes back to the
     section's header.
-  - **Moving columns inside the section, or renaming or ungrouping one of its header groups:** only the
-    section can change these, so you choose **Update Section** or **Cancel**.
+  - **Renaming one of its header groups:** **This Schedule Only** shows your caption in this schedule, and
+    the other schedules keep the section's. **Update Section** renames it in the section for every schedule,
+    including this one. Renaming it back to the section's caption returns this schedule to the section's.
+    If the section later renames that group, the section's new caption replaces this schedule's own.
+  - **Moving columns inside the section, or ungrouping one of its header groups:** only the section can
+    change these, so you choose **Update Section** or **Cancel**.
   - **No question:** hiding or showing a column, and removing one, are for this schedule only.
   - **Discard:** Update Section changes other schedules too, but it's still one of the Builder's held edits,
     so Discard undoes it everywhere.

@@ -825,3 +825,51 @@ def test_a_column_cant_move_into_a_section_group(catalog, electrical):
 	with pytest.raises(ValueError):
 		fan.move_columns(['Tag'], 1)
 	assert groups(fan) == {'ELEC DATA': ELECTRICAL}
+
+
+# --- a schedule's own caption for a section header group (user, 2026-12-14) -----------
+
+def test_a_schedule_can_show_its_own_caption_for_a_section_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(electrical)
+	pump.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	assert groups(fan) == {'MOTOR': ELECTRICAL}
+	assert groups(pump) == {'ELEC DATA': ELECTRICAL}
+	# The section still finds its group, and changes to the section's columns keep the caption.
+	assert catalog.section_group_source(electrical, fan.header_groups[0]['section_caption'], ELECTRICAL)[0] is electrical
+	catalog.update_section(electrical, hidden_parameter_names=['Phase'])
+	fan.set_field_names([name for name in columns(fan) if name != 'Hertz'])
+	assert list(groups(fan)) == ['MOTOR']
+	# It saves, loads and survives the CSV.
+	loaded = Catalog.from_dict(json.loads(json.dumps(catalog.to_dict())))
+	assert list(groups(loaded.get_schedule('Fan'))) == ['MOTOR']
+	assert list(groups(loaded.get_schedule('Pump'))) == ['ELEC DATA']
+	# The section's caption, or a blank, goes back to the section's.
+	fan.set_section_group_caption(fan.header_groups[0]['parameter_names'], 'ELEC DATA')
+	assert list(groups(fan)) == ['ELEC DATA'] and fan.section_caption_overrides == {}
+
+
+def test_a_section_rename_replaces_schedule_captions_for_that_group(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	catalog.change_section_group(electrical, None, 'ELECTRICAL DATA')
+	assert groups(fan) == {'ELECTRICAL DATA': ELECTRICAL}
+	assert fan.section_caption_overrides == {}
+
+
+def test_a_schedules_own_section_caption_round_trips_through_the_csv(catalog, electrical, tmp_path):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	fan.set_section_group_caption(ELECTRICAL, 'MOTOR')
+	path = tmp_path / 'db.csv'
+	write_database_csv(catalog, path)
+	tables, header_groups = read_database_csv(path)
+	loaded, issues = catalog_from_tables(header_groups=header_groups, **tables)
+	assert issues == []
+	schedule = loaded.get_schedule('Fan')
+	assert groups(schedule) == {'MOTOR': ELECTRICAL}
+	assert schedule.header_groups[0]['section_caption'] == 'ELEC DATA'
+	assert list(schedule.section_caption_overrides.values()) == [{next(iter(fan.section_caption_overrides[electrical.guid])): 'MOTOR'}]

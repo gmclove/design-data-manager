@@ -394,3 +394,6 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **Unit Format window mirrors Revit's** (user, 2026-12-14). It has Revit's names and order, and a Rounding
   drop-down with Custom. Checkboxes are saved explicitly, so the format no longer depends on the project's
   zero settings. Inherited settings are shown grayed out, with a sample.
+- **Section header groups can be renamed per schedule** (user, 2026-12-14). The Builder offers This Schedule
+  Only or Update Section. A schedule's own caption is keyed to the section's caption and columns, so a
+  section rename of that group replaces it, since the section owner chose a new name for everyone.

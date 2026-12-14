@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: A schedule can rename a section's header group for itself
+- User: renaming a section header group in the Schedule Builder now asks **This Schedule Only** or **Update
+  Section**. Before, only the section could rename it.
+- `Schedule.section_caption_overrides` stores captions by section guid, then band key (the section's
+  caption and its columns). `set_section_group_caption` sets or clears one. A schedule group showing its own
+  caption keeps the section's in `section_caption`, so the section can still find it.
+- Captions survive section edits, save, load and the CSV (a `section_caption` column). A caption for a band
+  the section renamed or removed is dropped.
+
 ## 2026-12-14: Hidden break columns no longer undo sheet parts
 - User: rebuilding the MAU updated only 3 schedules, not its parts. Its Part B break was on
   `IPS_COIL_PreClg_Air_Design_CFM`, now hidden. A break on a hidden column was ignored, so the schedule

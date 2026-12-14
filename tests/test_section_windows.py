@@ -806,3 +806,27 @@ def test_the_builder_shows_each_columns_data_type_for_information(app):
 	texts = dict(zip(table.parameter_names, (cell['text'] for cell in row['cells'])))
 	assert texts['Count'] == 'Integer' and texts['Tag'] == 'Text'
 	assert not any(cell['editable'] for cell in row['cells'])
+
+
+def test_a_builder_rename_of_a_section_group_offers_this_schedule_or_every_one(app, monkeypatch):
+	"""User, 2026-12-14: a section header group can be renamed for one schedule, or in the section."""
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	asked = []
+	answer = {'value': 'schedule'}
+	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: asked.append(kw) or answer['value'])
+	popup, table = open_builder_table(app, 'Fan')
+	popup.rename_section_group(fan.header_groups[0], 'MOTOR DATA')
+	assert asked == [{}]  # both choices offered (schedule_only left on)
+	assert [group['caption'] for group in fan.header_groups] == ['MOTOR DATA']
+	assert [group['caption'] for group in pump.header_groups] == ['ELEC DATA']
+	assert section.caption == 'ELEC DATA'
+
+	answer['value'] = 'section'
+	popup.rename_section_group(fan.header_groups[0], 'ELECTRICAL')
+	assert section.caption == 'ELECTRICAL'
+	assert [group['caption'] for group in fan.header_groups] == ['ELECTRICAL']
+	assert [group['caption'] for group in pump.header_groups] == ['ELECTRICAL']
+	assert fan.section_caption_overrides == {}

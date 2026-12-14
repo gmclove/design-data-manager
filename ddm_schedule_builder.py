@@ -1122,23 +1122,39 @@ class ScheduleBuilderWindows:
             linked = self.catalog.get_section_by_guid(group["section_guid"])
             if linked is None:
                 return None, None
-            return self.catalog.section_group_source(linked, group["caption"], group["parameter_names"])
+            # A schedule showing its own caption keeps the section's in "section_caption".
+            return self.catalog.section_group_source(
+                linked, group.get("section_caption", group["caption"]), group["parameter_names"])
 
         def rename_section_group(group, caption):
+            # This schedule only (its own caption), or the section and every schedule using it
+            # (user, 2026-12-14).
             section, own = section_group(group)
             if section is None:
                 return
-            if self._ask_section_scope(
+            section_caption = group.get("section_caption", group["caption"])
+            scope = self._ask_section_scope(
                 form, "Section Header Group",
-                f"Header group '{group['caption']}' comes from section '{section.name}'. Rename it to "
-                f"'{caption}' in the section, for every schedule using it?", section, schedule_only=False,
-            ) != "section":
-                return
-            if self._section_edit(form, "Section Header Group",
-                                  lambda: self.catalog.change_section_group(section, own, caption)):
-                table.set_groups(schedule.header_groups)
+                f"Header group '{section_caption}' comes from section '{section.name}'. Rename it to "
+                f"'{caption}' for this schedule only, or in the section for every schedule using it?", section,
+            )
+            if scope == "schedule":
+                names = list(group["parameter_names"])
+                if self._section_edit(form, "Section Header Group",
+                                      lambda: schedule.set_section_group_caption(names, caption)):
+                    table.set_groups(schedule.header_groups)
+            elif scope == "section":
+                def rename_everywhere():
+                    # This schedule follows the section again, like every other one.
+                    if group.get("section_caption"):
+                        schedule.set_section_group_caption(list(group["parameter_names"]), None)
+                    self.catalog.change_section_group(section, own, caption)
+
+                if self._section_edit(form, "Section Header Group", rename_everywhere):
+                    table.set_groups(schedule.header_groups)
 
         form.section_group = section_group  # for tests
+        form.rename_section_group = rename_section_group  # for tests
 
         def rename_header_group(group):
             # One click on a header group's caption edits it in place; Enter or clicking away keeps it.

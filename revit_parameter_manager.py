@@ -1132,6 +1132,11 @@ def regroup_after_move(order, moving, groups, fixed=lambda group: False):
 	return result
 
 
+def _band_key(caption, names):
+	"""A section band's key for a schedule's caption override: its caption and its columns."""
+	return '{}\x1f{}'.format(caption, '\x1e'.join(names))
+
+
 def split_header_groups(order, groups):
 	"""Captions of the header groups whose columns aren't side by side in ``order``."""
 	position = {name: index for index, name in enumerate(order)}
@@ -1514,9 +1519,14 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None, sheet_parts=None):
+				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None):
 		self._name = None
 		self.catalog = None
+		# This schedule's own captions for section header groups (user, 2026-12-14):
+		# {section guid: {band key: caption}}, the band key being the section's caption and columns.
+		self.section_caption_overrides = {
+			guid: dict(captions) for guid, captions in (section_caption_overrides or {}).items() if captions
+		}
 		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
 		self.section_uses = [
 			{'section_guid': use['section_guid'], 'excluded': list(use.get('excluded', []))}
@@ -1584,6 +1594,7 @@ class Schedule(object):
 				bottom_row=group.get('bottom_row', group.get('top_row', 0)),
 				section_guid=group.get('section_guid'),
 				allow_split=True,
+				section_caption=group.get('section_caption'),
 			)
 		self.validate()
 
@@ -1948,6 +1959,56 @@ class Schedule(object):
 	def _section_groups(self, section_guid):
 		return [group for group in self.header_groups if group.get('section_guid') == section_guid]
 
+	def _prune_section_captions(self, section):
+		"""A caption of its own for a band the section no longer has (renamed or removed there) goes."""
+		captions = self.section_caption_overrides.get(section.guid)
+		if not captions:
+			return
+		keys = {_band_key(caption, names) for caption, names in section.bands()}
+		for key in [key for key in captions if key not in keys]:
+			del captions[key]
+		if not captions:
+			del self.section_caption_overrides[section.guid]
+
+	def section_band_caption(self, section_guid, caption, names):
+		"""The caption this schedule shows for a section band: its own, or the section's."""
+		return self.section_caption_overrides.get(section_guid, {}).get(_band_key(caption, names), caption)
+
+	def set_section_group_caption(self, parameter_names, caption):
+		"""Show ``caption`` over the section header group spanning exactly ``parameter_names`` in this
+		schedule only; the section's own caption (or a blank) goes back to the section's
+		(user, 2026-12-14). Returns the group."""
+		names = list(parameter_names)
+		group = next((group for group in self.header_groups
+					  if group['parameter_names'] == names and group.get('section_guid')), None)
+		if group is None:
+			raise ValueError('No section header group spans exactly those headers.')
+		section = self.catalog.get_section_by_guid(group['section_guid']) if self.catalog is not None else None
+		if section is None:
+			raise ValueError("Header group '{}' comes from a section that is no longer in the database.".format(
+				group['caption']))
+		section_caption = group.get('section_caption', group['caption'])
+		band = next((band_names for band_caption, band_names in section.bands()
+					 if band_caption == section_caption and set(names) <= set(band_names)), None)
+		if band is None:
+			raise ValueError("Header group '{}' isn't one of section '{}''s header groups.".format(
+				section_caption, section.name))
+		caption = (caption or '').strip()
+		captions = self.section_caption_overrides.setdefault(section.guid, {})
+		key = _band_key(section_caption, band)
+		if not caption or caption == section_caption:
+			captions.pop(key, None)
+			group['caption'] = section_caption
+			group.pop('section_caption', None)
+		else:
+			captions[key] = caption
+			group['caption'] = caption
+			group['section_caption'] = section_caption
+		if not captions:
+			del self.section_caption_overrides[section.guid]
+		self.validate()
+		return dict(group)
+
 	def section_header_text(self, param_name):
 		"""The header a section this schedule uses gives ``param_name``, or ``None``."""
 		for section, use in self._used_sections():
@@ -1986,16 +2047,22 @@ class Schedule(object):
 				self.header_groups = [group for group in self.header_groups if group not in groups]
 				continue
 			use['excluded'] = [name for name in section.parameter_names if name not in order]
-			bands = [(caption, [name for name in names if name in order]) for caption, names in section.bands()]
-			bands = [(caption, names) for caption, names in bands if names]
-			if sorted((group['caption'], sorted(group['parameter_names'])) for group in groups) == sorted(
-				(caption, sorted(names)) for caption, names in bands
-			):
+			if section is not None:
+				self._prune_section_captions(section)
+			bands = [
+				(caption, self.section_band_caption(section.guid, caption, names), [name for name in names if name in order])
+				for caption, names in section.bands()
+			]
+			bands = [band for band in bands if band[2]]
+			if sorted(
+				(group.get('section_caption', group['caption']), group['caption'], sorted(group['parameter_names']))
+				for group in groups
+			) == sorted((caption, shown, sorted(names)) for caption, shown, names in bands):
 				continue
 			self.header_groups = [group for group in self.header_groups if group not in groups]
 			if not _section_block_issue(section, order):
-				for caption, names in bands:
-					self.add_header_group(caption, names, section_guid=section.guid)
+				for caption, shown, names in bands:
+					self.add_header_group(shown, names, section_guid=section.guid, section_caption=caption)
 
 	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None):
 		"""Work out what applying ``section`` would do here, changing nothing.
@@ -2076,12 +2143,14 @@ class Schedule(object):
 			groups.append(dict(group, parameter_names=sorted(rest, key=order.index)))
 		captions = []
 		for caption, names in section.bands():
+			shown = self.section_band_caption(section.guid, caption, names)
 			names = [name for name in names if name in block_names]
 			if names:
-				captions.append(caption)
+				captions.append(shown)
 				groups.append({
-					'caption': caption, 'parameter_names': names,
+					'caption': shown, 'parameter_names': names,
 					'top_row': 0, 'bottom_row': 0, 'section_guid': section.guid,
+					**({'section_caption': caption} if shown != caption else {}),
 				})
 
 		# A section doesn't decide what its schedules show (user, 2026-12-10): a column the schedule
@@ -2174,6 +2243,9 @@ class Schedule(object):
 		use['excluded'] = list(change.excluded)
 		absorbed = {other.guid for other in change.absorbs}
 		self.section_uses = [other for other in self.section_uses if other['section_guid'] not in absorbed]
+		for guid in absorbed:
+			self.section_caption_overrides.pop(guid, None)
+		self._prune_section_captions(change.section)
 		self.refresh_params()
 		self.validate()
 
@@ -2634,7 +2706,7 @@ class Schedule(object):
 			self.params.append(param)
 
 	def add_header_group(self, caption, parameter_names, top_row=0, bottom_row=0, section_guid=None,
-						 allow_split=False):
+						 allow_split=False, section_caption=None):
 		"""``allow_split``: loading a file whose group isn't side by side keeps it and flags the schedule,
 		so the database still opens and the group can be fixed (user, 2026-12-14)."""
 		clean_caption = '' if caption is None else str(caption).strip()
@@ -2675,6 +2747,9 @@ class Schedule(object):
 		# Marks a group a section made, so changing the section can rebuild it.
 		if section_guid:
 			group['section_guid'] = section_guid
+			# The section's own caption, when this schedule shows its own instead.
+			if section_caption and section_caption != clean_caption:
+				group['section_caption'] = section_caption
 		self.header_groups.append(group)
 		return dict(group)
 
@@ -2746,6 +2821,7 @@ class Schedule(object):
 					'top_row': group['top_row'],
 					'bottom_row': group['bottom_row'],
 					**({'section_guid': group['section_guid']} if group.get('section_guid') else {}),
+					**({'section_caption': group['section_caption']} if group.get('section_caption') else {}),
 				}
 				for group in self.header_groups
 			],
@@ -2787,6 +2863,10 @@ class Schedule(object):
 				{'section_guid': use['section_guid'], 'excluded': list(use['excluded'])}
 				for use in self.section_uses
 			]
+		if self.section_caption_overrides:
+			data['section_caption_overrides'] = {
+				guid: dict(captions) for guid, captions in self.section_caption_overrides.items()
+			}
 		return data
 
 	@classmethod
@@ -2808,6 +2888,7 @@ class Schedule(object):
 			header_groups=data.get('header_groups', []),
 			grid_column_width_overrides=data.get('grid_column_width_overrides', {}),
 			unit_format_overrides=data.get('unit_format_overrides', {}),
+			section_caption_overrides=data.get('section_caption_overrides', {}),
 			catalog=catalog,
 			field_names=data.get('field_names'),
 			family_overrides=data.get('family_overrides', {}),
@@ -2889,6 +2970,13 @@ class Schedule(object):
 			self.hidden_field_names.add(new_name)
 		for use in self.section_uses:
 			use['excluded'] = [new_name if name == old_name else name for name in use['excluded']]
+		for guid, captions in self.section_caption_overrides.items():
+			renamed = {}
+			for key, caption in captions.items():
+				band_caption, _, names = key.partition('\x1f')
+				renamed[_band_key(band_caption, [new_name if name == old_name else name
+												  for name in names.split('\x1e')])] = caption
+			self.section_caption_overrides[guid] = renamed
 		for field in self.sort_group_fields:
 			if field['parameter'] == old_name:
 				field['parameter'] = new_name
