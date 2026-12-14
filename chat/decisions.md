@@ -387,3 +387,10 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **A data type change can keep the GUID** (user, 2026-12-14). A new GUID stays the default
   (`Param.set_dtype`). The warning offers No: keep the GUID, behind a second confirmation that explains the
   clash with families and projects that already have the parameter, mirroring the rename prompt.
+- **Unit formats only for types with units** (user, 2026-12-14). DDM refuses a unit format on Text, Integer
+  or Yes/No, and clears formats a data type change makes unusable. The add-in still checks Revit's own type
+  (`UnitUtils.IsMeasurableSpec`), because a project can hold a same-named parameter of another type. It
+  skips and reports that column instead of failing the schedule.
+- **Unit Format window mirrors Revit's** (user, 2026-12-14). It has Revit's names and order, and a Rounding
+  drop-down with Custom. Checkboxes are saved explicitly, so the format no longer depends on the project's
+  zero settings. Inherited settings are shown grayed out, with a sample.

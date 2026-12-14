@@ -18,9 +18,38 @@ from datetime import datetime
 
 from config.revit_dtype_definitions import get_dtype_row
 from config.revit_family_category_definitions import get_family_category_row
+from config.revit_unit_format_definitions import get_format_options_definition
 from formula import FORMULA_FUNCTIONS, check_syntax, rename_reference, scan_references, tokenize
 
 CATALOG_FORMAT_VERSION = 6
+
+
+def can_have_unit_format(dtype):
+	"""Whether Revit can format this data type's values with units: Number, Length, HVAC Airflow and the
+	other unit-based types. Text, Integer, Yes/No and the like can't (Revit refuses a format for them)."""
+	return get_format_options_definition(dtype) is not None
+
+
+def unit_format_fits(dtype, options):
+	"""Whether ``options`` can apply to a ``dtype`` value: the type takes a format and any unit set is one
+	of its units. Project defaults (``use_default``) fit every type that takes a format."""
+	if options is None:
+		return True
+	definition = get_format_options_definition(dtype)
+	if definition is None:
+		return False
+	unit = options.get('unit_type_id')
+	units = definition.get('units') or []
+	return unit is None or not units or any(choice['unit_type_id'] == unit for choice in units)
+
+
+def _check_unit_format_fits(dtype, options, what):
+	if options is not None and not can_have_unit_format(dtype):
+		raise ValueError(
+			"{} is a {} parameter, which can't have a unit format: Revit only formats numbers with units "
+			"(Number, Length, HVAC Airflow and the like).".format(what, dtype))
+	if not unit_format_fits(dtype, options):
+		raise ValueError("That unit isn't one of the {} units.".format(dtype))
 # Version 2 files lack schedule field lists and per-schedule family overrides; both default.
 # Client and country codes were added within version 3; files without them load with none.
 # Version 3 files have no schedule sections. Version 4 added combined parameters; version 5 adds
@@ -207,9 +236,9 @@ class Param(object):
 		self._name = _clean_name(name)
 		self._header_text = None
 		self._grid_column_width = self._coerce_grid_column_width(grid_column_width)
-		self.unit_format = unit_format
 		self._validate_dtype_name(dtype)
 		self._dtype = dtype
+		self.unit_format = unit_format
 		self.guid = guid or str(uuid.uuid4())
 		self.group_under = group_under
 		self.value = value
@@ -380,6 +409,13 @@ class Param(object):
 		self._dtype = new_dtype
 		if not keep_guid:
 			self.guid = str(uuid.uuid4())
+		# A format that can't apply to the new type goes (user, 2026-12-14): Revit would refuse it.
+		if not unit_format_fits(new_dtype, self._unit_format):
+			self._unit_format = None
+		for schedule in getattr(self.catalog, 'schedules', None) or []:
+			options = schedule.unit_format_overrides.get(self.name)
+			if options is not None and not unit_format_fits(new_dtype, options):
+				del schedule.unit_format_overrides[self.name]
 
 	@property
 	def unit_format(self):
@@ -387,7 +423,9 @@ class Param(object):
 
 	@unit_format.setter
 	def unit_format(self, options):
-		self._unit_format = self._coerce_unit_format(options)
+		options = self._coerce_unit_format(options)
+		_check_unit_format_fits(self._dtype, options, "'{}'".format(self.name))
+		self._unit_format = options
 
 	def _validate_dtype_name(self, dtype):
 		if get_dtype_row(dtype) is None:
@@ -515,7 +553,8 @@ class Param(object):
 			instance_param=data.get('instance_param', True),
 			header_text=data.get('header_text'),
 			grid_column_width=data.get('grid_column_width', 1.0),
-			unit_format=data.get('unit_format'),
+			# An older file may hold a format its type can't use; Revit would refuse it, so it's dropped.
+			unit_format=data.get('unit_format') if unit_format_fits(data['dtype'], data.get('unit_format')) else None,
 			catalog=catalog,
 		)
 		param.load_name_terms(data.get('name_terms') or {})
@@ -2237,7 +2276,9 @@ class Schedule(object):
 		if options is None:
 			self.unit_format_overrides.pop(param_name, None)
 		else:
-			self.unit_format_overrides[param_name] = Param._coerce_unit_format(options)
+			options = Param._coerce_unit_format(options)
+			_check_unit_format_fits(param.dtype, options, "'{}'".format(param_name))
+			self.unit_format_overrides[param_name] = options
 		self.validate()
 
 	# --- sheet parts ---------------------------------------------------------------
@@ -2503,6 +2544,9 @@ class Schedule(object):
 			elif getattr(param, 'is_combined', False):
 				issues.append("Unit format override for combined column '{}', which has no Revit unit format".format(
 					param_name))
+			elif not unit_format_fits(param.dtype, self.unit_format_overrides[param_name]):
+				issues.append("Unit format override for '{}', a {} column, which can't use it".format(
+					param_name, param.dtype))
 
 		sortable = set(self.sortable_column_names())
 		unsortable = [field['parameter'] for field in self.sort_group_fields if field['parameter'] not in sortable]
@@ -3652,6 +3696,13 @@ class Catalog(object):
 			catalog._check_section_definition(section)
 		for schedule_data in data.get('schedules', []):
 			Schedule.from_dict(schedule_data, catalog=catalog)
+		# An older file may hold a schedule format its column's type can't use; Revit would refuse it.
+		for schedule in catalog.schedules:
+			for param in schedule.params:
+				options = schedule.unit_format_overrides.get(param.name)
+				if options is not None and not getattr(param, 'is_combined', False) \
+						and not unit_format_fits(param.dtype, options):
+					del schedule.unit_format_overrides[param.name]
 		return catalog
 
 	def save(self, path, extra=None):

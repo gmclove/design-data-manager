@@ -144,18 +144,41 @@ parameter's default (or Project Units) it follows; click it to set this schedule
 Format** is the parameter's default, used by schedules without their own; click it to change it.
 Combined columns have no unit format and are shaded.
 
-**Digit grouping is on by default:** every number column (lengths, areas, airflow, plain numbers and the
-other measured types) shows 1,000 rather than 1000 in Revit, unless its format turns **Use Digit
-Grouping** Off, or the schedule's format asks for the Revit project's settings. Text and combined
-columns aren't affected. In the editor, Digit Grouping's unset choice reads **Default (On)**. The **Parameters** tab's **Default Unit
-Format** column shows each parameter's default in short form (for example `Inches, in, 0.01`);
-click a cell to open the same editor. Blank means Revit's project units. Copy a cell and paste it
-into another parameter with the same data type to give it the same format. To clear a default, set
-every setting in the editor back to **Use Project Default** and clear Accuracy. The editor offers units supported by Revit
-for measurable parameter types, plus accuracy, symbol, zero suppression and digit grouping where
-available. An unset schedule override inherits the parameter default; **Use Project Default** makes
-that column use the Revit project's unit settings instead. Formatting changes made in Revit can be
-reviewed with **Review Revit Changes**.
+**Only number types with units take a unit format:** Number, Length, HVAC Airflow, HVAC Pressure and the
+other measured types. Text, Integer and Yes/No columns read **No Unit Format**, shaded, and clicking them
+explains why. Revit refuses a format for them. Changing a parameter to one of those types clears its
+format and every schedule's format for it. Changing to another unit type keeps only formats whose unit
+still fits.
+
+**The Unit Format window** is laid out like Revit's Format window. At the top, choose where the format
+comes from:
+- **Parameter default** (a schedule's window only): follow the parameter's format, shown in brackets.
+- **Use default settings (Revit project units)**.
+- **This format** (or **This schedule's own format**): the settings below.
+
+While the format is inherited, the settings show what applies, grayed out. Choosing **This format**
+starts from them. The settings are:
+- **Units:** the unit, or **Project unit**.
+- **Rounding:** Revit's choices (to the nearest 1000, 100 or 10, or 0 to 3 decimal places), **Project
+  rounding**, or **Custom**, which turns on **Rounding increment** (for example 0.125).
+- **Unit symbol:** the symbol, **No symbol**, or **Project symbol**.
+- **Suppress trailing 0's**, **Suppress leading 0's** and **Use digit grouping:** checkboxes, grayed out when
+  the unit can't use them. Every checkbox the unit allows is saved, so Revit shows what the window shows.
+  Digit grouping starts ticked.
+
+A **Sample** line shows how 1234.5678 and 0.25 will read. **OK** saves.
+
+**Digit grouping is on by default:** every number column shows 1,000 rather than 1000 in Revit, unless
+its format unticks **Use digit grouping** or the schedule's format uses the default settings. The
+**Parameters** tab's **Default Unit Format** column shows each parameter's default in short form (for
+example `Inches, in, 0.01`); click a cell to open the same window. Blank means Revit's project units. Copy
+a cell and paste it into another parameter with the same data type to give it the same format. Formatting
+changes made in Revit can be reviewed with **Review Revit Changes**.
+
+**Build Schedules and a type mismatch:** if a column is a number in the database but a different type in
+the Revit project, Build Schedules skips that column's unit format and builds the rest. This happens when a
+family or project parameter with the same name is Text or Integer. The Problems list names the schedule,
+the parameter and its Revit type. Fix that parameter's type in the family or project, then build again.
 
 Linking families doesn't change the Revit macro: Revit finds a schedule's elements by
 `IPS_GROUP_Schedule_Name`.

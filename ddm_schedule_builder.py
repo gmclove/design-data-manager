@@ -7,15 +7,16 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import List, Optional, Sequence
 
-from config.revit_unit_format_definitions import describe_unit_format, get_format_options_definition
+from config.revit_unit_format_definitions import describe_unit_format
 from ddm_dropdown import SearchableCombobox
 from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
 from ddm_tables import text as cell_text
+from ddm_unit_format import open_unit_format_editor
 from ddm_windows import grab, owned
 from revit_parameter_manager import (
-    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, normalized_sorting, totals_option,
+    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, can_have_unit_format,
+    normalized_sorting, totals_option,
 )
-from revit_schedule_macro_generator import DEFAULT_DIGIT_GROUPING
 
 
 class ScheduleBuilderWindows:
@@ -76,182 +77,10 @@ class ScheduleBuilderWindows:
     def _open_unit_format_editor(
         self, parent, parameter, initial_options, title, on_save, allow_project_default=False,
     ):
-        definition = get_format_options_definition(parameter.dtype)
-        default_label = "Use Project Default"
-        unit_choices = list((definition or {}).get("units", []))
-        units_by_label = {unit["label"]: unit for unit in unit_choices}
-        unit_labels = [default_label] + list(units_by_label)
-        current_unit = (initial_options or {}).get("unit_type_id")
-        if current_unit and current_unit not in {unit["unit_type_id"] for unit in unit_choices}:
-            unknown_label = "Unlisted unit ({})".format(current_unit)
-            unit_labels.append(unknown_label)
-            units_by_label[unknown_label] = {
-                "unit_type_id": current_unit, "symbols": [], "can_have_symbol": False,
-                "can_suppress_leading_zeros": False, "can_suppress_trailing_zeros": False,
-            }
-        selected_unit = next(
-            (label for label, unit in units_by_label.items() if unit["unit_type_id"] == current_unit),
-            default_label,
+        """The Unit Format window (``ddm_unit_format``), laid out like Revit's Format window."""
+        return open_unit_format_editor(
+            parent, parameter, initial_options, title, on_save, allow_project_default=allow_project_default,
         )
-
-        editor = tk.Toplevel(parent)
-        editor.title(title)
-        owned(editor, parent, fixed_size=True)
-        grab(editor)
-        body = ttk.Frame(editor, padding=12)
-        body.pack(fill="both", expand=True)
-        ttk.Label(
-            body,
-            text="No DDM format means Revit project units. Accuracy is a rounding increment in the selected unit.",
-            wraplength=480,
-            justify="left",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ttk.Label(body, text="Display Unit").grid(row=1, column=0, sticky="w", padx=(0, 12), pady=4)
-        unit_var = tk.StringVar(value=selected_unit)
-        unit_combo = ttk.Combobox(body, textvariable=unit_var, values=unit_labels, state="readonly", width=42)
-        unit_combo.grid(row=1, column=1, sticky="ew", pady=4)
-        project_default_var = tk.BooleanVar(
-            value=allow_project_default and (initial_options or {}).get("use_default") is True
-        )
-        if allow_project_default:
-            ttk.Checkbutton(
-                body, text="Ignore the parameter default and use Revit project settings",
-                variable=project_default_var,
-            ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 6))
-
-        ttk.Label(body, text="Unit Symbol").grid(row=3, column=0, sticky="w", padx=(0, 12), pady=4)
-        symbol_var = tk.StringVar()
-        symbol_combo = ttk.Combobox(body, textvariable=symbol_var, state="readonly", width=42)
-        symbol_combo.grid(row=3, column=1, sticky="ew", pady=4)
-        symbol_ids = {}
-
-        def symbols_for_unit():
-            unit = units_by_label.get(unit_var.get())
-            symbols = [] if unit is None else list(unit.get("symbols", []))
-            counts = {}
-            for symbol in symbols:
-                counts[symbol["label"]] = counts.get(symbol["label"], 0) + 1
-            labels = [default_label]
-            symbol_ids.clear()
-            if unit is not None and unit.get("can_have_symbol"):
-                labels.append("No Symbol")
-                symbol_ids["No Symbol"] = ""
-            for symbol in symbols:
-                label = symbol["label"]
-                display = "{} [{}]".format(label, symbol["symbol_type_id"].rsplit(":", 1)[-1]) \
-                    if counts[label] > 1 else label
-                labels.append(display)
-                symbol_ids[display] = symbol["symbol_type_id"]
-            current_symbol = (initial_options or {}).get("symbol_type_id")
-            if unit is not None and unit.get("unit_type_id") == current_unit \
-                    and current_symbol and current_symbol not in symbol_ids.values():
-                display = "Unlisted symbol ({})".format(current_symbol)
-                labels.append(display)
-                symbol_ids[display] = current_symbol
-            symbol_var.set(next(
-                (label for label, symbol_id in symbol_ids.items() if symbol_id == current_symbol),
-                default_label,
-            ))
-            symbol_combo.configure(values=labels)
-            symbol_combo.state(["!disabled"] if unit and unit.get("can_have_symbol") else ["disabled"])
-
-        unit_combo.bind("<<ComboboxSelected>>", lambda _event: symbols_for_unit())
-        symbols_for_unit()
-
-        ttk.Label(body, text="Accuracy").grid(row=4, column=0, sticky="w", padx=(0, 12), pady=4)
-        accuracy_entry = ttk.Entry(body, width=44)
-        accuracy_entry.grid(row=4, column=1, sticky="ew", pady=4)
-        accuracy = (initial_options or {}).get("accuracy")
-        if accuracy is not None:
-            accuracy_entry.insert(0, str(accuracy))
-
-        flag_vars = {}
-        flag_specs = [
-            ("suppress_leading_zeros", "Suppress Leading Zeros", "can_suppress_leading_zeros"),
-            ("suppress_trailing_zeros", "Suppress Trailing Zeros", "can_suppress_trailing_zeros"),
-            ("use_digit_grouping", "Use Digit Grouping", None),
-        ]
-        flag_widgets = {}
-        for row, (key, label, capability) in enumerate(flag_specs, start=5):
-            ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=4)
-            value = (initial_options or {}).get(key)
-            # Digit grouping is on unless turned off (DEFAULT_DIGIT_GROUPING): its default says so.
-            unset = "Default (On)" if key == "use_digit_grouping" and DEFAULT_DIGIT_GROUPING else default_label
-            var = tk.StringVar(value=unset if value is None else "On" if value else "Off")
-            widget = ttk.Combobox(
-                body, textvariable=var, values=[unset, "On", "Off"], state="readonly", width=42
-            )
-            widget.grid(row=row, column=1, sticky="ew", pady=4)
-            flag_vars[key] = var
-            flag_widgets[key] = (widget, capability)
-
-        def update_capability_states(_event=None):
-            unit = units_by_label.get(unit_var.get())
-            for _key, (widget, capability) in flag_widgets.items():
-                supported = capability is None or unit is None or unit.get(capability, False)
-                enabled = supported and not project_default_var.get()
-                widget.state(["!disabled"] if enabled else ["disabled"])
-
-        def update_project_default_state():
-            using_default = project_default_var.get()
-            unit_combo.state(["disabled"] if using_default or not unit_choices else ["!disabled"])
-            symbol_combo.state(
-                ["disabled"] if using_default or not units_by_label.get(unit_var.get(), {}).get("can_have_symbol")
-                else ["!disabled"]
-            )
-            accuracy_entry.state(["disabled"] if using_default else ["!disabled"])
-            update_capability_states()
-
-        unit_combo.bind("<<ComboboxSelected>>", update_capability_states, add="+")
-        if allow_project_default:
-            for child in body.winfo_children():
-                if isinstance(child, ttk.Checkbutton):
-                    child.configure(command=update_project_default_state)
-        update_capability_states()
-        update_project_default_state()
-        if definition is None or not unit_choices:
-            ttk.Label(
-                body, text="No spec-specific unit list is available; Revit validates any format settings.",
-                foreground="#666666",
-            ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
-
-        def save():
-            if allow_project_default and project_default_var.get():
-                on_save({"use_default": True})
-                editor.destroy()
-                return
-            options = {}
-            unit = units_by_label.get(unit_var.get())
-            if unit is not None:
-                options["unit_type_id"] = unit["unit_type_id"]
-            symbol = symbol_ids.get(symbol_var.get())
-            if symbol is not None:
-                options["symbol_type_id"] = symbol
-            if accuracy_entry.get().strip():
-                try:
-                    options["accuracy"] = float(accuracy_entry.get().strip())
-                except ValueError:
-                    messagebox.showwarning("Invalid Accuracy", "Accuracy must be a positive number.", parent=editor)
-                    return
-            for key, var in flag_vars.items():
-                if var.get() == "On":
-                    options[key] = True
-                elif var.get() == "Off":
-                    options[key] = False
-            try:
-                normalized = Param._coerce_unit_format(options) if options else None
-                on_save(normalized)
-            except ValueError as exc:
-                messagebox.showwarning("Invalid Unit Format", str(exc), parent=editor)
-                return
-            editor.destroy()
-
-        buttons = ttk.Frame(body)
-        buttons.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        ttk.Button(buttons, text="Save", command=save, style="Action.TButton").pack(side="right")
-        ttk.Button(buttons, text="Cancel", command=editor.destroy).pack(side="right", padx=(0, 6))
-        body.columnconfigure(1, weight=1)
-        editor.bind("<Escape>", lambda _event: editor.destroy())
 
     def _schedule_format_rows(self, schedule, parameter_names: Sequence[str], column_parameter) -> List[dict]:
         """The Unit Format rows under the Schedule Builder's headers: the format this schedule uses
@@ -263,6 +92,11 @@ class ScheduleBuilderWindows:
             if parameter is None or getattr(parameter, "is_combined", False):
                 own.append(self._table_cell("", "none"))
                 defaults.append(self._table_cell("", "none"))
+                continue
+            if not can_have_unit_format(parameter.dtype):
+                # Text, Integer, Yes/No: Revit has no unit format for them (user, 2026-12-14).
+                own.append(self._table_cell("No Unit Format", "none"))
+                defaults.append(self._table_cell("No Unit Format", "none"))
                 continue
             default = getattr(parameter, "unit_format", None)
             default_text = describe_unit_format(parameter.dtype, default) or PROJECT_UNITS

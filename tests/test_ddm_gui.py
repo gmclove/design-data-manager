@@ -1885,90 +1885,109 @@ def test_schedule_unit_format_editors_support_defaults_overrides_and_inheritance
 
         click_format(1)
         default_editor = find_window(schedule_popup, "Parameter Unit Format")
-        unit = next(widget for widget in descendants(default_editor)
-                    if isinstance(widget, ttk.Combobox) and "Millimeters" in widget.cget("values"))
-        unit.set("Millimeters")
-        unit.event_generate("<<ComboboxSelected>>")
-        root.update()
-        symbol = next(widget for widget in descendants(default_editor)
-                      if isinstance(widget, ttk.Combobox) and "mm" in widget.cget("values"))
-        symbol.set("mm")
-        accuracy = next(
-            widget for widget in descendants(default_editor)
-            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
+        assert unit_format_mode(default_editor) == "project"
+        choose_mode(default_editor, "custom")
+        pick(default_editor, "Millimeters", "Millimeters")
+        pick(default_editor, "mm", "mm")
+        pick(default_editor, "0 decimal places", "0 decimal places")
+        find_button(default_editor, "OK").invoke()
+        millimeters = "autodesk.unit.unit:millimeters-1.0.1"
+        assert gui.catalog.get_param("Length").unit_format == dict(
+            {"unit_type_id": millimeters, "symbol_type_id": "autodesk.unit.symbol:mm-1.0.1", "accuracy": 1.0},
+            **saved_flags("Length", millimeters),
         )
-        accuracy.insert(0, "1")
-        assert accuracy.get() == "1"
-        find_button(default_editor, "Save").invoke()
-        assert gui.catalog.get_param("Length").unit_format == {
-            "unit_type_id": "autodesk.unit.unit:millimeters-1.0.1",
-            "symbol_type_id": "autodesk.unit.symbol:mm-1.0.1",
-            "accuracy": 1.0,
-        }
         # The schedule follows the parameter's default, in gray, until it has its own.
-        assert table.format_rows[0]["cells"][0]["text"] == "Millimeters, mm, 1"
+        assert table.format_rows[0]["cells"][0]["text"].startswith("Millimeters, mm, 1")
         assert table.format_rows[0]["cells"][0]["state"] == "inherited"
 
         click_format(0)
         override_editor = find_window(schedule_popup, "Schedule Unit Format")
-        unit = next(widget for widget in descendants(override_editor)
-                    if isinstance(widget, ttk.Combobox) and "Feet" in widget.cget("values"))
-        unit.set("Feet")
-        unit.event_generate("<<ComboboxSelected>>")
-        root.update()
-        symbol = next(widget for widget in descendants(override_editor)
-                      if isinstance(widget, ttk.Combobox) and "ft" in widget.cget("values"))
-        symbol.set("ft")
-        accuracy = next(
-            widget for widget in descendants(override_editor)
-            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
-        )
-        accuracy.insert(0, "0.125")
-        find_button(override_editor, "Save").invoke()
+        assert unit_format_mode(override_editor) == "inherit"
+        choose_mode(override_editor, "custom")
+        pick(override_editor, "Feet", "Feet")
+        pick(override_editor, "ft", "ft")
+        pick(override_editor, "Custom", "Custom")
+        increment = next(widget for widget in descendants(override_editor)
+                         if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox))
+        assert increment.instate(["!disabled"])
+        increment.delete(0, tk.END)
+        increment.insert(0, "0.125")
+        find_button(override_editor, "OK").invoke()
         schedule = gui.catalog.get_schedule("Schedule A")
-        assert schedule.unit_format_overrides["Length"] == {
-            "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
-            "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1",
-            "accuracy": 0.125,
-        }
+        feet = "autodesk.unit.unit:feet-1.0.1"
+        assert schedule.unit_format_overrides["Length"] == dict(
+            {"unit_type_id": feet, "symbol_type_id": "autodesk.unit.symbol:ft-1.0.1", "accuracy": 0.125},
+            **saved_flags("Length", feet),
+        )
 
         click_format(0)
         override_editor = find_window(schedule_popup, "Schedule Unit Format")
-        unit = next(widget for widget in descendants(override_editor)
-                    if isinstance(widget, ttk.Combobox) and "Use Project Default" in widget.cget("values"))
-        unit.set("Use Project Default")
-        unit.event_generate("<<ComboboxSelected>>")
-        accuracy = next(
-            widget for widget in descendants(override_editor)
-            if isinstance(widget, ttk.Entry) and not isinstance(widget, ttk.Combobox)
-        )
-        accuracy.delete(0, tk.END)
-        find_button(override_editor, "Save").invoke()
+        assert unit_format_mode(override_editor) == "custom"
+        choose_mode(override_editor, "inherit")
+        find_button(override_editor, "OK").invoke()
         assert schedule.unit_format_overrides == {}
         assert schedule.unit_format_for_column("Length") == gui.catalog.get_param("Length").unit_format
 
         click_format(0)
         override_editor = find_window(schedule_popup, "Schedule Unit Format")
-        project_default = next(
-            widget for widget in descendants(override_editor)
-            if isinstance(widget, ttk.Checkbutton)
-            and widget.cget("text") == "Ignore the parameter default and use Revit project settings"
-        )
-        project_default.invoke()
-        find_button(override_editor, "Save").invoke()
+        choose_mode(override_editor, "project")
+        find_button(override_editor, "OK").invoke()
         assert schedule.unit_format_overrides == {"Length": {"use_default": True}}
 
         click_format(0)
         override_editor = find_window(schedule_popup, "Schedule Unit Format")
-        project_default = next(
-            widget for widget in descendants(override_editor)
-            if isinstance(widget, ttk.Checkbutton)
-            and widget.cget("text") == "Ignore the parameter default and use Revit project settings"
-        )
-        project_default.invoke()
-        find_button(override_editor, "Save").invoke()
+        assert unit_format_mode(override_editor) == "project"
+        choose_mode(override_editor, "inherit")
+        find_button(override_editor, "OK").invoke()
         assert schedule.unit_format_overrides == {}
         assert gui._builder_session()["pending"]
+    finally:
+        root.destroy()
+
+
+def unit_format_mode(editor):
+    radio = next(widget for widget in descendants(editor) if isinstance(widget, ttk.Radiobutton))
+    return radio.getvar(radio.cget("variable"))
+
+
+def choose_mode(editor, mode):
+    next(widget for widget in descendants(editor)
+         if isinstance(widget, ttk.Radiobutton) and widget.cget("value") == mode).invoke()
+
+
+def pick(editor, listed, value):
+    """Choose ``value`` in the editor's drop-down that lists ``listed``."""
+    combo = next(widget for widget in descendants(editor)
+                 if isinstance(widget, ttk.Combobox) and listed in widget.cget("values"))
+    combo.set(value)
+    combo.event_generate("<<ComboboxSelected>>")
+    combo.update()
+
+
+def saved_flags(dtype, unit_type_id):
+    """The checkboxes the Unit Format window saves for a unit: each one the unit allows, as shown."""
+    from config.revit_unit_format_definitions import get_format_options_definition
+    unit = next(u for u in get_format_options_definition(dtype)["units"] if u["unit_type_id"] == unit_type_id)
+    flags = {"use_digit_grouping": True}
+    if unit.get("can_suppress_trailing_zeros"):
+        flags["suppress_trailing_zeros"] = False
+    if unit.get("can_suppress_leading_zeros"):
+        flags["suppress_leading_zeros"] = False
+    return flags
+
+
+def test_text_columns_get_no_unit_format_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        param = next(p for p in gui.catalog.params if p.dtype == "Text")
+        told = []
+        monkeypatch.setattr("ddm_unit_format.messagebox.showinfo", lambda title, message, **_kw: told.append(message))
+        assert gui._open_param_unit_format_editor(param) is None
+        assert told and "Text" in told[0]
+        assert not [w for w in descendants(root) if isinstance(w, tk.Toplevel) and w.title() == "Parameter Unit Format"]
     finally:
         root.destroy()
 
@@ -2340,17 +2359,19 @@ def test_parameter_unit_format_editor_saves_the_parameter_default(tmp_path, monk
         gui._open_param_unit_format_editor(param)
         root.update()
         editor = find_window(root, "Parameter Unit Format")
-        combos = [w for w in descendants(editor) if isinstance(w, ttk.Combobox)]
-        combos[0].set("Inches")
-        combos[0].event_generate("<<ComboboxSelected>>")
+        choose_mode(editor, "custom")
+        pick(editor, "Inches", "Inches")
+        pick(editor, "Custom", "Custom")
+        increment = next(w for w in descendants(editor) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox))
+        increment.delete(0, tk.END)
+        increment.insert(0, "0.5")
+        find_button(editor, "OK").invoke()
         root.update()
-        next(w for w in descendants(editor) if isinstance(w, ttk.Entry) and not isinstance(w, ttk.Combobox)).insert(0, "0.5")
-        find_button(editor, "Save").invoke()
-        root.update()
-        assert param.unit_format == {"unit_type_id": "autodesk.unit.unit:inches-1.0.1", "accuracy": 0.5}
+        inches = "autodesk.unit.unit:inches-1.0.1"
+        assert param.unit_format == dict({"unit_type_id": inches, "accuracy": 0.5}, **saved_flags("Length", inches))
         row = gui.catalog.params.index(param)
         column = gui._get_table_columns("params").index("unit_format")
-        assert gui.param_tree.item(str(row), "values")[column] == "Inches, 0.5"
+        assert gui.param_tree.item(str(row), "values")[column].startswith("Inches, 0.5")
     finally:
         root.destroy()
 

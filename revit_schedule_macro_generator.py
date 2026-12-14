@@ -83,8 +83,11 @@ def column_format_options(schedule, param):
     with digit grouping on by default for number columns (those with Revit unit formats) unless the
     format sets it or asks for the project's settings. ``None``: Revit's project settings."""
     options = schedule.unit_format_for_column(param.name)
-    if getattr(param, "is_combined", False) or get_format_options_definition(getattr(param, "dtype", None)) is None:
+    if getattr(param, "is_combined", False):
         return options
+    if get_format_options_definition(getattr(param, "dtype", None)) is None:
+        # Text, Integer, Yes/No: Revit refuses any format for them (user, 2026-12-14).
+        return None
     if options is not None and ("use_default" in options or "use_digit_grouping" in options):
         return options
     return dict(options or {}, use_digit_grouping=DEFAULT_DIGIT_GROUPING)

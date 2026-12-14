@@ -1304,7 +1304,16 @@ namespace DesignDataManager.Schedules
                         // A sheet part also hides the columns of the other parts.
                         field.IsHidden = (hideHiddenColumns && column.Hidden)
                             || (shownColumns != null && !shownColumns.Contains(column.Parameter));
-                        DdmApplyFormatOptions(doc, field, column.FormatOptions);
+                        try
+                        {
+                            DdmApplyFormatOptions(doc, field, column.FormatOptions, viewName, column.Parameter, problems);
+                        }
+                        catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                            || ex is Autodesk.Revit.Exceptions.ApplicationException)
+                        {
+                            // One column's format mustn't stop the whole schedule (user, 2026-12-14).
+                            problems.Add($"{viewName}: {column.Parameter}: unit format skipped. {ex.Message}");
+                        }
                         try
                         {
                             field.HorizontalAlignment = ScheduleHorizontalAlignment.Center;
@@ -1512,10 +1521,55 @@ namespace DesignDataManager.Schedules
             return definition.InsertCombinedParameterField(data, column.Parameter, definition.GetFieldCount());
         }
 
-        private static void DdmApplyFormatOptions(Document doc, ScheduleField field, DdmFormatOptions? requested)
+        /// <summary>Whether Revit can give this column a unit format: a number with units (Number, Length,
+        /// Airflow...). Text, Integer and Yes/No columns can't; asking Revit to format them throws
+        /// "specTypeId is not a measurable spec identifier".</summary>
+        private static bool DdmCanFormat(ScheduleField field)
+        {
+            try
+            {
+                ForgeTypeId spec = field.GetSpecTypeId();
+                return spec != null && UnitUtils.IsMeasurableSpec(spec);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                || ex is Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>A column's type as Revit names it, e.g. "Integer" or "Text".</summary>
+        private static string DdmSpecLabel(ScheduleField field)
+        {
+            try
+            {
+                ForgeTypeId spec = field.GetSpecTypeId();
+                string label = spec == null || string.IsNullOrEmpty(spec.TypeId) ? "" : LabelUtils.GetLabelForSpec(spec);
+                return string.IsNullOrEmpty(label) ? "not a number with units" : label;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                || ex is Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return "not a number with units";
+            }
+        }
+
+        private static void DdmApplyFormatOptions(
+            Document doc, ScheduleField field, DdmFormatOptions? requested, string viewName, string parameter, List<string> problems)
         {
             if (requested == null)
             {
+                return;
+            }
+            if (!DdmCanFormat(field))
+            {
+                // The database formats it as a number, but in this project it's another type: usually a family
+                // or project parameter of the same name with a different type. Build the rest; say which.
+                if (requested.UseDefault != true)
+                {
+                    problems.Add($"{viewName}: {parameter} is {DdmSpecLabel(field)} in Revit, so its unit format "
+                        + "was skipped. Check that parameter's type in the families or project parameters.");
+                }
                 return;
             }
             if (requested.UseDefault == true)
@@ -1576,6 +1630,11 @@ namespace DesignDataManager.Schedules
 
         private static bool DdmFormatMatches(Document doc, ScheduleField field, DdmFormatOptions? requested)
         {
+            if (!DdmCanFormat(field))
+            {
+                // No format is possible, so there's nothing to update (the build reports it).
+                return true;
+            }
             FormatOptions actual = field.GetFormatOptions();
             if (requested == null)
             {
@@ -1604,6 +1663,10 @@ namespace DesignDataManager.Schedules
             Document doc, ScheduleField field, DdmSchedule spec, string parameter)
         {
             DdmFormatOptions? requested = spec.Columns.FirstOrDefault(column => column.Parameter == parameter)?.FormatOptions;
+            if (!DdmCanFormat(field))
+            {
+                return null;
+            }
             if (DdmFormatMatches(doc, field, requested))
             {
                 return requested == null ? null : DdmScheduleData.FormatOptionsJson(requested);

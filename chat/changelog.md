@@ -2,6 +2,26 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Unit formats only for unit types; Unit Format window like Revit's; add-in skips mismatches
+- User: Build Schedules failed whole schedules (MAU, Enthalpy ER AHU) with "specTypeId is not a measurable
+  spec identifier". This happens when a column with a number format is Text or Integer in the Revit project.
+  The add-in now checks `UnitUtils.IsMeasurableSpec` and skips that column's format. It lists the column and
+  its Revit type under Problems and builds the rest. Any other single-column format error is reported the
+  same way, instead of stopping the schedule. Format compare and Send Schedules skip such columns too.
+- User: unit formats are only for types with units (`can_have_unit_format`, `unit_format_fits`).
+  - Param and schedule formats on Text, Integer and Yes/No are refused.
+  - A data type change clears formats that no longer fit.
+  - Older files drop them on load.
+  - `column_format_options` sends none for those types.
+  - The Builder's Unit Format rows read "No Unit Format", shaded.
+- User: the Unit Format window (`ddm_unit_format.py`) now follows Revit's Format window.
+  - Parameter default / Use default settings / This format choices.
+  - Units, a Rounding drop-down (Revit's list plus Custom with an increment) and Unit symbol.
+  - Checkboxes for the zeros and digit grouping, saved explicitly.
+  - Inherited settings show grayed out.
+  - A live sample, and OK in place of Save.
+- Future task noted in `standardizing-schedules-tasks.md`: TSP and ESP parameters from Text to numbers.
+
 ## 2026-12-14: Data Type row in the Parameter section
 - User: a gray, information-only Data Type row under Name in the Schedule Builder's and section window's
   Parameter rows. A combined column shows "Combined".

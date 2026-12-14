@@ -116,6 +116,7 @@ def test_width_compares_in_inches_with_a_tolerance():
 
 def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_overrides():
     catalog = make_catalog()
+    catalog.get_param("DDM_Airflow").set_dtype("Length")  # a unit format needs a type with units
     sent = sent_from(catalog)
     column(sent, "DDM_Airflow")["format_options"] = {
         "unit_type_id": "autodesk.unit.unit:feet-1.0.1",
@@ -137,6 +138,7 @@ def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_override
 
 def test_revit_project_default_can_override_a_parameter_format_default():
     catalog = make_catalog()
+    catalog.get_param("DDM_Airflow").set_dtype("Length")  # a unit format needs a type with units
     catalog.get_param("DDM_Airflow").unit_format = {"accuracy": 0.01}
     sent = sent_from(catalog)
     column(sent, "DDM_Airflow")["format_options"] = {"use_default": True}
