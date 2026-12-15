@@ -1,5 +1,6 @@
 import copy
 import json
+from types import SimpleNamespace
 import os
 import pickle
 import sys
@@ -68,7 +69,7 @@ from excel_import import import_workbook
 from revit_parameter_manager import (
     CODE_KINDS, CODE_LABELS, CODED_KINDS, COMMON_PARAM_NAMES, FAMILY_NAME_TERMS, PARAM_NAME_COMPANY, PARAM_NAME_LONG_LENGTH,
     NO_FORMULA, PARAM_NAME_TERMS, SCHEDULE_FILTER_PARAM, Catalog, Param, Schedule,
-    build_param_name, guid_change_warning, linker_role_text,
+    build_param_name, can_have_unit_format, guid_change_warning, linker_role_text, unit_format_fits,
 )
 from revit_addin import install_all, refresh_installed
 from app_update import UpdateError, available_update, install_update, remove_old_version, restart
@@ -1709,7 +1710,7 @@ class DDMGUI(
         window.title("Parameter Name Builder")
         owned(window, self.root)
         grab(window)
-        window.geometry("720x480" if param is None else "720x400")
+        window.geometry("720x590" if param is None else "720x400")
 
         heading = "New Parameter" if param is None else f"Parameter: {param.name}"
         ttk.Label(window, text=heading, style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 2))
@@ -1782,19 +1783,7 @@ class DDMGUI(
 
         new_fields = {}
         if param is None:
-            details = ttk.Frame(window)
-            details.pack(fill="x", padx=12, pady=(10, 0))
-            details.columnconfigure(1, weight=1)
-            choices = (
-                ("dtype", "Data Type", "Text", self._revit_dropdown_values("dtype")),
-                ("group_under", "Default Group Under", "", self._revit_dropdown_values("group_under")),
-                ("instance_param", "Instance or Type", "Instance", ["Instance", "Type"]),
-            )
-            for row, (field, label, default, values) in enumerate(choices):
-                new_fields[field] = tk.StringVar(value=default)
-                ttk.Label(details, text=f"{label} =").grid(row=row, column=0, sticky="w", pady=2)
-                SearchableCombobox(details, textvariable=new_fields[field], values=values, state="readonly").grid(
-                    row=row, column=1, sticky="ew", padx=(6, 0), pady=2)
+            self._build_new_param_defaults(window, new_fields, name_var)
 
         def save():
             new_name = cell_text(name_var.get())
@@ -1829,17 +1818,131 @@ class DDMGUI(
         window.save = save
         return window
 
+    def _build_new_param_defaults(self, window, new_fields, name_var):
+        """The Add Parameter window's defaults (user, 2026-12-14): every Parameters tab default, so a
+        new parameter needs no second trip to the table. Blank leaves each one unset."""
+        details = ttk.Frame(window)
+        details.pack(fill="x", padx=12, pady=(10, 0))
+        details.columnconfigure(1, weight=1)
+        choices = (
+            ("dtype", "Data Type", "Text", self._revit_dropdown_values("dtype")),
+            ("group_under", "Default Group Under", "", self._revit_dropdown_values("group_under")),
+            ("instance_param", "Instance or Type", "Instance", ["Instance", "Type"]),
+        )
+        row = 0
+        for row, (field, label, default, values) in enumerate(choices):
+            new_fields[field] = tk.StringVar(value=default)
+            ttk.Label(details, text=f"{label} =").grid(row=row, column=0, sticky="w", pady=2)
+            SearchableCombobox(details, textvariable=new_fields[field], values=values, state="readonly").grid(
+                row=row, column=1, columnspan=2, sticky="ew", padx=(6, 0), pady=2)
+        entries = (
+            ("header_text", "Default Header", "Blank Uses the Parameter Name"),
+            ("default_value", "Default Value", "Blank: No Value"),
+            ("formula", "Default Formula", "Blank: No Formula"),
+            ("grid_column_width", "Default Column Width (in)", f"Blank Uses {self._default_grid_column_width_in:g}"),
+        )
+        widgets = {}
+        for offset, (field, label, placeholder) in enumerate(entries, start=row + 1):
+            ttk.Label(details, text=f"{label} =").grid(row=offset, column=0, sticky="w", pady=2)
+            # The entry itself: its get() is "" while it shows the gray hint.
+            widgets[field] = new_fields[field] = PlaceholderEntry(details, placeholder=placeholder)
+            widgets[field].grid(row=offset, column=1, sticky="ew", padx=(6, 0), pady=2)
+        formula_row = row + 3
+
+        def set_formula(text):
+            entry = widgets["formula"]
+            entry.delete(0, "end")
+            if text:
+                entry.insert(0, text)
+            else:
+                entry._show_if_empty()
+            value_follows_formula()
+
+        def build_formula():
+            self.open_formula_builder(
+                widgets["formula"].get(), set_formula, param_name=cell_text(name_var.get()) or None,
+                context="Parameter Default Formula for the new parameter.", parent=window,
+            )
+
+        ttk.Button(details, text="Formula Builder...", command=build_formula).grid(
+            row=formula_row, column=2, sticky="w", padx=(6, 0))
+
+        # Default Unit Format: the Unit Format window, for types with units only.
+        format_row = row + len(entries) + 1
+        new_fields["unit_format"] = {"options": None}
+        format_text = tk.StringVar()
+        ttk.Label(details, text="Default Unit Format =").grid(row=format_row, column=0, sticky="w", pady=2)
+        ttk.Label(details, textvariable=format_text).grid(row=format_row, column=1, sticky="w", padx=(6, 0), pady=2)
+        format_button = ttk.Button(details, text="Unit Format...")
+        format_button.grid(row=format_row, column=2, sticky="w", padx=(6, 0))
+
+        def show_format(*_args):
+            dtype = new_fields["dtype"].get()
+            if not can_have_unit_format(dtype):
+                new_fields["unit_format"]["options"] = None
+                format_text.set(f"None ({dtype} has no unit format)")
+                format_button.state(["disabled"])
+                return
+            options = new_fields["unit_format"]["options"]
+            if options is not None and not unit_format_fits(dtype, options):
+                new_fields["unit_format"]["options"] = options = None  # its unit isn't one of this type's
+            format_text.set(describe_unit_format(dtype, options) or "Revit Project Units")
+            format_button.state(["!disabled"])
+
+        def edit_format():
+            draft = SimpleNamespace(name=cell_text(name_var.get()) or "New Parameter",
+                                    dtype=new_fields["dtype"].get(), unit_format=new_fields["unit_format"]["options"])
+
+            def save(options):
+                new_fields["unit_format"]["options"] = options
+                show_format()
+
+            self._open_unit_format_editor(window, draft, draft.unit_format, "Parameter Unit Format", save)
+
+        format_button.configure(command=edit_format)
+        new_fields["dtype"].trace_add("write", show_format)
+        show_format()
+
+        # As in Revit, a formula sets the value: the Default Value waits while there is one.
+        def value_follows_formula(*_args):
+            widgets["default_value"].state(["disabled"] if cell_text(widgets["formula"].get()) else ["!disabled"])
+
+        widgets["formula"].bind("<KeyRelease>", value_follows_formula, add="+")
+        value_follows_formula()
+
     def _add_param_from_builder(self, name: str, terms: dict, fields: dict, name_format):
-        """Add the parameter the builder describes. Raises ``ValueError`` if the name can't be used."""
+        """Add the parameter the builder describes. Raises ``ValueError`` if the name or a default can't be
+        used; nothing is added then."""
         if not name:
             raise ValueError("Parameter name is required.")
         if self.catalog.get_param(name) is not None or name in COMMON_PARAM_NAMES:
             raise ValueError(f"Parameter name '{name}' is already in use.")
+
+        def field(key):
+            entry = fields.get(key)
+            return cell_text(entry.get()) if entry is not None else ""
+
+        dtype = fields["dtype"].get()
+        formula = field("formula")
+        width = field("grid_column_width")
+        options = (fields.get("unit_format") or {}).get("options")
+        if formula:
+            issues = self.catalog.formula_issues(formula, param_name=name)
+            # A new parameter isn't in the catalog yet, so the formula can't name it; check its type too.
+            if issues:
+                raise ValueError("Default Formula: " + issues[0])
+            if Param._formula_is_incompatible_with_dtype(formula, dtype):
+                raise ValueError(f"Default Formula: a {dtype} parameter can't use text in its formula.")
         param = self.catalog.add_param(
             name,
-            fields["dtype"].get(),
+            dtype,
             group_under=fields["group_under"].get() or None,
             instance_param=parse_bool(fields["instance_param"].get()),
+            header_text=(field("header_text") or None) if field("header_text") != name else None,
+            value=None if formula else (field("default_value") or None),
+            formula=formula or None,
+            grid_column_width=parse_width(width) if width else self._default_grid_column_width_in,
+            unit_format=options,
         )
         self.catalog.set_param_name_format(name_format)
         param.set_name_terms(terms)

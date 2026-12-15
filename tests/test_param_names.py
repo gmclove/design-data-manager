@@ -459,3 +459,41 @@ def test_clicking_a_name_and_the_add_button_open_the_builder_in_the_real_window(
         assert tree.selection() == (str(count),)
     finally:
         root.destroy()
+
+
+def test_add_parameter_sets_every_default_at_once(builder_gui, monkeypatch):
+    """User, 2026-12-14: the Parameters tab's other defaults are inputs in the Add Parameter window."""
+    no_guid_question(monkeypatch)
+    window = builder_gui._open_param_name_builder()
+    fields = window.new_fields
+    assert {"header_text", "default_value", "formula", "grid_column_width", "unit_format"} <= set(fields)
+    for term, value in terms("COIL", "Htg", "Flow", "", "GPM").items():
+        window.term_vars[term].set(value)
+    fields["dtype"].set("Number")
+    fields["header_text"].insert(0, "FLOW (GPM)")
+    fields["default_value"].insert(0, "12")
+    fields["grid_column_width"].insert(0, "0.75")
+    fields["unit_format"]["options"] = {"unit_type_id": "autodesk.unit.unit:fixed-1.0.1", "accuracy": 0.1}
+    window.save()
+    param = builder_gui.catalog.get_param("IPS_COIL_Htg_Flow_GPM")
+    assert (param.dtype, param.header_text, param.value, param.grid_column_width) == ("Number", "FLOW (GPM)", "12", 0.75)
+    assert param.unit_format == {"unit_type_id": "autodesk.unit.unit:fixed-1.0.1", "accuracy": 0.1}
+    assert not param.formula
+
+
+def test_add_parameter_defaults_left_blank_stay_unset_and_a_bad_formula_is_refused(builder_gui, monkeypatch):
+    no_guid_question(monkeypatch)
+    errors = []
+    monkeypatch.setattr(gui_module.messagebox, "showerror", lambda title, message, **_k: errors.append(message))
+    window = builder_gui._open_param_name_builder()
+    for term, value in terms("FAN", "SA", "Speed", "", "RPM").items():
+        window.term_vars[term].set(value)
+    window.new_fields["formula"].insert(0, "Nope * (2")
+    window.save()
+    assert errors and errors[0].startswith("Default Formula:")
+    assert builder_gui.catalog.get_param("IPS_FAN_SA_Speed_RPM") is None
+    window.new_fields["formula"].delete(0, "end")
+    window.save()
+    param = builder_gui.catalog.get_param("IPS_FAN_SA_Speed_RPM")
+    assert param.header_text == param.name and param.value is None and param.formula is None
+    assert param.unit_format is None  # Text: no unit format offered

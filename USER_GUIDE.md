@@ -763,7 +763,11 @@ new one. Names over 30 characters get the workbook's long name warning.
 - Changing the format doesn't rename other parameters. There's no rename-all: when a parameter is
   next opened, the builder shows the name the new format gives it.
 - A parameter without recorded terms shows a guess from its name.
-- A new parameter's Data Type, Default Group Under and Instance or Type are chosen in the builder.
+- A new parameter's defaults are set in the builder, as on the Parameters tab: Data Type, Default Group
+  Under, Instance or Type, Default Header, Default Value, Default Formula (type it, or use **Formula
+  Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
+  only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
+  sets the value. A formula with a mistake is refused before the parameter is added.
 
 **Family Name Builder:** builds a family's name from its terms: Client Code, Country Code,
 Category 1 Code, Category 2 Code, Description, Category Code, and the Category 1 and Category 2

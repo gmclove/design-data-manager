@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Add Parameter sets every default
+- User: the Add Parameter window (Parameter Name Builder, new parameter) now also has Default Header,
+  Default Value, Default Formula (with Formula Builder...), Default Column Width and Default Unit Format
+  (Unit Format..., for types with units). `_build_new_param_defaults` and `_add_param_from_builder`.
+- Blank leaves each default unset. A formula greys out the value. The formula is checked before adding. A
+  unit format that no longer fits the chosen data type is dropped.
+
 ## 2026-12-14: No Formula for a family
 - User: a blank family formula uses the parameter's default formula. Families can now choose **No Formula**
   instead: a Formula Builder button, shown for family formulas only.
