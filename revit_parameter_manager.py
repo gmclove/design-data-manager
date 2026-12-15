@@ -208,6 +208,11 @@ def _clean_optional(text):
 	return str(text).strip()
 
 
+# A family's formula override of "no formula" (user, 2026-12-14), as tables and cells show it. In the
+# model it's an empty formula override: unlike no override, it doesn't fall back to the default formula.
+NO_FORMULA = '(No Formula)'
+
+
 def _merge_overrides(existing, overrides):
 	"""Apply ``overrides`` on top of ``existing``; a ``None`` value clears that override."""
 	merged = dict(existing)
@@ -778,8 +783,12 @@ class Fam(object):
 		return param
 
 	def override_param(self, param_name, **overrides):
-		"""Override attributes of a parameter in this family. ``None`` clears an override."""
+		"""Override attributes of a parameter in this family. ``None`` clears an override; a formula of
+		``NO_FORMULA`` (or ``''``) means no formula here, whatever the parameter's default."""
 		Param.validate_overrides(overrides)
+		if 'formula' in overrides and overrides['formula'] is not None and (
+				str(overrides['formula']).strip() in ('', NO_FORMULA)):
+			overrides = dict(overrides, formula='')
 
 		self._find_param(param_name)
 		param_overrides = _merge_overrides(self.overrides.get(param_name, {}), overrides)

@@ -2,6 +2,27 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Copy Parameter
+- User: **Copy Parameter...** on the Parameters tab, next to Add Parameter.... It opens the Add Parameter
+  window filled in from the selected parameter: name terms, data type, group under, instance or type, header,
+  value, formula, column width and unit format. It's grayed out unless one parameter is selected
+  (`_update_copy_param_button` on `<<TreeviewSelect>>`). The copy needs a new name and gets a new GUID.
+
+## 2026-12-14: Add Parameter sets every default
+- User: the Add Parameter window (Parameter Name Builder, new parameter) now also has Default Header,
+  Default Value, Default Formula (with Formula Builder...), Default Column Width and Default Unit Format
+  (Unit Format..., for types with units). `_build_new_param_defaults` and `_add_param_from_builder`.
+- Blank leaves each default unset. A formula greys out the value. The formula is checked before adding. A
+  unit format that no longer fits the chosen data type is dropped.
+
+## 2026-12-14: No Formula for a family
+- User: a blank family formula uses the parameter's default formula. Families can now choose **No Formula**
+  instead: a Formula Builder button, shown for family formulas only.
+- In the model it's an empty formula override (`''`), which `_merge_overrides` keeps. Only `None` clears an
+  override. `NO_FORMULA` (`"(No Formula)"`) is how cells, the CSV and the links table show it, and
+  `Fam.override_param` turns it back into `''`. The RF Tools export writes an empty formula for it, and no
+  "make it the parameter default" question is asked.
+
 ## 2026-12-14: A schedule can rename a section's header group for itself
 - User: renaming a section header group in the Schedule Builder now asks **This Schedule Only** or **Update
   Section**. Before, only the section could rename it.

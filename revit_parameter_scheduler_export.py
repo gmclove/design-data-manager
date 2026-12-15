@@ -4,6 +4,7 @@ import pandas as pd
 
 from config.revit_dtype_definitions import REVIT_DTYPE_TABLE
 from config.revit_property_pallet_definitions import rf_tools_group_under
+from revit_parameter_manager import NO_FORMULA
 from revit_shared_parameter_export import parameter_guid
 
 
@@ -92,6 +93,8 @@ def generate_rfps_content(
         def own(column):
             """The family's own setting for this parameter, else the parameter's."""
             value = link.get(column)
+            if column == "formula" and _text(value) == NO_FORMULA:
+                return ""  # the family has no formula, whatever the parameter's default
             return parameter.get(column) if _text(value) == "" else value
 
         dtype_name = _text(parameter.get("dtype"))

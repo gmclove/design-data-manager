@@ -459,3 +459,102 @@ def test_clicking_a_name_and_the_add_button_open_the_builder_in_the_real_window(
         assert tree.selection() == (str(count),)
     finally:
         root.destroy()
+
+
+def test_add_parameter_sets_every_default_at_once(builder_gui, monkeypatch):
+    """User, 2026-12-14: the Parameters tab's other defaults are inputs in the Add Parameter window."""
+    no_guid_question(monkeypatch)
+    window = builder_gui._open_param_name_builder()
+    fields = window.new_fields
+    assert {"header_text", "default_value", "formula", "grid_column_width", "unit_format"} <= set(fields)
+    for term, value in terms("COIL", "Htg", "Flow", "", "GPM").items():
+        window.term_vars[term].set(value)
+    fields["dtype"].set("Number")
+    fields["header_text"].insert(0, "FLOW (GPM)")
+    fields["default_value"].insert(0, "12")
+    fields["grid_column_width"].insert(0, "0.75")
+    fields["unit_format"]["options"] = {"unit_type_id": "autodesk.unit.unit:fixed-1.0.1", "accuracy": 0.1}
+    window.save()
+    param = builder_gui.catalog.get_param("IPS_COIL_Htg_Flow_GPM")
+    assert (param.dtype, param.header_text, param.value, param.grid_column_width) == ("Number", "FLOW (GPM)", "12", 0.75)
+    assert param.unit_format == {"unit_type_id": "autodesk.unit.unit:fixed-1.0.1", "accuracy": 0.1}
+    assert not param.formula
+
+
+def test_add_parameter_defaults_left_blank_stay_unset_and_a_bad_formula_is_refused(builder_gui, monkeypatch):
+    no_guid_question(monkeypatch)
+    errors = []
+    monkeypatch.setattr(gui_module.messagebox, "showerror", lambda title, message, **_k: errors.append(message))
+    window = builder_gui._open_param_name_builder()
+    for term, value in terms("FAN", "SA", "Speed", "", "RPM").items():
+        window.term_vars[term].set(value)
+    window.new_fields["formula"].insert(0, "Nope * (2")
+    window.save()
+    assert errors and errors[0].startswith("Default Formula:")
+    assert builder_gui.catalog.get_param("IPS_FAN_SA_Speed_RPM") is None
+    window.new_fields["formula"].delete(0, "end")
+    window.save()
+    param = builder_gui.catalog.get_param("IPS_FAN_SA_Speed_RPM")
+    assert param.header_text == param.name and param.value is None and param.formula is None
+    assert param.unit_format is None  # Text: no unit format offered
+
+
+def test_copy_parameter_fills_the_add_parameter_window_from_the_selected_one(builder_gui, monkeypatch):
+    """User, 2026-12-14: Copy Parameter... on the Parameters tab, grayed out without a selection."""
+    no_guid_question(monkeypatch)
+    source = builder_gui.catalog.get_param("IPS_FAN_RA_Hertz_HZ")
+    source.dtype = "Number"
+    source.header_text, source.value, source.grid_column_width = "HERTZ", "60", 0.6
+    source.unit_format = {"unit_type_id": "autodesk.unit.unit:fixed-1.0.1", "accuracy": 1.0}
+    selected = []
+    builder_gui.param_tree = SimpleNamespace(selection=lambda: tuple(selected), exists=lambda _row: False)
+    button = ttk.Button(builder_gui.root)
+    builder_gui._copy_param_button = button
+    builder_gui._update_copy_param_button()
+    assert button.instate(["disabled"])
+    assert builder_gui._copy_selected_param() is None
+    selected.append(str(builder_gui.catalog.params.index(source)))
+    builder_gui._update_copy_param_button()
+    assert button.instate(["!disabled"])
+
+    errors = []
+    monkeypatch.setattr(gui_module.messagebox, "showerror", lambda title, message, **_k: errors.append(message))
+    window = builder_gui._copy_selected_param()
+    fields = window.new_fields
+    assert window.term_vars["child_category"].get() == "RA" and window.name_var.get() == source.name
+    assert (fields["dtype"].get(), fields["header_text"].get(), fields["default_value"].get(),
+            fields["grid_column_width"].get()) == ("Number", "HERTZ", "60", "0.6")
+    assert fields["unit_format"]["options"] == source.unit_format
+
+    window.save()  # same name as the source: refused
+    assert errors and "already in use" in errors[0]
+    assert builder_gui.catalog.get_param("IPS_FAN_RA_Hertz_HZ") is source
+    window.term_vars["child_category"].set("SA")
+    window.save()
+    copy = builder_gui.catalog.get_param("IPS_FAN_SA_Hertz_HZ")
+    assert copy is not None and copy.guid != source.guid
+    assert (copy.dtype, copy.header_text, copy.value, copy.grid_column_width) == ("Number", "HERTZ", "60", 0.6)
+    assert copy.unit_format == source.unit_format
+
+
+def test_copy_parameter_button_follows_the_parameters_tab_selection(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        root.update()
+        button = gui._copy_param_button
+        assert button.cget("text") == "Copy Parameter..." and button.instate(["disabled"])
+        rows = gui.param_tree.get_children()
+        gui.param_tree.selection_set(rows[0])
+        root.update()
+        assert button.instate(["!disabled"])
+        gui.param_tree.selection_set(rows[:2])  # one parameter at a time
+        root.update()
+        assert button.instate(["disabled"])
+        gui.param_tree.selection_set(())
+        root.update()
+        assert button.instate(["disabled"])
+    finally:
+        root.destroy()

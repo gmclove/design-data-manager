@@ -694,6 +694,12 @@ Revit, where a formula sets the value. In the schedule and family windows it's g
 Parameters tab only the text changes, because that table can't gray out a single cell. In Apply to
 All Families it shows only when every family uses a formula. Clear the formula to enter a value again.
 
+**A family with no formula.** A family's Default Formula left blank uses the parameter's Default Formula.
+To give one family no formula even though the parameter has one, open its Default Formula and click **No
+Formula**. The cell then shows **(No Formula)**, its Default Value can be edited, and RF Tools gets an
+empty formula for that family. **Clear** and Save go back to the parameter's formula. The button is
+there for families, including Apply to All Families, but not for the parameter's own Default Formula.
+
 The Formula Builder:
 
 - Type the formula, or double-click a parameter or function to insert it at the cursor. The
@@ -757,7 +763,15 @@ new one. Names over 30 characters get the workbook's long name warning.
 - Changing the format doesn't rename other parameters. There's no rename-all: when a parameter is
   next opened, the builder shows the name the new format gives it.
 - A parameter without recorded terms shows a guess from its name.
-- A new parameter's Data Type, Default Group Under and Instance or Type are chosen in the builder.
+- A new parameter's defaults are set in the builder, as on the Parameters tab: Data Type, Default Group
+  Under, Instance or Type, Default Header, Default Value, Default Formula (type it, or use **Formula
+  Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
+  only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
+  sets the value. A formula with a mistake is refused before the parameter is added.
+- **Copy Parameter...**, next to Add Parameter... on the Parameters tab, opens the same window filled in from
+  the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
+  name of its own), adjust anything else, and click Add Parameter. The copy gets its own GUID. The button is
+  grayed out unless exactly one parameter is selected.
 
 **Family Name Builder:** builds a family's name from its terms: Client Code, Country Code,
 Category 1 Code, Category 2 Code, Description, Category Code, and the Category 1 and Category 2

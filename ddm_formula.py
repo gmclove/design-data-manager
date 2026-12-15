@@ -36,9 +36,11 @@ FORMULA_OPERATORS = ["+", "-", "*", "/", "^", "=", "<", ">", "&", "(", ")", ","]
 class FormulaBuilderWindows:
     """Mixin for ``DDMGUI``: the Formula Builder window."""
 
-    def open_formula_builder(self, current, on_save, param_name=None, families=(), context="", parent=None):
+    def open_formula_builder(self, current, on_save, param_name=None, families=(), context="", parent=None,
+                             no_formula=None):
         """Open the Formula Builder on ``current``. Save calls ``on_save(formula)`` with a valid
-        formula, or ``""`` to clear it; Cancel changes nothing.
+        formula, or ``""`` to clear it; Cancel changes nothing. ``no_formula``: the value a **No Formula**
+        button saves (a family's "no formula here", user 2026-12-14); no button without it.
 
         ``param_name`` is the parameter the formula belongs to; ``families`` are the families it
         must work in (their parameters are the ones offered); ``context`` says where it goes.
@@ -175,6 +177,12 @@ class FormulaBuilderWindows:
         save_button.pack(side="right")
         ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
         ttk.Button(bottom, text="Clear", command=lambda: (text.delete("1.0", "end"), check())).pack(side="left")
+        if no_formula is not None:
+            def save_no_formula():
+                window.destroy()
+                on_save(no_formula)
+
+            ttk.Button(bottom, text="No Formula", command=save_no_formula).pack(side="left", padx=(6, 0))
         text.bind("<KeyRelease>", check)
         text.bind("<Return>", save)  # one line: Enter saves, as in the other editors
         text.bind("<KP_Enter>", save)
