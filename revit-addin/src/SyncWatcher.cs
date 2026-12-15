@@ -144,25 +144,36 @@ namespace DesignDataManager.Revit
                 return;
             }
 
+            int changedCount = check.ToApply.Count + check.ChangedInBoth.Count;
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = check.ToApply.Count > 0
-                    ? $"Database saved: {check.ToApply.Count} schedule(s) changed"
-                    : "Database saved",
+                MainInstruction = $"Database saved: {changedCount} schedule(s) changed",
                 MainContent = Describe(check),
-                CommonButtons = check.ToApply.Count > 0 ? TaskDialogCommonButtons.None : TaskDialogCommonButtons.Ok,
+                CommonButtons = TaskDialogCommonButtons.None,
             };
             if (check.ToApply.Count > 0)
             {
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply", "Update these schedules in this project now.");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
+                    check.ChangedInBoth.Count > 0
+                        ? "Update the schedules changed only in the Design Data Manager now."
+                        : "Update these schedules in this project now.");
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review", "Choose which schedules to update.");
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
             }
+            if (check.ChangedInBoth.Count > 0)
+            {
+                // Changed in Revit too (user, 2026-12-14): the database's version can still win.
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink4, "Apply Anyway",
+                    "Update every schedule listed, including those changed in Revit: Revit's changes to them are replaced.");
+            }
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
             TaskDialogResult result = dialog.Show();
             switch (result)
             {
                 case TaskDialogResult.CommandLink1:
                     TaskDialog.Show(Title, routine.ApplySaved(doc, check.ToApply));
+                    break;
+                case TaskDialogResult.CommandLink4:
+                    TaskDialog.Show(Title, routine.ApplySaved(doc, check.ToApply.Concat(check.ChangedInBoth).ToList()));
                     break;
                 case TaskDialogResult.CommandLink2:
                     routine.CreateSchedules(doc, application.MainWindowHandle, check.ToApply.Select(spec => spec.Name));
@@ -176,14 +187,21 @@ namespace DesignDataManager.Revit
         private static string Describe(DdmSavedCheck check)
         {
             var parts = new List<string>();
-            if (check.ToApply.Count > 0)
+            List<DdmSchedule> synced = check.ToApply.Where(spec => !check.NotYetSynced.Contains(spec)).ToList();
+            if (synced.Count > 0)
             {
-                parts.Add("Changed in the Design Data Manager:\n" + ShortList(check.ToApply));
+                parts.Add("Changed in the Design Data Manager:\n" + ShortList(synced));
+            }
+            if (check.NotYetSynced.Count > 0)
+            {
+                parts.Add("Not yet synced with the database in this project (built by an older macro, or by hand), and "
+                    + "different from it:\n" + ShortList(check.NotYetSynced));
             }
             if (check.ChangedInBoth.Count > 0)
             {
-                parts.Add("Also changed in Revit since the last sync, so they're left as they are. Review them first: "
-                    + "Design Data Manager on the Design Data tab.\n" + ShortList(check.ChangedInBoth));
+                parts.Add("Also changed in Revit since the last sync. Apply leaves them as they are: review them in the "
+                    + "Design Data Manager (Design Data tab), or Apply Anyway to replace Revit's changes.\n"
+                    + ShortList(check.ChangedInBoth));
             }
             return string.Join("\n\n", parts);
         }

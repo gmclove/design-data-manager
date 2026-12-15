@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: More saves reach Apply in Revit
+- User: many changes never offered Apply. Three fixes in the add-in's after-save check:
+  - Schedules in the project with no sync record (built by an older macro, or by hand) were skipped. Now
+    they're compared and, if different, listed as "Not yet synced" and applied (`DdmSavedCheck.NotYetSynced`).
+  - A change to only the filter value or view template counted as already in Revit and was marked synced
+    without a rebuild. `DdmMatches` now compares both (`DdmFilterMatches`, `DdmViewTemplateMatches`; a
+    template the project doesn't have counts as matching no template).
+  - Schedules changed on both sides had only OK. **Apply Anyway** (CommandLink4) now applies them too,
+    replacing Revit's changes.
+- Not compiled or run in Revit yet.
+
 ## 2026-12-14: Grouping section columns in the Builder can update the section
 - User: Group Selected Headers in the Schedule Builder over columns all in one section now asks This Schedule
   Only or Update Section. Before, it always made a schedule-only group. `Catalog.add_section_group` adds it to

@@ -168,13 +168,30 @@ namespace DesignDataManager.Schedules
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 string? synced = tracker.Synced(spec.Guid);
-                if (synced == null || synced == DdmScheduleData.SpecJson(spec))
+                if (synced == DdmScheduleData.SpecJson(spec))
                 {
                     continue;
                 }
                 ViewSchedule? finished = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, DdmFinishedRole), spec.Name);
                 if (finished == null)
                 {
+                    continue;
+                }
+                if (synced == null)
+                {
+                    // Built before sync records (an older macro) or by hand under the database's name: no last
+                    // sync to tell which side changed (2026-12-14: these were never listed). Offer the database's.
+                    if (DdmMatches(doc, finished, spec, compareComments: false)
+                        && DdmCommentsMatchAllRoles(doc, tracker, spec)
+                        && DdmOtherRolesMatch(doc, tracker, spec))
+                    {
+                        check.AlreadyInRevit.Add(spec);
+                    }
+                    else
+                    {
+                        check.ToApply.Add(spec);
+                        check.NotYetSynced.Add(spec);
+                    }
                     continue;
                 }
                 DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
@@ -273,8 +290,47 @@ namespace DesignDataManager.Schedules
                 spec.Sorting.GrandTotalTitle);
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
                 == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
+                && DdmFilterMatches(doc, definition, schedulable, spec)
+                && DdmViewTemplateMatches(doc, schedule, spec)
                 && DdmHeaderGroupsMatch(doc, schedule, spec)
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        /// <summary>
+        /// Whether the schedule filters on the database's filter value (2026-12-14: a filter-only change used to
+        /// count as already in Revit). A project where the filter parameter can't be scheduled has no filter.
+        /// </summary>
+        private static bool DdmFilterMatches(
+            Document doc, ScheduleDefinition definition, IList<SchedulableField> schedulable, DdmSchedule spec)
+        {
+            for (int index = 0; index < definition.GetFilterCount(); index++)
+            {
+                ScheduleFilter filter = definition.GetFilter(index);
+                if (DdmFieldName(doc, definition.GetField(filter.FieldId)) == DdmFilterParameter)
+                {
+                    return filter.FilterType == ScheduleFilterType.Equal && filter.IsStringValue
+                        && filter.GetStringValue() == spec.FilterValue;
+                }
+            }
+            return DdmFindField(doc, schedulable, DdmFilterParameter) == null;
+        }
+
+        /// <summary>
+        /// Whether the schedule has the database's view template (2026-12-14). One the project doesn't have can't
+        /// be applied, so then no template matches.
+        /// </summary>
+        private static bool DdmViewTemplateMatches(Document doc, ViewSchedule schedule, DdmSchedule spec)
+        {
+            string current = schedule.ViewTemplateId == ElementId.InvalidElementId
+                ? "" : doc.GetElement(schedule.ViewTemplateId)?.Name ?? "";
+            if (current == spec.ViewTemplate)
+            {
+                return true;
+            }
+            bool available = spec.ViewTemplate.Length > 0 && new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Any(view => view.IsTemplate && view.Name == spec.ViewTemplate);
+            return !available && current.Length == 0;
         }
 
         /// <summary>
@@ -1986,5 +2042,7 @@ namespace DesignDataManager.Schedules
         public List<DdmSchedule> ChangedInBoth { get; } = new List<DdmSchedule>();
         // Revit already shows the database's version (accepted from Revit): just mark them synced.
         public List<DdmSchedule> AlreadyInRevit { get; } = new List<DdmSchedule>();
+        // In ToApply too: in the project, but never synced with the database here, and different from it.
+        public List<DdmSchedule> NotYetSynced { get; } = new List<DdmSchedule>();
     }
 }
