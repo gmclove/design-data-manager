@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Grouping section columns in the Builder can update the section
+- User: Group Selected Headers in the Schedule Builder over columns all in one section now asks This Schedule
+  Only or Update Section. Before, it always made a schedule-only group. `Catalog.add_section_group` adds it to
+  the section, spanning any columns the schedule leaves out, and updates every schedule.
+- Fix: a schedule's own group inside a section it already uses used to be dropped the next time the section
+  changed (`plan_section` counted it as replaced by the section). It now stays while its columns are side
+  by side. A section applied for the first time still replaces groups over its columns.
+
 ## 2026-12-14: Copy Parameter
 - User: **Copy Parameter...** on the Parameters tab, next to Add Parameter.... It opens the Add Parameter
   window filled in from the selected parameter: name terms, data type, group under, instance or type, header,
