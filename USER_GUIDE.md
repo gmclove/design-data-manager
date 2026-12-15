@@ -259,6 +259,22 @@ taken back from Revit). So every change knows which side made it:
   Revit leaves those schedules alone until they're reviewed.
 - Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
   add-in just records that as the last sync.
+- **Families follow the database too (add-in):** after a Save, the prompt also lists the project's families
+  whose parameters changed in DDM. A family matches when its Revit name is a DDM family name. **Apply** opens
+  each one and compares it with DDM: its parameters, formulas (including No Formula), Group Under, Instance
+  or Type and Default Values. A family that differs isn't edited in place:
+  - it's renamed **"Name - OLD yyyy-mm-dd"** (a second one that day adds " (2)"), and its placed instances
+    stay on it;
+  - a clean copy is loaded under the DDM name, with exactly DDM's parameters. Parameters DDM doesn't list
+    are removed, unless the family still uses one in a dimension, label or formula; those are kept and
+    reported.
+  - **Moving instances to the new family is manual for now.** Use Revit's Select All Instances on the old
+    version and change their type.
+  - Parameters come from the shared parameter file Save writes (`database.txt`). A parameter whose GUID
+    changed in DDM (a rename or data type change) is added as the new parameter; values aren't copied
+    across from the old one yet.
+  - A family that already matches just has its record updated. Review covers schedules only; families
+    change only with Apply.
 - **A column order from Revit is refused** if it would split a header group or break a section's column
   order. The review lists it under the problems instead. A column added in Revit inside a header group
   joins that group, and a section's column goes back into the section's order.

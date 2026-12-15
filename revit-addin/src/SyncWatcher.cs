@@ -138,31 +138,71 @@ namespace DesignDataManager.Revit
                 _pending = false;
                 return;
             }
+            // Families whose database parameters changed since they were last applied here (user, 2026-12-14).
+            DdmFamilyData? familyData = null;
+            var families = new List<(Family Family, DdmFamilySpec Spec)>();
+            try
+            {
+                familyData = DdmFamilyData.Load(path);
+                if (familyData != null)
+                {
+                    families = FamilySync.Candidates(doc, familyData);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.Json.JsonException
+                || ex is KeyNotFoundException || ex is InvalidOperationException)
+            {
+                families.Clear();  // an older or unreadable file: schedules only
+            }
             _pending = false;
-            if (check.ToApply.Count == 0 && check.ChangedInBoth.Count == 0)
+            if (check.ToApply.Count == 0 && check.ChangedInBoth.Count == 0 && families.Count == 0)
             {
                 return;
             }
 
-            var dialog = new TaskDialog(Title)
-            {
-                MainInstruction = check.ToApply.Count > 0
-                    ? $"Database saved: {check.ToApply.Count} schedule(s) changed"
-                    : "Database saved",
-                MainContent = Describe(check),
-                CommonButtons = check.ToApply.Count > 0 ? TaskDialogCommonButtons.None : TaskDialogCommonButtons.Ok,
-            };
+            bool canApply = check.ToApply.Count > 0 || families.Count > 0;
+            var changed = new List<string>();
             if (check.ToApply.Count > 0)
             {
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply", "Update these schedules in this project now.");
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review", "Choose which schedules to update.");
+                changed.Add($"{check.ToApply.Count} schedule(s)");
+            }
+            if (families.Count > 0)
+            {
+                changed.Add($"{families.Count} famil{(families.Count == 1 ? "y" : "ies")}");
+            }
+            var dialog = new TaskDialog(Title)
+            {
+                MainInstruction = canApply ? $"Database saved: {string.Join(" and ", changed)} changed" : "Database saved",
+                MainContent = Describe(check, families),
+                CommonButtons = canApply ? TaskDialogCommonButtons.None : TaskDialogCommonButtons.Ok,
+            };
+            if (canApply)
+            {
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
+                    families.Count > 0
+                        ? "Update the schedules and replace the families in this project now."
+                        : "Update these schedules in this project now.");
+                if (check.ToApply.Count > 0)
+                {
+                    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review",
+                        "Choose which schedules to update. Families are only replaced with Apply.");
+                }
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
             }
             TaskDialogResult result = dialog.Show();
             switch (result)
             {
                 case TaskDialogResult.CommandLink1:
-                    TaskDialog.Show(Title, routine.ApplySaved(doc, check.ToApply));
+                    var summary = new List<string>();
+                    if (check.ToApply.Count > 0)
+                    {
+                        summary.Add(routine.ApplySaved(doc, check.ToApply));
+                    }
+                    if (families.Count > 0 && familyData != null)
+                    {
+                        summary.Add(FamilySync.Apply(doc, families, familyData));
+                    }
+                    TaskDialog.Show(Title, string.Join("\n\n", summary.Where(text => text.Length > 0)));
                     break;
                 case TaskDialogResult.CommandLink2:
                     routine.CreateSchedules(doc, application.MainWindowHandle, check.ToApply.Select(spec => spec.Name));
@@ -173,9 +213,17 @@ namespace DesignDataManager.Revit
             }
         }
 
-        private static string Describe(DdmSavedCheck check)
+        private static string Describe(DdmSavedCheck check, List<(Family Family, DdmFamilySpec Spec)> families)
         {
             var parts = new List<string>();
+            if (families.Count > 0)
+            {
+                const int shown = 12;
+                string list = string.Join("\n", families.Take(shown).Select(pair => "  " + pair.Family.Name));
+                parts.Add("Families whose parameters changed in the Design Data Manager. Apply renames each one that "
+                    + "differs to \"Name - OLD date\" (its placed instances stay on it) and loads a clean copy:\n" + list
+                    + (families.Count > shown ? $"\n  ...and {families.Count - shown} more" : ""));
+            }
             if (check.ToApply.Count > 0)
             {
                 parts.Add("Changed in the Design Data Manager:\n" + ShortList(check.ToApply));

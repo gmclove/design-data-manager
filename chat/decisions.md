@@ -397,3 +397,6 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **Section header groups can be renamed per schedule** (user, 2026-12-14). The Builder offers This Schedule
   Only or Update Section. A schedule's own caption is keyed to the section's caption and columns, so a
   section rename of that group replaces it, since the section owner chose a new name for everyone.
+- **Families follow the database through old versions, not in-place edits** (user, 2026-12-14). On Apply a
+  differing family is renamed "Name - OLD date" with its instances, and a clean copy is loaded under the DDM
+  name. Instance change-over stays manual for now; automating it is future work.
