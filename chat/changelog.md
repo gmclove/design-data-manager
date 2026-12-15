@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-14: Copy Parameter
+- User: **Copy Parameter...** on the Parameters tab, next to Add Parameter.... It opens the Add Parameter
+  window filled in from the selected parameter: name terms, data type, group under, instance or type, header,
+  value, formula, column width and unit format. It's grayed out unless one parameter is selected
+  (`_update_copy_param_button` on `<<TreeviewSelect>>`). The copy needs a new name and gets a new GUID.
+
 ## 2026-12-14: Add Parameter sets every default
 - User: the Add Parameter window (Parameter Name Builder, new parameter) now also has Default Header,
   Default Value, Default Formula (with Formula Builder...), Default Column Width and Default Unit Format

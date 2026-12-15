@@ -917,6 +917,7 @@ class DDMGUI(
                 tree.heading(col, text=self._humanize_column_name(col))
                 tree.column(col, width=150, anchor="w")
             self.param_tree = tree
+            tree.bind("<<TreeviewSelect>>", lambda _event: self._update_copy_param_button(), add="+")
         elif table_name == "families":
             columns = self._get_table_columns("families")
             tree = ttk.Treeview(frame, columns=columns, show="headings")
@@ -1003,6 +1004,11 @@ class DDMGUI(
         count.pack(side="left", padx=(12, 0))
         if table_name == "params":
             ttk.Button(bar, text="Add Parameter...", command=self._open_param_name_builder).pack(side="right")
+            # Copy Parameter...: the Add Parameter window, filled in from the selected parameter
+            # (user, 2026-12-14). Grayed out unless one parameter is selected.
+            self._copy_param_button = ttk.Button(bar, text="Copy Parameter...", command=self._copy_selected_param)
+            self._copy_param_button.pack(side="right", padx=(0, 6))
+            self._copy_param_button.state(["disabled"])
             ttk.Button(bar, text="Delete Parameters...", command=self._delete_selected_params).pack(
                 side="right", padx=(0, 6))
             ttk.Button(bar, text="Column Widths From Revit...", command=self.open_width_review).pack(
@@ -1689,7 +1695,21 @@ class DDMGUI(
     # Terms picked from the values already in use (or typed, to add a new one); the rest are typed.
     _param_term_dropdowns = ("company_code", "parent_category", "child_category", "units")
 
-    def _open_param_name_builder(self, row_index: Optional[int] = None):
+    def _update_copy_param_button(self):
+        button = getattr(self, "_copy_param_button", None)
+        tree = getattr(self, "param_tree", None)
+        if button is not None and tree is not None:
+            button.state(["!disabled"] if len(tree.selection()) == 1 else ["disabled"])
+
+    def _copy_selected_param(self):
+        """Copy Parameter...: open the Add Parameter window with the selected parameter's terms and defaults."""
+        tree = getattr(self, "param_tree", None)
+        selection = tree.selection() if tree is not None else ()
+        if len(selection) != 1:
+            return None
+        return self._open_param_name_builder(copy_from=self.catalog.params[int(selection[0])])
+
+    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None):
         """The Parameter Name Builder: build a parameter's name from its terms, as the Family Name Builder does.
 
         Each term can be used or not, and has a prefix and suffix; a blank term is left out with
@@ -1712,7 +1732,8 @@ class DDMGUI(
         grab(window)
         window.geometry("720x590" if param is None else "720x400")
 
-        heading = "New Parameter" if param is None else f"Parameter: {param.name}"
+        heading = (f"Copy of Parameter: {copy_from.name}" if copy_from is not None
+                   else "New Parameter" if param is None else f"Parameter: {param.name}")
         ttk.Label(window, text=heading, style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 2))
         ttk.Label(
             window,
@@ -1722,7 +1743,11 @@ class DDMGUI(
             wraplength=690, justify="left",
         ).pack(anchor="w", padx=12, pady=(0, 8))
 
-        if param is None:
+        if copy_from is not None:
+            # Its name terms to edit: the copy needs a name of its own before it can be added.
+            terms = copy_from.name_terms
+            first_name = build_param_name(terms, parts) if copy_from.has_name_terms else copy_from.name
+        elif param is None:
             terms = {term: "" for term, _label in PARAM_NAME_TERMS}
             terms["company_code"] = PARAM_NAME_COMPANY
             first_name = ""
@@ -1783,7 +1808,10 @@ class DDMGUI(
 
         new_fields = {}
         if param is None:
-            self._build_new_param_defaults(window, new_fields, name_var)
+            self._build_new_param_defaults(window, new_fields, name_var, copy_from)
+            if copy_from is not None:
+                ttk.Label(window, text="Change a term or the New Name: the copy needs a name of its own.",
+                          foreground="#6b7280").pack(anchor="w", padx=12)
 
         def save():
             new_name = cell_text(name_var.get())
@@ -1818,7 +1846,7 @@ class DDMGUI(
         window.save = save
         return window
 
-    def _build_new_param_defaults(self, window, new_fields, name_var):
+    def _build_new_param_defaults(self, window, new_fields, name_var, source=None):
         """The Add Parameter window's defaults (user, 2026-12-14): every Parameters tab default, so a
         new parameter needs no second trip to the table. Blank leaves each one unset."""
         details = ttk.Frame(window)
@@ -1900,6 +1928,19 @@ class DDMGUI(
             self._open_unit_format_editor(window, draft, draft.unit_format, "Parameter Unit Format", save)
 
         format_button.configure(command=edit_format)
+        if source is not None:
+            # Copy Parameter...: start from the copied parameter's defaults.
+            new_fields["dtype"].set(source.dtype)
+            new_fields["group_under"].set(source.group_under or "")
+            new_fields["instance_param"].set("Instance" if source.instance_param else "Type")
+            for field, value in (
+                ("header_text", source._header_text), ("default_value", source.value), ("formula", source.formula),
+                ("grid_column_width", None if source.grid_column_width == self._default_grid_column_width_in
+                 else f"{source.grid_column_width:g}"),
+            ):
+                if value not in (None, ""):
+                    widgets[field].insert(0, str(value))
+            new_fields["unit_format"]["options"] = dict(source.unit_format) if source.unit_format else None
         new_fields["dtype"].trace_add("write", show_format)
         show_format()
 

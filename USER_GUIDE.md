@@ -768,6 +768,10 @@ new one. Names over 30 characters get the workbook's long name warning.
   Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
   only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
   sets the value. A formula with a mistake is refused before the parameter is added.
+- **Copy Parameter...**, next to Add Parameter... on the Parameters tab, opens the same window filled in from
+  the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
+  name of its own), adjust anything else, and click Add Parameter. The copy gets its own GUID. The button is
+  grayed out unless exactly one parameter is selected.
 
 **Family Name Builder:** builds a family's name from its terms: Client Code, Country Code,
 Category 1 Code, Category 2 Code, Description, Category Code, and the Category 1 and Category 2
