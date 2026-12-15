@@ -607,6 +607,10 @@ add a parameter to the Revit project.
     the other schedules keep the section's. **Update Section** renames it in the section for every schedule,
     including this one. Renaming it back to the section's caption returns this schedule to the section's.
     If the section later renames that group, the section's new caption replaces this schedule's own.
+  - **Grouping headers (Group Selected Headers) over columns all in one section:** **This Schedule Only** adds the
+    group to this schedule, and it stays through later changes to the section. **Update Section** adds it to the
+    section for every schedule using it. If this schedule leaves out some of the section's columns between the
+    ones you picked, the section's group covers them too.
   - **Moving columns inside the section, or ungrouping one of its header groups:** only the section can
     change these, so you choose **Update Section** or **Cancel**.
   - **No question:** hiding or showing a column, and removing one, are for this schedule only.

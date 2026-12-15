@@ -1257,6 +1257,24 @@ class ScheduleBuilderWindows:
                         parent=editor,
                     )
                     return
+                # Columns all in one section: this schedule only, or the section for every schedule using
+                # it (user, 2026-12-14).
+                sections = {self.catalog.section_of_column(schedule, name) for name in selected_parameters}
+                section = sections.pop() if len(sections) == 1 else None
+                if section is not None:
+                    scope = self._ask_section_scope(
+                        editor, "Section Header Group",
+                        f"The selected columns are in section '{section.name}'. Add header group '{caption}' for "
+                        "this schedule only, or to the section for every schedule using it?", section,
+                    )
+                    if scope is None:
+                        return
+                    if scope == "section":
+                        if self._section_edit(editor, "Section Header Group",
+                                              lambda: self.catalog.add_section_group(section, caption, selected_parameters)):
+                            table.set_groups(schedule.header_groups)
+                            editor.destroy()
+                        return
                 try:
                     self._add_schedule_header_group(selected_name, selected_parameters, caption)
                 except ValueError as exc:

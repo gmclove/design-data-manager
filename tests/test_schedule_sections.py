@@ -873,3 +873,27 @@ def test_a_schedules_own_section_caption_round_trips_through_the_csv(catalog, el
 	assert groups(schedule) == {'MOTOR': ELECTRICAL}
 	assert schedule.header_groups[0]['section_caption'] == 'ELEC DATA'
 	assert list(schedule.section_caption_overrides.values()) == [{next(iter(fan.section_caption_overrides[electrical.guid])): 'MOTOR'}]
+
+
+# --- header groups made in a schedule over a section's columns (user, 2026-12-14) --------------
+
+def test_a_header_group_added_to_a_section_reaches_every_schedule(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	pump = catalog.add_schedule('Pump', field_names=['Tag'])
+	fan.apply_section(electrical, excluded=['Phase'])
+	pump.apply_section(electrical)
+	catalog.add_section_group(electrical, 'POWER', ['Volts', 'Hertz'])
+	# Fan leaves Phase out, but the section's group spans it, so Pump gets all three.
+	assert {'caption': 'POWER', 'parameter_names': ['Volts', 'Phase', 'Hertz']} in electrical.header_groups
+	assert groups(fan)['POWER'] == ['Volts', 'Hertz']
+	assert groups(pump)['POWER'] == ['Volts', 'Phase', 'Hertz']
+
+
+def test_a_schedules_own_group_inside_a_section_stays_when_the_section_changes(catalog, electrical):
+	fan = catalog.add_schedule('Fan', field_names=['Tag'])
+	fan.apply_section(electrical)
+	fan.add_header_group('LOAD', ['FLA', 'MCA'])
+	catalog.update_section(electrical, hidden_parameter_names=['Hertz'])
+	catalog.set_section_header(electrical, 'Volts', 'V')
+	assert groups(fan)['LOAD'] == ['FLA', 'MCA']
+	assert 'section_guid' not in next(g for g in fan.header_groups if g['caption'] == 'LOAD')

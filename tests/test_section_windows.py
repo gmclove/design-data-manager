@@ -830,3 +830,27 @@ def test_a_builder_rename_of_a_section_group_offers_this_schedule_or_every_one(a
 	assert [group['caption'] for group in fan.header_groups] == ['ELECTRICAL']
 	assert [group['caption'] for group in pump.header_groups] == ['ELECTRICAL']
 	assert fan.section_caption_overrides == {}
+
+
+def builder_group(app, name, names, caption):
+	popup, table = open_builder_table(app, name)
+	table.selected_indices = {table.parameter_names.index(column) for column in names}
+	next(w for w in all_widgets(popup) if w.winfo_class() == 'TButton' and w.cget('text') == 'Group Selected Headers').invoke()
+	editor = next(w for w in all_widgets(popup) if w.winfo_class() == 'Toplevel' and w.title() == 'Name Header Group')
+	next(w for w in all_widgets(editor) if w.winfo_class() == 'TEntry').insert(0, caption)
+	next(w for w in all_widgets(editor) if w.winfo_class() == 'TButton' and w.cget('text') == 'Group').invoke()
+
+
+@pytest.mark.parametrize('scope', ['section', 'schedule'])
+def test_grouping_section_columns_in_the_builder_asks_this_schedule_or_the_section(app, monkeypatch, scope):
+	"""User, 2026-12-14: a new header group over a section's columns can go to the section."""
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: scope)
+	builder_group(app, 'Fan', ['Volts', 'Phase'], 'POWER')
+	assert 'POWER' in [g['caption'] for g in fan.header_groups]
+	in_section = scope == 'section'
+	assert ([g['caption'] for g in section.header_groups] == ['POWER']) is in_section
+	assert ('POWER' in [g['caption'] for g in pump.header_groups]) is in_section

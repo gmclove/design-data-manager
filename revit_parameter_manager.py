@@ -2135,11 +2135,21 @@ class Schedule(object):
 
 		replaced, trimmed, dropped, groups = [], [], [], []
 		block_names = set(block)
+		already_used = self._section_use(section.guid) is not None
 		for group in self.header_groups:
 			if group.get('section_guid') == section.guid or group.get('section_guid') in included:
 				continue
 			names = [name for name in group['parameter_names'] if name not in removed]
 			rest = [name for name in names if name not in block_names]
+			if not rest and already_used and not group.get('section_guid'):
+				# This schedule's own group inside a section it already uses stays through the section's
+				# changes, if its columns are still side by side (user, 2026-12-14).
+				inside = sorted((name for name in names if name in order), key=order.index)
+				if inside and order.index(inside[-1]) - order.index(inside[0]) + 1 == len(inside):
+					groups.append(dict(group, parameter_names=inside))
+				else:
+					dropped.append(group['caption'])
+				continue
 			if not rest:
 				replaced.append(group['caption'])
 				continue
@@ -3372,6 +3382,21 @@ class Catalog(object):
 		section.own_header_texts = dict(proposed.own_header_texts)
 		for change in changes:
 			change.schedule.apply_section_change(change, (clear_headers or {}).get(change.schedule.name, ()))
+
+	def add_section_group(self, section, caption, param_names):
+		"""Add header group ``caption`` to ``section`` over ``param_names`` and every column of the section
+		between them (a schedule may leave some out), and update every schedule using it."""
+		caption = (caption or '').strip()
+		if not caption:
+			raise ValueError('Header group caption is required.')
+		names = section.parameter_names
+		indices = [names.index(name) for name in param_names if name in names]
+		if len(indices) != len(set(param_names)):
+			raise ValueError("Those columns aren't all in section '{}'.".format(section.name))
+		span = names[min(indices):max(indices) + 1]
+		groups = [dict(group, parameter_names=list(group['parameter_names'])) for group in section.header_groups]
+		groups.append({'caption': caption, 'parameter_names': span})
+		self.update_section(section, header_groups=groups)
 
 	def update_section(self, section, **changes):
 		"""Change ``section`` and every schedule using it."""
