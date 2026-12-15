@@ -255,8 +255,14 @@ taken back from Revit). So every change knows which side made it:
 - **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
   **Apply** updates them now, **Review** picks which, **Later** asks again when a project is next opened
   or switched to. Nothing changes in the model without a click.
-- **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's);
-  Revit leaves those schedules alone until they're reviewed.
+- **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's).
+  Apply leaves those schedules alone; **Apply Anyway** updates them too, replacing Revit's changes.
+- **Not yet synced:** a database schedule that's in the project but was never synced there (built by an older
+  macro, or by hand under the same name) is compared with the database. If it differs, it's listed under
+  "Not yet synced" and Apply updates it. If it matches, it's just recorded.
+- **What counts as a change:** columns and their order, headers, widths, Hidden, unit formats, header groups,
+  sorting, Itemize, notes, sheet parts, the filter value and the view template. Parameter defaults that
+  don't show in a schedule (formulas, values, Group Under) don't prompt for schedules.
 - Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
   add-in just records that as the last sync.
 - **Families follow the database too (add-in):** after a Save, the prompt also lists the project's families

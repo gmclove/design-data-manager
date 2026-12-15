@@ -160,11 +160,11 @@ namespace DesignDataManager.Revit
                 return;
             }
 
-            bool canApply = check.ToApply.Count > 0 || families.Count > 0;
+            int scheduleCount = check.ToApply.Count + check.ChangedInBoth.Count;
             var changed = new List<string>();
-            if (check.ToApply.Count > 0)
+            if (scheduleCount > 0)
             {
-                changed.Add($"{check.ToApply.Count} schedule(s)");
+                changed.Add($"{scheduleCount} schedule(s)");
             }
             if (families.Count > 0)
             {
@@ -172,31 +172,41 @@ namespace DesignDataManager.Revit
             }
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = canApply ? $"Database saved: {string.Join(" and ", changed)} changed" : "Database saved",
+                MainInstruction = $"Database saved: {string.Join(" and ", changed)} changed",
                 MainContent = Describe(check, families),
-                CommonButtons = canApply ? TaskDialogCommonButtons.None : TaskDialogCommonButtons.Ok,
+                CommonButtons = TaskDialogCommonButtons.None,
             };
-            if (canApply)
+            if (check.ToApply.Count > 0 || families.Count > 0)
             {
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
-                    families.Count > 0
-                        ? "Update the schedules and replace the families in this project now."
-                        : "Update these schedules in this project now.");
+                    check.ToApply.Count == 0 ? "Replace the families in this project now."
+                    : (check.ChangedInBoth.Count > 0 ? "Update the schedules changed only in the Design Data Manager" : "Update these schedules")
+                        + (families.Count > 0 ? " and replace the families" : "") + " in this project now.");
                 if (check.ToApply.Count > 0)
                 {
                     dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review",
                         "Choose which schedules to update. Families are only replaced with Apply.");
                 }
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
             }
+            if (check.ChangedInBoth.Count > 0)
+            {
+                // Changed in Revit too (user, 2026-12-14): the database's version can still win.
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink4, "Apply Anyway",
+                    "Update every schedule listed, including those changed in Revit: Revit's changes to them are replaced.");
+            }
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
             TaskDialogResult result = dialog.Show();
             switch (result)
             {
                 case TaskDialogResult.CommandLink1:
+                case TaskDialogResult.CommandLink4:
+                    // Apply Anyway also takes the schedules changed in Revit too.
+                    List<DdmSchedule> schedules = result == TaskDialogResult.CommandLink4
+                        ? check.ToApply.Concat(check.ChangedInBoth).ToList() : check.ToApply;
                     var summary = new List<string>();
-                    if (check.ToApply.Count > 0)
+                    if (schedules.Count > 0)
                     {
-                        summary.Add(routine.ApplySaved(doc, check.ToApply));
+                        summary.Add(routine.ApplySaved(doc, schedules));
                     }
                     if (families.Count > 0 && familyData != null)
                     {
@@ -224,14 +234,21 @@ namespace DesignDataManager.Revit
                     + "differs to \"Name - OLD date\" (its placed instances stay on it) and loads a clean copy:\n" + list
                     + (families.Count > shown ? $"\n  ...and {families.Count - shown} more" : ""));
             }
-            if (check.ToApply.Count > 0)
+            List<DdmSchedule> synced = check.ToApply.Where(spec => !check.NotYetSynced.Contains(spec)).ToList();
+            if (synced.Count > 0)
             {
-                parts.Add("Changed in the Design Data Manager:\n" + ShortList(check.ToApply));
+                parts.Add("Changed in the Design Data Manager:\n" + ShortList(synced));
+            }
+            if (check.NotYetSynced.Count > 0)
+            {
+                parts.Add("Not yet synced with the database in this project (built by an older macro, or by hand), and "
+                    + "different from it:\n" + ShortList(check.NotYetSynced));
             }
             if (check.ChangedInBoth.Count > 0)
             {
-                parts.Add("Also changed in Revit since the last sync, so they're left as they are. Review them first: "
-                    + "Design Data Manager on the Design Data tab.\n" + ShortList(check.ChangedInBoth));
+                parts.Add("Also changed in Revit since the last sync. Apply leaves them as they are: review them in the "
+                    + "Design Data Manager (Design Data tab), or Apply Anyway to replace Revit's changes.\n"
+                    + ShortList(check.ChangedInBoth));
             }
             return string.Join("\n\n", parts);
         }
