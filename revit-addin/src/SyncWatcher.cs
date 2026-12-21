@@ -138,26 +138,55 @@ namespace DesignDataManager.Revit
                 _pending = false;
                 return;
             }
+            // Families whose database parameters changed since they were last applied here (user, 2026-12-14).
+            DdmFamilyData? familyData = null;
+            var families = new List<(Family Family, DdmFamilySpec Spec)>();
+            try
+            {
+                familyData = DdmFamilyData.Load(path);
+                if (familyData != null)
+                {
+                    families = FamilySync.Candidates(doc, familyData);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Text.Json.JsonException
+                || ex is KeyNotFoundException || ex is InvalidOperationException)
+            {
+                families.Clear();  // an older or unreadable file: schedules only
+            }
             _pending = false;
-            if (check.ToApply.Count == 0 && check.ChangedInBoth.Count == 0)
+            if (check.ToApply.Count == 0 && check.ChangedInBoth.Count == 0 && families.Count == 0)
             {
                 return;
             }
 
-            int changedCount = check.ToApply.Count + check.ChangedInBoth.Count;
+            int scheduleCount = check.ToApply.Count + check.ChangedInBoth.Count;
+            var changed = new List<string>();
+            if (scheduleCount > 0)
+            {
+                changed.Add($"{scheduleCount} schedule(s)");
+            }
+            if (families.Count > 0)
+            {
+                changed.Add($"{families.Count} famil{(families.Count == 1 ? "y" : "ies")}");
+            }
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = $"Database saved: {changedCount} schedule(s) changed",
-                MainContent = Describe(check),
+                MainInstruction = $"Database saved: {string.Join(" and ", changed)} changed",
+                MainContent = Describe(check, families),
                 CommonButtons = TaskDialogCommonButtons.None,
             };
-            if (check.ToApply.Count > 0)
+            if (check.ToApply.Count > 0 || families.Count > 0)
             {
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
-                    check.ChangedInBoth.Count > 0
-                        ? "Update the schedules changed only in the Design Data Manager now."
-                        : "Update these schedules in this project now.");
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review", "Choose which schedules to update.");
+                    check.ToApply.Count == 0 ? "Replace the families in this project now."
+                    : (check.ChangedInBoth.Count > 0 ? "Update the schedules changed only in the Design Data Manager" : "Update these schedules")
+                        + (families.Count > 0 ? " and replace the families" : "") + " in this project now.");
+                if (check.ToApply.Count > 0)
+                {
+                    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review",
+                        "Choose which schedules to update. Families are only replaced with Apply.");
+                }
             }
             if (check.ChangedInBoth.Count > 0)
             {
@@ -170,10 +199,20 @@ namespace DesignDataManager.Revit
             switch (result)
             {
                 case TaskDialogResult.CommandLink1:
-                    TaskDialog.Show(Title, routine.ApplySaved(doc, check.ToApply));
-                    break;
                 case TaskDialogResult.CommandLink4:
-                    TaskDialog.Show(Title, routine.ApplySaved(doc, check.ToApply.Concat(check.ChangedInBoth).ToList()));
+                    // Apply Anyway also takes the schedules changed in Revit too.
+                    List<DdmSchedule> schedules = result == TaskDialogResult.CommandLink4
+                        ? check.ToApply.Concat(check.ChangedInBoth).ToList() : check.ToApply;
+                    var summary = new List<string>();
+                    if (schedules.Count > 0)
+                    {
+                        summary.Add(routine.ApplySaved(doc, schedules));
+                    }
+                    if (families.Count > 0 && familyData != null)
+                    {
+                        summary.Add(FamilySync.Apply(doc, families, familyData));
+                    }
+                    TaskDialog.Show(Title, string.Join("\n\n", summary.Where(text => text.Length > 0)));
                     break;
                 case TaskDialogResult.CommandLink2:
                     routine.CreateSchedules(doc, application.MainWindowHandle, check.ToApply.Select(spec => spec.Name));
@@ -184,9 +223,17 @@ namespace DesignDataManager.Revit
             }
         }
 
-        private static string Describe(DdmSavedCheck check)
+        private static string Describe(DdmSavedCheck check, List<(Family Family, DdmFamilySpec Spec)> families)
         {
             var parts = new List<string>();
+            if (families.Count > 0)
+            {
+                const int shown = 12;
+                string list = string.Join("\n", families.Take(shown).Select(pair => "  " + pair.Family.Name));
+                parts.Add("Families whose parameters changed in the Design Data Manager. Apply renames each one that "
+                    + "differs to \"Name - OLD date\" (its placed instances stay on it) and loads a clean copy:\n" + list
+                    + (families.Count > shown ? $"\n  ...and {families.Count - shown} more" : ""));
+            }
             List<DdmSchedule> synced = check.ToApply.Where(spec => !check.NotYetSynced.Contains(spec)).ToList();
             if (synced.Count > 0)
             {

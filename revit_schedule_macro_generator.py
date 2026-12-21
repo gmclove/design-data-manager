@@ -35,6 +35,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config.app_paths import BUNDLE_DIR
+from config.revit_property_pallet_definitions import REVIT_GROUP_TYPE_IDS
 from config.revit_unit_format_definitions import get_format_options_definition
 from revit_parameter_manager import COMMON_PARAM_NAMES, LINKER_PARAMETER, SCHEDULE_FILTER_PARAM
 
@@ -245,15 +246,53 @@ def linker_data(catalog):
     }
 
 
-def generate_schedule_data(catalog, source_name="the database", saved_at=None):
+def generate_schedule_data(catalog, source_name="the database", saved_at=None, shared_parameter_file=""):
     """The schedules file the Revit add-in builds from, as a dict (written as JSON by Save):
-    ``{"version", "source", "saved_at", "notes", "schedules": [<schedule_specs spec>], "linker"}``.
-    ``linker`` (see ``linker_data``) is optional: older add-ins ignore it."""
+    ``{"version", "source", "saved_at", "notes", "schedules": [<schedule_specs spec>], "linker",
+    "family_parameters"}``. ``linker`` (see ``linker_data``) and ``family_parameters`` (see
+    ``family_parameter_data``) are optional: older add-ins ignore them."""
     specs, notes = schedule_specs(catalog)
     if saved_at is None:
         saved_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     return {"version": SCHEDULE_DATA_VERSION, "source": source_name, "saved_at": saved_at,
-            "notes": notes, "schedules": specs, "linker": linker_data(catalog)}
+            "notes": notes, "schedules": specs, "linker": linker_data(catalog),
+            "family_parameters": family_parameter_data(catalog, shared_parameter_file)}
+
+
+def family_parameter_data(catalog, shared_parameter_file=""):
+    """What the add-in needs to bring families in a project in line with the database (user, 2026-12-14):
+    the shared parameter file Save writes, and for each family its parameters as the family itself should
+    have them, after its own overrides::
+
+        {"shared_parameter_file": path,
+         "families": [{"name", "parameters": [{"name", "guid", "group", "instance", "value", "formula"}]}]}
+
+    ``group`` is the Revit GroupTypeId property name (``""`` for Other). ``formula`` is ``""`` for none, and
+    ``value`` is ``""`` for none or when a formula sets it. Families and parameters are sorted, so the
+    add-in can compare a family's entry with the one it last applied, as text."""
+    families = []
+    for fam in sorted(catalog.families, key=lambda fam: fam.name):
+        parameters = []
+        for param in sorted(fam.resolved_params(), key=lambda param: param.name):
+            if getattr(param, "is_combined", False):
+                continue
+            # The catalog's parameter holds the GUID the shared parameter file has. One the catalog doesn't
+            # have (a common IPS_GROUP_* template in a database without it) isn't in that file: left out.
+            source = catalog.get_param(param.name)
+            if source is None:
+                continue
+            formula = (param.formula or "").strip()
+            value = "" if formula or param.value is None else str(param.value)
+            parameters.append({
+                "name": param.name,
+                "guid": source.guid or "",
+                "group": REVIT_GROUP_TYPE_IDS.get((param.group_under or "").strip(), ""),
+                "instance": bool(param.instance_param),
+                "value": value,
+                "formula": formula,
+            })
+        families.append({"name": fam.name, "parameters": parameters})
+    return {"shared_parameter_file": str(shared_parameter_file or ""), "families": families}
 
 
 # Shape of the files ExportScheduleWidths writes (read by revit_widths and revit_schedule_import):

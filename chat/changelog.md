@@ -2,6 +2,25 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+<<<<<<< HEAD
+## 2026-12-14: Families follow the database on Apply (branch family-sync)
+- User: after a Save, Apply also brings the project's families in line with DDM's parameters. George's
+  decisions:
+  - a family that differs is renamed "Name - OLD date" and keeps its instances;
+  - a clean copy with exactly DDM's parameters is loaded under the DDM name;
+  - moving instances over is manual for now;
+  - extra parameters are removed from the copy;
+  - GUID changes aren't swapped yet;
+  - families are compared with DDM.
+- Python: `family_parameter_data` adds `family_parameters` to the schedules file: the shared parameter file,
+  and per family each parameter's GUID, Group (GroupTypeId name), Instance, Value and Formula.
+- Add-in: `FamilySync.cs`. `Candidates` uses the entry last applied, stored on each Family element.
+  `Apply` uses EditFamily, compares, and updates in the family document (AddParameter from the shared file,
+  MakeInstance/MakeType, SetGroupTypeId, SetFormula, values per type, RemoveParameter for extras). It then
+  saves to a temp .rfa, renames the old family and loads the copy. `SyncWatcher` lists the families and
+  applies them.
+- Not compiled or run in Revit yet (Linux). Build the add-in on Windows and try it in a copy of a project.
+=======
 ## 2026-12-14: More saves reach Apply in Revit
 - User: many changes never offered Apply. Three fixes in the add-in's after-save check:
   - Schedules in the project with no sync record (built by an older macro, or by hand) were skipped. Now
@@ -12,6 +31,7 @@ Newest first. One entry per piece of work; link commits where useful.
   - Schedules changed on both sides had only OK. **Apply Anyway** (CommandLink4) now applies them too,
     replacing Revit's changes.
 - Not compiled or run in Revit yet.
+>>>>>>> dev
 
 ## 2026-12-14: Grouping section columns in the Builder can update the section
 - User: Group Selected Headers in the Schedule Builder over columns all in one section now asks This Schedule

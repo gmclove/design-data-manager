@@ -385,12 +385,14 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
 
 
 def test_the_schedules_file_for_the_addin_holds_the_macros_specs():
+    from revit_schedule_macro_generator import family_parameter_data
     catalog = make_catalog()
     data = generate_schedule_data(catalog, "db.ddm.json", saved_at="2026-11-09 12:00")
     specs, notes = schedule_specs(catalog)
     assert data == {"version": 1, "source": "db.ddm.json", "saved_at": "2026-11-09 12:00",
                     "notes": notes, "schedules": specs,
-                    "linker": {"parameter": "IPS_LINKER_ID", "guid": "", "families": {}}}
+                    "linker": {"parameter": "IPS_LINKER_ID", "guid": "", "families": {}},
+                    "family_parameters": family_parameter_data(catalog)}
     json.dumps(data)  # it's plain JSON
 
 
@@ -483,3 +485,34 @@ def test_the_macro_says_which_data_and_build_it_used():
     assert "DataLabel = $\"Built from {from}\"" in source
     assert "/*GENERATED_AT*/" not in source
     assert ". Macro generated 20" in source
+
+
+def test_the_schedules_file_lists_each_familys_parameters_for_the_add_in():
+    """User, 2026-12-14: Apply after a save brings the project's families in line with the database."""
+    from revit_parameter_manager import NO_FORMULA
+    from revit_schedule_macro_generator import family_parameter_data, generate_schedule_data
+    catalog = Catalog()
+    catalog.add_param("Flow", "Number", group_under="Mechanical - Flow", value="12")
+    catalog.add_param("Rows", "Integer", formula="2 + 2", instance_param=False)
+    catalog.add_family("AHU", ["Flow", "Rows"])
+    catalog.add_family("FCU", ["Rows"])
+    catalog.apply_override(("FCU", None), "Rows", formula=NO_FORMULA, value="3")
+
+    data = family_parameter_data(catalog, "C:/db/database.txt")
+    assert data["shared_parameter_file"] == "C:/db/database.txt"
+    ahu = next(family for family in data["families"] if family["name"] == "AHU")
+    flow = next(p for p in ahu["parameters"] if p["name"] == "Flow")
+    rows = next(p for p in ahu["parameters"] if p["name"] == "Rows")
+    assert flow == {"name": "Flow", "guid": catalog.get_param("Flow").guid, "group": "MechanicalAirflow",
+                    "instance": True, "value": "12", "formula": ""}
+    assert (rows["formula"], rows["value"], rows["instance"]) == ("2 + 2", "", False)
+    fcu = next(family for family in data["families"] if family["name"] == "FCU")
+    assert next(p for p in fcu["parameters"] if p["name"] == "Rows")[ "formula"] == ""  # No Formula
+    assert next(p for p in fcu["parameters"] if p["name"] == "Rows")["value"] == "3"
+    # A common IPS_GROUP_* parameter the catalog doesn't have isn't in the shared parameter file: left out.
+    assert "IPS_GROUP_Schedule_Name" not in [p["name"] for p in ahu["parameters"]]
+    catalog.add_param("IPS_GROUP_Schedule_Name", "Text")
+    ahu = next(f for f in family_parameter_data(catalog)["families"] if f["name"] == "AHU")
+    common = next(p for p in ahu["parameters"] if p["name"] == "IPS_GROUP_Schedule_Name")
+    assert common["guid"] == catalog.get_param("IPS_GROUP_Schedule_Name").guid
+    assert generate_schedule_data(catalog, shared_parameter_file="x.txt")["family_parameters"] == family_parameter_data(catalog, "x.txt")

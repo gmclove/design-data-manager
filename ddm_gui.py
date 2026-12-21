@@ -741,7 +741,10 @@ class DDMGUI(
         """The schedules file the Revit add-in builds from, next to the save."""
         try:
             output_path = get_database_output_paths(self.checkpoint_path)["schedule_data"]
-            data = generate_schedule_data(self.catalog, Path(self.checkpoint_path).name)
+            data = generate_schedule_data(
+                self.catalog, Path(self.checkpoint_path).name,
+                shared_parameter_file=Path(get_database_output_paths(self.checkpoint_path)["shared_parameters"]).resolve(),
+            )
             output_path.parent.mkdir(parents=True, exist_ok=True)
             # Through a temporary file, so the add-in never reads a half-written one.
             temporary = output_path.with_name(output_path.name + ".tmp")
