@@ -1,0 +1,127 @@
+"""Sync From Revit (user, 2026-12-21): one window for everything that comes back from Revit.
+
+The add-in's Design Data Manager button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a
+Revit project: the database's schedules as they are there, and the project's other schedules. The latest
+send is ``<database>.revit-sync.json``, and each project keeps its own copy in the ``revit-sync`` folder. This
+window sorts them into three tabs:
+
+- **Changes:** edits made in Revit to the database's schedules, to accept or leave (the latest send).
+- **New Schedules:** the project's own schedules, to import as database schedules (every project's copy).
+- **Column Widths:** each parameter's typical width across those schedules (every project's copy).
+"""
+
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+
+from config.app_paths import get_revit_snapshots_folder, get_revit_sync_path
+from ddm_windows import owned
+from revit_sync import SyncFileError, read_sync_file, schedule_differences
+from revit_widths import load_project_snapshots
+
+SYNC_TITLE = "Sync From Revit"
+SYNC_TABS = ("changes", "new", "widths")
+
+
+class SyncFromRevitWindows:
+    """Mixin for ``DDMGUI``: the Sync From Revit window."""
+
+    def _revit_window(self, title, container=None):
+        """Where a Revit window builds: ``(window, close, in_tab)``. Without ``container``, a window of its own;
+        with one, that frame (a Sync From Revit tab), and closing closes Sync From Revit."""
+        if container is not None:
+            return container, container.winfo_toplevel().destroy, True
+        parent = getattr(self, "root", None)
+        window = tk.Toplevel(parent)
+        window.title(title)
+        if parent is not None:
+            owned(window, parent)
+        return window, window.destroy, False
+
+    def open_sync_from_revit(self, tab="changes"):
+        """The Sync From Revit window, on ``tab`` ("changes", "new" or "widths")."""
+        parent = getattr(self, "root", None)
+        window = tk.Toplevel(parent)
+        window.title(SYNC_TITLE)
+        if parent is not None:
+            owned(window, parent)
+        window.geometry("1250x740")
+
+        latest_path = Path(get_revit_sync_path(self.checkpoint_path))
+        folder = Path(get_revit_snapshots_folder(Path(self.checkpoint_path).resolve()))
+        exports, problems = load_project_snapshots(folder) if folder.is_dir() else ([], [])
+        latest = None
+        latest_error = None
+        if latest_path.exists():
+            try:
+                latest = read_sync_file(latest_path)
+            except SyncFileError as exc:
+                latest_error = str(exc)
+
+        heading = ttk.Frame(window)
+        heading.pack(fill="x", padx=12, pady=(10, 4))
+        ttk.Label(heading, text=SYNC_TITLE, style="Title.TLabel").pack(anchor="w")
+        projects = sorted({data.get("project") or path.stem for path, data in exports})
+        if latest is not None:
+            summary = f"Latest from Revit: {latest.get('project', 'a project')}, sent {latest.get('sent_at', '')}"
+        else:
+            summary = "Nothing sent from Revit yet"
+        summary += f". Projects sent: {len(projects)}" + (f" ({', '.join(projects)})" if projects else "") + "."
+        ttk.Label(heading, text=summary, wraplength=1200, justify="left").pack(anchor="w", pady=(2, 0))
+        if problems:
+            ttk.Label(heading, foreground="#b45309", wraplength=1200, justify="left",
+                      text="Couldn't read: " + "; ".join(f"{path.name} ({error})" for path, error in problems)).pack(
+                anchor="w", pady=(2, 0))
+
+        bottom = ttk.Frame(window)
+        bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 10))
+        if hasattr(self, "add_undo_controls"):
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, SYNC_TITLE)).pack(side="left")
+        ttk.Button(bottom, text="Close", command=window.destroy).pack(side="right")
+        window.bind("<Escape>", lambda _event: window.destroy())
+
+        notebook = ttk.Notebook(window)
+        notebook.pack(fill="both", expand=True, padx=12, pady=(4, 0))
+        tabs = {}
+        how_to_send = ("In Revit, click Design Data Manager on the Design Data tab (or run the SendSchedulesToDatabase "
+                       "macro). It sends the project's schedules here.")
+
+        def message(frame, text):
+            ttk.Label(frame, text=text, wraplength=1100, justify="left").pack(anchor="w", padx=12, pady=12)
+
+        # Changes: the latest send.
+        frame = ttk.Frame(notebook)
+        notebook.add(frame, text="Changes")
+        tabs["changes"] = frame
+        if latest is None:
+            message(frame, (f"Couldn't read {latest_path}:\n{latest_error}" if latest_error
+                            else f"Nothing has been sent from Revit yet. {how_to_send}"))
+        else:
+            try:
+                differences = schedule_differences(self.catalog, latest)
+            except (KeyError, TypeError) as exc:
+                differences = None
+                message(frame, f"Couldn't read {latest_path}:\n{exc}")
+            if differences is not None and not differences:
+                message(frame, f"The database's schedules in {latest.get('project', 'the project')} match the database.")
+            elif differences:
+                self._build_revit_changes_window(latest, differences, container=frame)
+
+        # New Schedules and Column Widths: every project's copy.
+        for key, text, build in (
+            ("new", "New Schedules", self._schedule_import_window),
+            ("widths", "Column Widths", self._width_review_window),
+        ):
+            frame = ttk.Frame(notebook)
+            notebook.add(frame, text=text)
+            tabs[key] = frame
+            if exports:
+                build(exports, folder, container=frame)
+            else:
+                message(frame, f"No project has been sent from Revit yet (looked in {folder}). {how_to_send}")
+
+        notebook.select(tabs.get(tab, tabs["changes"]))
+        window.lift()
+        # For tests.
+        window.notebook, window.tabs = notebook, tabs
+        return window

@@ -186,9 +186,9 @@ def schedule_specs(catalog):
 
 
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,
-                                   widths_folder="", sync_path="", schedule_data_path="") -> str:
+                                   sync_path="", schedule_data_path="") -> str:
     """The C# source of the ``CreateSchedulesFromDatabase`` macro for ``catalog``,
-    in ``namespace`` (the macro module's). ``ExportScheduleWidths`` writes to ``widths_folder``.
+    in ``namespace`` (the macro module's). ``SendSchedulesToDatabase`` writes to ``sync_path``.
 
     The macro carries the same schedules data Save writes for the add-in
     (``generate_schedule_data``), as JSON text, and reads it with the add-in's own reader
@@ -205,7 +205,6 @@ def generate_schedule_macro_source(catalog, source_name="the database", namespac
         _macro_template()
         .replace("/*SOURCE*/", source_name.replace("\n", " "))
         .replace("/*NAMESPACE*/", namespace)
-        .replace("/*WIDTHS_FOLDER*/", _csharp_string(widths_folder))
         .replace("/*SYNC_PATH*/", _csharp_string(sync_path))
         .replace("/*SCHEDULE_DATA_PATH*/", _csharp_string(str(schedule_data_path or "")))
         .replace("/*GENERATED_AT*/", datetime.now().strftime("%Y-%m-%d %H:%M"))
@@ -256,12 +255,15 @@ def generate_schedule_data(catalog, source_name="the database", saved_at=None):
             "notes": notes, "schedules": specs, "linker": linker_data(catalog)}
 
 
-# Shape of the files ExportScheduleWidths writes (read by revit_widths and revit_schedule_import):
-# {"version", "project", "exported_at", "skipped_database_schedules",
-#  "schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
-#                 "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}]}]}
-# Version 1 files have only name, category and columns, without format_options.
-WIDTHS_EXPORT_VERSION = 2
+# A project snapshot (the add-in's Design Data Manager button, or the SendSchedulesToDatabase macro), read by
+# revit_sync (the database's schedules) and revit_project_schedules (the project's other schedules):
+# {"version", "project", "sent_at", "sent_by", "review", "schedules": [<the database's, per role>], "unlinked",
+#  "schedule_name_values", "synced",
+#  "other_schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
+#                       "filter_value", "view_template",
+#                       "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}],
+#                       "header_groups"}]}
+# The latest send is <database>.revit-sync.json; each project's own copy is revit-sync/<project>.json.
 
 
 # Header line that marks a file as generated, so an older copy can be found and replaced.
@@ -319,7 +321,7 @@ def _macro_template():
     return (
         GENERATED_HEADER + """ from /*SOURCE*/. Saving the database rewrites this file;
 // don't edit it by hand. Build its macro module in the Macro Manager, then run
-// CreateSchedulesFromDatabase (or SendSchedulesToDatabase, ExportScheduleWidths). The routine itself is the Revit add-in's
+// CreateSchedulesFromDatabase (or SendSchedulesToDatabase). The routine itself is the Revit add-in's
 // (revit-addin/Shared in the Design Data Manager), copied in below.
 """ + "\n".join(usings) + """
 
@@ -365,8 +367,6 @@ namespace /*NAMESPACE*/
             };
         }
 
-        // Where ExportScheduleWidths writes, one file per project, for the Design Data Manager to read.
-        private const string DdmWidthsFolder = /*WIDTHS_FOLDER*/;
         // Where SendSchedulesToDatabase writes, for the Design Data Manager's Review Revit Changes.
         private const string DdmSyncPath = /*SYNC_PATH*/;
 
@@ -382,17 +382,9 @@ namespace /*NAMESPACE*/
         }
 
         /// <summary>
-        /// Write the column widths of this project's schedules to a file, so the Design Data
-        /// Manager can find each parameter's typical width. Changes nothing in Revit.
-        /// </summary>
-        public void ExportScheduleWidths()
-        {
-            DdmRoutine().ExportScheduleWidths(ActiveUIDocument?.Document, DdmWidthsFolder);
-        }
-
-        /// <summary>
-        /// Write what this project's schedules look like to a file, so the Design Data Manager can
-        /// show how they differ from the database (Review Revit Changes). Changes nothing in Revit.
+        /// Send this project's schedules to the Design Data Manager (Sync From Revit): the database's
+        /// schedules, to review changes, and the project's other schedules, to import and to learn typical
+        /// column widths. Changes nothing in Revit. The add-in's Design Data Manager button does the same.
         /// </summary>
         public void SendSchedulesToDatabase()
         {

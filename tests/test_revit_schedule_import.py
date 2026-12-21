@@ -89,7 +89,6 @@ def test_an_older_export_still_imports_its_columns(catalog):
     old = [(None, {"version": 1, "project": "Old", "schedules": [{
         "name": "S", "category": "", "columns": [{"parameter": "Tag", "heading": "", "width_feet": 2 / 12}]}]})]
     [candidate] = schedule_candidates(catalog, old)
-    assert "older macro" in " ".join(candidate["notes"])
     schedule = import_schedule(catalog, candidate)
     assert [param.name for param in schedule.params] == ["Tag"] and schedule.fams == []
     assert schedule.grid_column_width_overrides == {"Tag": 2.0} and schedule.itemize
@@ -178,3 +177,14 @@ def test_header_groups_from_revit_leave_section_groups(catalog):
     assert [caption for caption, _reason in skipped] == ["ELEC", "ACROSS"]
     apply_header_groups(schedule, groups)
     assert sorted(g["caption"] for g in schedule.header_groups) == ["ELEC", "FAN"]
+
+
+def test_import_uses_revits_own_filter_value_and_view_template(catalog):
+    """Sync From Revit sends each schedule's "IPS_GROUP_Schedule_Name equals" value and view template (2026-12-21)."""
+    [candidate] = schedule_candidates(catalog, fan_schedule(
+        catalog, schedule_name_values=["FANS", "PUMPS"], filter_value="FAN SCHEDULE", view_template="IPS_Standard"))
+    assert candidate["filter_value"] == "FAN SCHEDULE"
+    assert not any("different IPS_GROUP_Schedule_Name values" in note for note in candidate["notes"])
+    schedule = import_schedule(catalog, candidate, name="Fans")
+    assert schedule.filter_value == "FAN SCHEDULE"
+    assert schedule.view_template == "IPS_Standard"

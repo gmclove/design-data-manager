@@ -80,7 +80,15 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [x] Workbook mistakes corrected on import (`chat/workbook-fixes.md`).
 - [x] Macro install/build works on any machine (user picks their module; .NET retarget).
 
-## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11: future)
+## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11; started 2026-12-21, branch `revit-sync`)
+- [x] Phase 1: one snapshot from the Design Data Manager button (database schedules + the project's other
+      schedules, filters, view template), per project in `revit-sync/`; ExportScheduleWidths removed; faster.
+- [x] Phase 2-3: one Sync From Revit window (Changes, New Schedules, Column Widths) reading the snapshots.
+- [ ] Build and try in Revit on Windows; check the send `timing` in a big project.
+- [ ] Next gaps: show filter and view template changes in Changes; formula/count columns; combined-column parts;
+      sheet part details; per-column totals; schedule notes on import.
+- [ ] Later (user): families' parameters and Linker elements in the same snapshot.
+
 Streamline Revit import and export at some point: bring every data transfer under one "sync" workflow, instead of
 today's separate paths:
 - the schedules file and the macro (DDM to Revit);

@@ -30,7 +30,7 @@ from config.app_paths import (
     STARTER_DATABASE_PATH,
     get_database_output_paths,
     get_revit_sync_path,
-    get_revit_widths_folder,
+    get_revit_snapshots_folder,
 )
 
 from ddm_tables import (
@@ -56,6 +56,7 @@ from ddm_dropdown import SearchableCombobox
 from ddm_formula import FormulaBuilderWindows
 from ddm_history import History
 from ddm_revit_sync import RevitSyncWindows
+from ddm_sync_window import SyncFromRevitWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
 from ddm_linker import LinkerWindows
@@ -164,7 +165,7 @@ OVERRIDE_RULES = (
 class DDMGUI(
     SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows, SheetPartsWindows, ScheduleBuilderWindows,
     LinkerWindows,
-    RevitSyncWindows, ScheduleNotesWindows,
+    RevitSyncWindows, SyncFromRevitWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
 
@@ -308,7 +309,7 @@ class DDMGUI(
             toolbar, text="Install Revit Add-in...", command=self.install_revit_addin, style="Action.TButton",
         ).pack(side="left", padx=(8, 0))
         ttk.Button(
-            toolbar, text="Review Revit Changes...", command=self.open_revit_changes, style="Action.TButton",
+            toolbar, text="Sync From Revit...", command=self.open_sync_from_revit, style="Action.TButton",
         ).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Create GitHub Ticket", command=self.open_new_ticket).pack(side="right")
         ttk.Button(toolbar, text="Check for Updates...", command=self.check_for_updates).pack(side="right", padx=(0, 8))
@@ -390,7 +391,6 @@ class DDMGUI(
             output_path = get_database_output_paths(self.checkpoint_path)["macro"]
             source = generate_schedule_macro_source(
                 self.catalog, Path(self.checkpoint_path).name,
-                widths_folder=get_revit_widths_folder(Path(self.checkpoint_path).resolve()),
                 sync_path=get_revit_sync_path(Path(self.checkpoint_path).resolve()),
                 schedule_data_path=Path(get_database_output_paths(self.checkpoint_path)["schedule_data"]).resolve(),
                 **({"namespace": module.namespace} if module else {}),
@@ -1011,7 +1011,7 @@ class DDMGUI(
             self._copy_param_button.state(["disabled"])
             ttk.Button(bar, text="Delete Parameters...", command=self._delete_selected_params).pack(
                 side="right", padx=(0, 6))
-            ttk.Button(bar, text="Column Widths From Revit...", command=self.open_width_review).pack(
+            ttk.Button(bar, text="Column Widths From Revit...", command=lambda: self.open_sync_from_revit("widths")).pack(
                 side="right", padx=(0, 6))
         elif table_name == "families":
             ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(side="right")
@@ -1025,7 +1025,7 @@ class DDMGUI(
             ttk.Button(bar, text="Duplicate Schedule...", command=self._duplicate_selected_schedule).pack(side="right")
             ttk.Button(bar, text="Delete Schedules...", command=self._delete_selected_schedules).pack(
                 side="right", padx=(0, 6))
-            ttk.Button(bar, text="Import From Revit...", command=self.open_schedule_import).pack(
+            ttk.Button(bar, text="Import From Revit...", command=lambda: self.open_sync_from_revit("new")).pack(
                 side="right", padx=(0, 6))
         self._search_vars[table_name] = search_var
         self._search_counts[table_name] = count

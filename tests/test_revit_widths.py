@@ -5,7 +5,7 @@ import json
 import pytest
 
 from revit_parameter_manager import Catalog
-from revit_widths import apply_typical_widths, load_width_exports, snap_width, typical_widths
+from revit_widths import apply_typical_widths, load_project_snapshots, snap_width, typical_widths
 
 
 def column(parameter, inches, guid=None, hidden=False):
@@ -86,12 +86,18 @@ def test_applying_a_width_clears_only_the_overrides_it_makes_redundant(catalog):
     assert summary == {"parameters": ["Airflow"], "overrides_cleared": 1, "schedules_changed": ["Third"]}
 
 
-def test_exports_are_read_from_the_folder_and_bad_files_reported(tmp_path):
-    (tmp_path / "A.widths.json").write_text(json.dumps(export("A")), encoding="utf-8")
-    (tmp_path / "B.widths.json").write_text("{not json", encoding="utf-8")
+def test_project_snapshots_are_read_from_the_folder_and_bad_files_reported(tmp_path):
+    """Sync From Revit keeps one snapshot per project; its other_schedules are what widths and import read."""
+    snapshot = {"version": 1, "project": "A", "sent_at": "2026-12-21 10:00", "schedules": [],
+                "other_schedules": export("A")["schedules"], "schedule_name_values": []}
+    (tmp_path / "A.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    (tmp_path / "B.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "Old.json").write_text(json.dumps(export("Old")), encoding="utf-8")  # an old widths export
     (tmp_path / "notes.txt").write_text("ignored", encoding="utf-8")
 
-    exports, problems = load_width_exports(tmp_path)
+    exports, problems = load_project_snapshots(tmp_path)
 
     assert [data["project"] for _path, data in exports] == ["A"]
-    assert [path.name for path, _error in problems] == ["B.widths.json"]
+    assert exports[0][1]["schedules"] == snapshot["other_schedules"]
+    assert exports[0][1]["exported_at"] == "2026-12-21 10:00"
+    assert sorted(path.name for path, _error in problems) == ["B.json", "Old.json"]

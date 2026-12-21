@@ -197,7 +197,7 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     gui = make_test_gui()
     gui.checkpoint_path = tmp_path / "database.ddm.json"
     opened = []
-    monkeypatch.setattr(gui, "open_revit_changes", lambda: opened.append(True))
+    monkeypatch.setattr(gui, "open_sync_from_revit", lambda tab="changes": opened.append(tab == "changes"))
     root_calls = []
 
     class Root:
@@ -232,3 +232,36 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     assert gui.check_revit_review_request() is True
     assert len(opened) == 2
     assert root_calls == ["deiconify", "lift", "focus_force"] * 2
+
+
+def test_sync_from_revit_opens_one_window_with_three_tabs(tmp_path):
+    """User, 2026-12-21: Changes, New Schedules and Column Widths in one window, from the same snapshots."""
+    import tkinter as tk
+    from test_ddm_gui import make_test_gui
+    gui = make_test_gui()
+    gui.checkpoint_path = tmp_path / "database.ddm.json"
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    try:
+        window = gui.open_sync_from_revit("widths")
+        assert set(window.tabs) == {"changes", "new", "widths"}
+        assert window.notebook.select() == str(window.tabs["widths"])
+        texts = [w.cget("text") for w in window.tabs["changes"].winfo_children() if isinstance(w, ttk.Label)]
+        assert any("Nothing has been sent from Revit yet" in text for text in texts)
+        window.destroy()
+
+        folder = tmp_path / "revit-sync"
+        folder.mkdir()
+        param = gui.catalog.params[0]
+        (folder / "Project.json").write_text(json.dumps({
+            "version": 1, "project": "Project", "sent_at": "2026-12-21 09:00", "schedules": [],
+            "other_schedules": [{"name": "Theirs", "category": "", "columns": [
+                {"parameter": param.name, "heading": "", "width_feet": 0.5 / 12, "hidden": False}]}],
+        }), encoding="utf-8")
+        window = gui.open_sync_from_revit("new")
+        tab = window.tabs["new"]
+        assert tab.tree.get_children()  # the import table filled the tab
+        assert window.tabs["widths"].rows  # and the widths review too
+    finally:
+        root.destroy()

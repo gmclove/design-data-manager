@@ -75,10 +75,10 @@ def get_database_output_paths(database_path):
     }
 
 
-def get_revit_widths_folder(database_path):
-    """Where the macro's ExportScheduleWidths writes, one file per Revit project: a ``revit-widths``
-    folder next to the database. Revit writes these files, so they aren't Save outputs."""
-    return Path(database_path).parent / "revit-widths"
+def get_revit_snapshots_folder(database_path):
+    """Where Sync From Revit keeps one snapshot per Revit project: a ``revit-sync`` folder next to the
+    database (user, 2026-12-21). Revit writes these files, so they aren't Save outputs."""
+    return Path(database_path).parent / "revit-sync"
 
 def get_revit_sync_path(database_path):
     """Where the add-in (or the SendSchedulesToDatabase macro) writes a snapshot of a Revit project's

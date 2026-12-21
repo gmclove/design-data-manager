@@ -18,7 +18,6 @@ from revit_schedule_macro_generator import (
     SCHEDULE_DATA_VERSION,
     SHARED_SOURCE_DIR,
     TRACKING_SCHEMA_GUID,
-    WIDTHS_EXPORT_VERSION,
     WORKING_SUFFIX,
     embedded_schedule_data,
     generate_schedule_data,
@@ -295,12 +294,12 @@ def test_schedules_revit_cant_name_or_that_clash_are_left_out_with_a_note():
     assert embedded_schedule_data(generate_schedule_macro_source(catalog))["notes"] == notes
 
 
-def test_the_macro_exports_schedule_widths_to_the_folder_it_is_given():
-    source = generate_schedule_macro_source(make_catalog(), widths_folder=r"C:\data\revit-widths")
-    assert "public void ExportScheduleWidths()" in source
-    assert 'private const string DdmWidthsFolder = "C:\\\\data\\\\revit-widths";' in source
-    # Without a folder the macro says to save the database first.
-    assert 'private const string DdmWidthsFolder = "";' in generate_schedule_macro_source(make_catalog())
+def test_the_macro_sends_to_the_sync_path_and_has_no_widths_export():
+    """Sync From Revit replaced ExportScheduleWidths (user, 2026-12-21)."""
+    source = generate_schedule_macro_source(make_catalog(), sync_path=r"C:\data\database.revit-sync.json")
+    assert "public void SendSchedulesToDatabase()" in source
+    assert 'private const string DdmSyncPath = "C:\\\\data\\\\database.revit-sync.json";' in source
+    assert "void ExportScheduleWidths" not in source and "DdmWidthsFolder" not in source
 
 
 def test_install_replaces_older_generated_macros_and_leaves_other_files(tmp_path):
@@ -360,7 +359,7 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
     status = schedule.status
     schedule.add_columns(["TAG"])
     assert schedule.status == status, "adding the combined column changes nothing else"
-    source = generate_schedule_macro_source(demo, namespace="GLoveMacros", widths_folder=r'C:\DDM "data"\revit-widths')
+    source = generate_schedule_macro_source(demo, namespace="GLoveMacros", sync_path=r'C:\DDM "data"\database.revit-sync.json')
     assert embedded_schedule_data(source) == generate_schedule_data(demo, "the database", saved_at="")
     (tmp_path / "Generated.cs").write_text(source, encoding="utf-8")
     (tmp_path / "ThisApplication.cs").write_text(MACRO_ENTRY_POINT, encoding="utf-8")
@@ -402,7 +401,6 @@ def test_the_shared_csharp_matches_the_python_constants():
     assert f'DdmModelPrefix = "{MODEL_PREFIX}";' in routine
     assert f'DdmWorkingSuffix = "{WORKING_SUFFIX}";' in routine
     assert f'new Guid("{TRACKING_SCHEMA_GUID}")' in routine
-    assert f"DdmWidthsVersion = {WIDTHS_EXPORT_VERSION};" in routine
     assert f"public const int Version = {SCHEDULE_DATA_VERSION};" in data
 
 
@@ -470,7 +468,7 @@ def test_the_macro_reads_the_latest_schedules_file_when_it_runs():
     assert 'DdmScheduleDataPath = "C:\\\\Users\\\\me\\\\Dropbox\\\\IPS\\\\ddm-data\\\\database.schedules.json";' in source
     assert "DdmScheduleData.Load(DdmScheduleDataPath)" in source
     assert "new DdmScheduleRoutine(DdmSchedules" not in source
-    assert source.count("DdmRoutine().") == 3
+    assert source.count("DdmRoutine().") == 2  # CreateSchedulesFromDatabase, SendSchedulesToDatabase
     # Without a path, only the data built in.
     assert 'DdmScheduleDataPath = "";' in generate_schedule_macro_source(Catalog())
 

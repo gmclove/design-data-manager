@@ -2,6 +2,30 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-21: Sync From Revit (branch revit-sync)
+- User: the ExportScheduleWidths route isn't how Revit -> DDM should work; build the one sync from plan.md.
+  George's decisions:
+  - the Design Data Manager button sends the snapshot;
+  - first version: the database's schedules and the project's other schedules (families and Linker later);
+  - one Sync From Revit window;
+  - remove ExportScheduleWidths and revit-widths.
+- Add-in (`SendSchedules`):
+  - the snapshot adds `other_schedules`, each with full detail: category, families, filters, `filter_value`,
+    `view_template`, columns, sorting and header groups. The database's schedules add `filters`,
+    `filter_value` and `view_template`.
+  - It's written as the latest send and as `revit-sync/<project>.json`.
+  - `ExportScheduleWidths` is removed (routine, macro command, `DdmWidthsVersion`).
+- Speed (user: the widths export was very slow): one `DdmElementIndex` per send. Each element's family and
+  schedule-name value is worked out once, by the shared parameter's GUID, instead of by name for every
+  schedule that lists it. The send records `timing` (ms per step), and its message gives the total.
+- DDM:
+  - `ddm_sync_window.py` has tabs Changes / New Schedules / Column Widths. The three windows build into a tab
+    (`_revit_window`, `container=`).
+  - `revit_widths.load_project_snapshots` reads `revit-sync/*.json` (`get_revit_snapshots_folder`).
+  - Import uses Revit's own filter value and view template.
+  - The toolbar button is now Sync From Revit...; the tab buttons open it on their tab.
+- Not compiled or run in Revit yet.
+
 ## 2026-12-14: More saves reach Apply in Revit
 - User: many changes never offered Apply. Three fixes in the add-in's after-save check:
   - Schedules in the project with no sync record (built by an older macro, or by hand) were skipped. Now

@@ -52,14 +52,12 @@ class RevitSyncWindows:
 
         return self._build_revit_changes_window(data, differences)
 
-    def _build_revit_changes_window(self, data, differences):
-        """Review changes in a virtualized table, adding rows in batches to keep Tk responsive."""
-        root = getattr(self, "root", None)
-        window = tk.Toplevel(root)
-        if root is not None:
-            owned(window, root)
-        window.title("Review Revit Changes")
-        window.geometry("1100x640")
+    def _build_revit_changes_window(self, data, differences, container=None):
+        """Review changes in a virtualized table, adding rows in batches to keep Tk responsive. With
+        ``container`` it fills that frame (Sync From Revit's Changes tab) instead of a window of its own."""
+        window, close, in_tab = self._revit_window("Review Revit Changes", container)
+        if not in_tab:
+            window.geometry("1100x640")
 
         changes = [difference for difference in differences if difference.can_apply]
         information = [difference for difference in differences if not difference.can_apply]
@@ -73,7 +71,7 @@ class RevitSyncWindows:
         top.pack(fill="x", padx=10, pady=(4, 6))
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=10, pady=(6, 10))
-        if hasattr(self, "add_undo_controls"):
+        if hasattr(self, "add_undo_controls") and not in_tab:
             self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Review Revit Changes")).pack(side="left")
 
         # The For Information rows stay at the end, under their heading, however the table is sorted.
@@ -112,7 +110,7 @@ class RevitSyncWindows:
         def accept():
             accepted = [difference for difference, var in checks if var.get()]
             applied, problems = apply_differences(self.catalog, accepted)
-            window.destroy()
+            close()
             self._after_revit_changes(applied, problems)
 
         def selection_changed(*_args, current, current_var, item_id):
@@ -150,7 +148,8 @@ class RevitSyncWindows:
         accept_button.configure(command=accept)
         accept_button.configure(state="disabled")
         accept_button.pack(side="right")
-        ttk.Button(bottom, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        if not in_tab:
+            ttk.Button(bottom, text="Cancel", command=close).pack(side="right", padx=(0, 6))
         count_label.configure(text=f"Loading 0 of {len(render_rows)} rows...")
 
         def toggle(items):
@@ -215,7 +214,8 @@ class RevitSyncWindows:
         window.information = by_note  # for tests
         window.diff_tree = tree  # for tests
         window.loading = state["loading"]  # for tests
-        window.lift()
+        if not in_tab:
+            window.lift()
         return window
 
     def _after_revit_changes(self, applied, problems):
@@ -270,5 +270,5 @@ class RevitSyncWindows:
             root.deiconify()
             root.lift()
             root.focus_force()
-        self.open_revit_changes()
+        self.open_sync_from_revit("changes")
         return True
