@@ -1,8 +1,8 @@
 """Import Schedules From Revit: make database schedules from a Revit project's own schedules.
 
-The schedules come from the files the macro's ``ExportScheduleWidths`` writes (see
-``revit_widths``; version 2 files add each schedule's sorting, itemize, families, filters and
-schedule-name values, and each column's format). Each Revit schedule chosen becomes a new database
+The schedules come from the project snapshots Sync From Revit keeps (``revit_widths.load_project_snapshots``):
+each schedule's columns and formats, sorting, itemize, families, filters (with its "IPS_GROUP_Schedule_Name
+equals" value), view template, header groups and schedule-name values. Each Revit schedule chosen becomes a new database
 schedule (user, 2026-12-04: option 1, not adopting the Revit schedule in place):
 
 - Columns match catalog parameters by shared parameter GUID (a rename keeps it), then by name.
@@ -57,7 +57,7 @@ def _width_inches(column):
 
 def schedule_candidates(catalog, exports):
     """One candidate per Revit schedule in ``exports`` (``[(path, data)]``, as
-    ``revit_widths.load_width_exports`` reads them), in project then schedule order::
+    ``revit_widths.load_project_snapshots`` reads them), in project then schedule order::
 
         {"key", "project", "name", "category", "taken", "columns", "unmatched", "families",
          "unmatched_families", "filter_value", "itemize", "sorting", "dropped_sorts", "filters", "notes",
@@ -132,7 +132,10 @@ def schedule_candidates(catalog, exports):
                     header_groups.append({"caption": caption, "parameters": names})
 
             values = [value for value in schedule.get("schedule_name_values") or [] if value]
-            filter_value = values[0] if len(values) == 1 else None
+            # Revit's own "IPS_GROUP_Schedule_Name equals X" filter, if it has one (2026-12-21); otherwise the
+            # one value its elements share.
+            revit_filter_value = (schedule.get("filter_value") or "").strip()
+            filter_value = revit_filter_value or (values[0] if len(values) == 1 else None)
 
             notes = []
             if unmatched:
@@ -141,7 +144,7 @@ def schedule_candidates(catalog, exports):
                 notes.append(f"Families not in the database: {', '.join(unmatched_families)}")
             if dropped_sorts:
                 notes.append(f"Sorting by left-out column(s) dropped: {', '.join(dropped_sorts)}")
-            if len(values) > 1:
+            if len(values) > 1 and not revit_filter_value:
                 notes.append(f"Its elements have {len(values)} different IPS_GROUP_Schedule_Name values "
                              f"({', '.join(values)}); the schedule's name is used")
             elif not values and schedule.get("families"):
@@ -150,9 +153,6 @@ def schedule_candidates(catalog, exports):
                 notes.append(f"Header groups over left-out columns not imported: {', '.join(dropped_groups)}")
             if schedule.get("filters"):
                 notes.append(f"Revit filters not imported: {'; '.join(schedule['filters'])}")
-            if "families" not in schedule:
-                notes.append("Exported by an older macro: no families, sorting or formats. Save the "
-                             "database and run ExportScheduleWidths again for those.")
 
             candidates.append({
                 "key": _key(project, name),
@@ -166,6 +166,7 @@ def schedule_candidates(catalog, exports):
                 "unmatched_families": unmatched_families,
                 "filter_value": filter_value,
                 "itemize": bool(schedule.get("itemize", True)),
+                "view_template": (schedule.get("view_template") or "").strip() or None,
                 "sorting": sorting,
                 "dropped_sorts": dropped_sorts,
                 "filters": list(schedule.get("filters") or []),
@@ -206,6 +207,8 @@ def import_schedule(catalog, candidate, name=None):
         itemize=candidate.get("itemize", True),
         filter_value=filter_value if filter_value and filter_value != name else None,
     )
+    if candidate.get("view_template"):
+        schedule.view_template = candidate["view_template"]
     by_name = {param.name: param for param in schedule.params}
     for column in columns:
         param = by_name.get(column["parameter"])

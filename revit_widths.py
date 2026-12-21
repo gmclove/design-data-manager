@@ -1,9 +1,9 @@
 """Typical column widths from Revit schedules.
 
-The macro's ``ExportScheduleWidths`` writes one file per Revit project (see
-``revit_schedule_macro_generator``) with the column widths of the project's own schedules. Here
-those files are read, each parameter's typical width is worked out, and chosen ones become the
-parameters' Default Column Widths.
+Sync From Revit (the add-in's Design Data Manager button, or the SendSchedulesToDatabase macro) keeps one
+snapshot per Revit project in the ``revit-sync`` folder next to the database (see
+``revit_schedule_macro_generator``). Its ``other_schedules`` are the project's own schedules. Here they're read,
+each parameter's typical width is worked out, and chosen ones become the parameters' Default Column Widths.
 
 The typical width (user, 2026-11-09) is the most common width among columns someone has adjusted:
 columns still at Revit's width for a newly added field, and hidden columns, don't count. A tie goes
@@ -26,19 +26,26 @@ def snap_width(inches):
     return round(round(float(inches) / WIDTH_STEP_IN) * WIDTH_STEP_IN, 4)
 
 
-def load_width_exports(folder):
-    """Every ``*.widths.json`` file in ``folder``, as ``[(path, data)]``; unreadable ones are skipped
-    and listed as ``(path, error)`` in the second value returned."""
+def load_project_snapshots(folder):
+    """Every project snapshot (``*.json``) in ``folder``, as ``[(path, data)]`` with the project's own schedules
+    as ``data["schedules"]``: ``{"project", "exported_at", "schedules", "schedule_name_values"}``, the shape
+    typical widths and Import From Revit read. Unreadable ones are skipped and listed as ``(path, error)`` in
+    the second value returned."""
     exports, problems = [], []
-    for path in sorted(Path(folder).glob("*.widths.json")):
+    for path in sorted(Path(folder).glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
-            if not isinstance(data, dict) or not isinstance(data.get("schedules"), list):
-                raise ValueError("not a column widths export")
+            if not isinstance(data, dict) or not isinstance(data.get("other_schedules"), list):
+                raise ValueError("not a project snapshot from this version of the add-in; send the project again")
         except (OSError, ValueError) as exc:
             problems.append((path, str(exc)))
             continue
-        exports.append((path, data))
+        exports.append((path, {
+            "project": data.get("project") or path.stem,
+            "exported_at": data.get("sent_at") or "",
+            "schedules": data["other_schedules"],
+            "schedule_name_values": data.get("schedule_name_values") or [],
+        }))
     return exports, problems
 
 

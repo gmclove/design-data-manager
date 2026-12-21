@@ -29,10 +29,6 @@ namespace DesignDataManager.Schedules
         // The version of the snapshot SendSchedules writes (read by revit_sync.py).
         private const int DdmSyncVersion = 1;
 
-        // The version of the files ExportScheduleWidths writes. 2 added each schedule's sorting,
-        // itemize, families, filters and schedule-name values, and each column's format, for Import
-        // Schedules From Revit; readers of version 1 ignore them.
-        private const int DdmWidthsVersion = 2;
 
         // Which of a database schedule's three Revit schedules this is, in the project's record.
         private const string DdmModelRole = "Model";
@@ -668,6 +664,14 @@ namespace DesignDataManager.Schedules
             var found = new List<object>();
             var foundIds = new HashSet<ElementId>();
             var missing = new List<string>();
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
+            // How long each step took, in the file, to find what's slow in a big project (2026-12-21).
+            var timing = new Dictionary<string, long>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var index = new DdmElementIndex(doc);
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 foreach (var (role, name) in DdmRoles(spec))
@@ -683,11 +687,28 @@ namespace DesignDataManager.Schedules
                     found.Add(DdmDescribeSchedule(doc, schedule, spec, role));
                 }
             }
-            List<string> unlinked = projectSchedules
+            timing["database_schedules_ms"] = clock.ElapsedMilliseconds;
+            clock.Restart();
+            List<ViewSchedule> others = projectSchedules
                 .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
-                .Select(view => view.Name)
-                .OrderBy(name => name)
+                .OrderBy(view => view.Name)
                 .ToList();
+            List<string> unlinked = others.Select(view => view.Name).ToList();
+            // The project's other schedules in full (user, 2026-12-21: one sync from Revit), to import as
+            // database schedules and to learn typical column widths. This replaces ExportScheduleWidths.
+            List<object> otherSchedules = others
+                .Select(view => DdmDescribeOther(doc, view, index))
+                .Where(schedule => schedule != null)
+                .Select(schedule => schedule!)
+                .ToList();
+            timing["other_schedules_ms"] = clock.ElapsedMilliseconds;
+            clock.Restart();
+            List<object> scheduleNameValues = DdmScheduleNameValues(doc, index);
+            timing["schedule_name_values_ms"] = clock.ElapsedMilliseconds;
+            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+            {
+                reading.RollBack();
+            }
 
             try
             {
@@ -700,16 +721,23 @@ namespace DesignDataManager.Schedules
                     review,
                     schedules = found,
                     unlinked,
+                    other_schedules = otherSchedules,
                     // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
-                    schedule_name_values = DdmScheduleNameValues(doc),
+                    schedule_name_values = scheduleNameValues,
+                    other_schedule_count = otherSchedules.Count,
+                    timing,
                     // What was last synced, per schedule GUID, for a three-way comparison.
                     synced = tracker.AllSynced().ToDictionary(
                         pair => pair.Key, pair => System.Text.Json.Nodes.JsonNode.Parse(pair.Value)),
                 }, new JsonSerializerOptions { WriteIndented = true });
-                // Through a temporary file, so the app never reads a half-written one.
-                string temporary = syncPath + ".tmp";
-                File.WriteAllText(temporary, json);
-                File.Move(temporary, syncPath, true);
+                // Through a temporary file, so the app never reads a half-written one. The latest send is what
+                // the review opens on; each project also keeps its own copy, in the revit-sync folder next to
+                // it, so the app can learn from every project's schedules.
+                DdmWriteThrough(syncPath, json);
+                string projectFile = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                string projectFolder = Path.Combine(Path.GetDirectoryName(syncPath) ?? "", "revit-sync");
+                Directory.CreateDirectory(projectFolder);
+                DdmWriteThrough(Path.Combine(projectFolder, projectFile + ".json"), json);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -719,7 +747,9 @@ namespace DesignDataManager.Schedules
 
             if (!quiet)
             {
-                string message = $"Sent {found.Count} schedule(s) to:\n{syncPath}\n\nIn the Design Data Manager, click Review Revit Changes.";
+                long seconds = timing.Values.Sum() / 1000;
+                string message = $"Sent {found.Count} database schedule(s) and {otherSchedules.Count} of the project's own "
+                    + $"schedule(s) in {seconds} s to:\n{syncPath}\n\nIn the Design Data Manager, click Sync From Revit.";
                 if (missing.Count > 0)
                 {
                     message += $"\n\nNot in this project ({missing.Count}):\n" + DdmShortList(missing);
@@ -728,6 +758,60 @@ namespace DesignDataManager.Schedules
             }
             return true;
         }
+
+        private static void DdmWriteThrough(string path, string text)
+        {
+            string temporary = path + ".tmp";
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, path, true);
+        }
+
+        /// <summary>
+        /// One of the project's own schedules (not built from the database), for import and typical widths: its
+        /// category, families, filters, columns, sorting and header groups. Null when it has no parameter columns.
+        /// Reading header groups needs an open transaction.
+        /// </summary>
+        private static object? DdmDescribeOther(Document doc, ViewSchedule view, DdmElementIndex index)
+        {
+            List<object> columns = DdmDescribeWidths(doc, view.Definition);
+            if (columns.Count == 0)
+            {
+                return null;
+            }
+            var elements = DdmScheduledElements(doc, view, index);
+            return new
+            {
+                name = view.Name,
+                category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
+                itemize = view.Definition.IsItemized,
+                sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
+                families = elements.Families,
+                schedule_name_values = elements.ScheduleNames,
+                filters = DdmDescribeFilters(doc, view.Definition),
+                filter_value = DdmFilterValue(doc, view.Definition),
+                view_template = DdmViewTemplateName(doc, view),
+                columns,
+                header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
+            };
+        }
+
+        /// <summary>The value of an "IPS_GROUP_Schedule_Name equals X" filter, or "" when there's none.</summary>
+        private static string DdmFilterValue(Document doc, ScheduleDefinition definition)
+        {
+            for (int index = 0; index < definition.GetFilterCount(); index++)
+            {
+                ScheduleFilter filter = definition.GetFilter(index);
+                if (filter.FilterType == ScheduleFilterType.Equal && filter.IsStringValue
+                    && DdmFieldName(doc, definition.GetField(filter.FieldId)) == DdmFilterParameter)
+                {
+                    return filter.GetStringValue();
+                }
+            }
+            return "";
+        }
+
+        private static string DdmViewTemplateName(Document doc, ViewSchedule view) =>
+            view.ViewTemplateId == ElementId.InvalidElementId ? "" : doc.GetElement(view.ViewTemplateId)?.Name ?? "";
 
         private static object DdmDescribeSchedule(Document doc, ViewSchedule schedule, DdmSchedule spec, string role)
         {
@@ -777,6 +861,10 @@ namespace DesignDataManager.Schedules
                 comments_error = comments.Error,
                 unavailable,
                 header_groups = DdmReadHeaderGroups(schedule, field => DdmFieldName(doc, field)),
+                // Read back so the review sees them changed in Revit (2026-12-21: export gaps).
+                filters = DdmDescribeFilters(doc, definition),
+                filter_value = DdmFilterValue(doc, definition),
+                view_template = DdmViewTemplateName(doc, schedule),
             };
         }
 
@@ -814,106 +902,6 @@ namespace DesignDataManager.Schedules
                 schedulesByName.TryGetValue(name, out named);
             }
             return named != null && !tracker.IsAnothersSchedule(named, key) ? named : null;
-        }
-
-        /// <summary>
-        /// Write the column widths of this project's schedules to a file, so the Design Data
-        /// Manager can find each parameter's typical width. Changes nothing in Revit. Schedules this
-        /// macro builds from the database are left out: they only repeat the database's widths.
-        /// </summary>
-        public void ExportScheduleWidths(Document? doc, string widthsFolder)
-        {
-            if (doc == null)
-            {
-                TaskDialog.Show(DdmTitle, "No active Revit document is open.");
-                return;
-            }
-            if (widthsFolder.Length == 0)
-            {
-                TaskDialog.Show(DdmTitle, "This macro doesn't know where the database is. Save the database in the Design Data Manager and build the macro again.");
-                return;
-            }
-
-            var tracker = new DdmTracker(doc, DdmSchedules);
-            HashSet<string> recorded = tracker.RecordedIds();
-            var databaseNames = new HashSet<string>(DdmSchedules.SelectMany(
-                spec => DdmRoles(spec).Select(role => role.Name)));
-            var schedules = new List<object>();
-            int skipped = 0;
-            int columnCount = 0;
-            IEnumerable<ViewSchedule> views = new FilteredElementCollector(doc)
-                .OfClass(typeof(ViewSchedule))
-                .Cast<ViewSchedule>()
-                .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule)
-                .OrderBy(view => view.Name);
-            // Revit reads schedule table cells (the header groups) only in an open transaction;
-            // nothing is changed, and it's rolled back.
-            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
-            reading?.Start();
-            foreach (ViewSchedule view in views)
-            {
-                if (recorded.Contains(view.UniqueId) || databaseNames.Contains(view.Name))
-                {
-                    skipped++;
-                    continue;
-                }
-                List<object> columns = DdmDescribeWidths(doc, view.Definition);
-                if (columns.Count == 0)
-                {
-                    continue;
-                }
-                columnCount += columns.Count;
-                var elements = DdmScheduledElements(doc, view);
-                schedules.Add(new
-                {
-                    name = view.Name,
-                    category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
-                    itemize = view.Definition.IsItemized,
-                    sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
-                    families = elements.Families,
-                    schedule_name_values = elements.ScheduleNames,
-                    filters = DdmDescribeFilters(doc, view.Definition),
-                    columns,
-                    header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
-                });
-            }
-
-            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
-            {
-                reading.RollBack();
-            }
-
-            string fileName = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            string target = Path.Combine(widthsFolder, fileName + ".widths.json");
-            try
-            {
-                Directory.CreateDirectory(widthsFolder);
-                string json = JsonSerializer.Serialize(new
-                {
-                    version = DdmWidthsVersion,
-                    project = doc.Title,
-                    exported_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
-                    skipped_database_schedules = skipped,
-                    schedules,
-                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
-                    schedule_name_values = DdmScheduleNameValues(doc),
-                }, new JsonSerializerOptions { WriteIndented = true });
-                // Through a temporary file, so the app never reads a half-written one.
-                string temporary = target + ".tmp";
-                File.WriteAllText(temporary, json);
-                File.Move(temporary, target, true);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                TaskDialog.Show(DdmTitle, $"Couldn't write {target}:\n{ex.Message}");
-                return;
-            }
-
-            TaskDialog.Show(DdmTitle,
-                $"Exported the column widths of {schedules.Count} schedule(s), {columnCount} columns, to:\n{target}"
-                + $"\n\nLeft out {skipped} schedule(s) the Design Data Manager builds."
-                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab, or "
-                + "Import From Revit on the Schedules tab to make database schedules of these.");
         }
 
         /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden, format.</summary>
@@ -971,40 +959,103 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
-        /// The family names of the elements a schedule lists, and their values of the schedule
-        /// filter parameter, each sorted and without repeats.
+        /// Each element's family and IPS_GROUP_Schedule_Name value, worked out once per send however many
+        /// schedules list it (2026-12-21: sending looked them up again for every schedule, which was slow). The
+        /// value is read by the shared parameter's GUID when the project has it, else by name; on the element,
+        /// else on its type.
         /// </summary>
-        private static (List<string> Families, List<string> ScheduleNames) DdmScheduledElements(Document doc, ViewSchedule view)
+        private sealed class DdmElementIndex
+        {
+            private readonly Document _doc;
+            private readonly Guid? _guid;
+            private readonly Dictionary<ElementId, (string Family, string Value, bool Has)> _elements =
+                new Dictionary<ElementId, (string, string, bool)>();
+            private readonly Dictionary<ElementId, (string Family, string Value, bool Has)> _types =
+                new Dictionary<ElementId, (string, string, bool)>();
+
+            public DdmElementIndex(Document doc)
+            {
+                _doc = doc;
+                _guid = new FilteredElementCollector(doc).OfClass(typeof(SharedParameterElement))
+                    .Cast<SharedParameterElement>()
+                    .Where(element => element.Name == DdmFilterParameter)
+                    .Select(element => (Guid?)element.GuidValue)
+                    .FirstOrDefault();
+            }
+
+            private Parameter? FilterParameterOf(Element element) =>
+                _guid != null ? element.get_Parameter(_guid.Value) : element.LookupParameter(DdmFilterParameter);
+
+            private (string Family, string Value, bool Has) Type(ElementId typeId)
+            {
+                if (typeId == ElementId.InvalidElementId)
+                {
+                    return ("", "", false);
+                }
+                if (!_types.TryGetValue(typeId, out var known))
+                {
+                    if (_doc.GetElement(typeId) is ElementType type)
+                    {
+                        Parameter? parameter = FilterParameterOf(type);
+                        known = (type.FamilyName ?? "", parameter?.AsString() ?? "", parameter != null);
+                    }
+                    else
+                    {
+                        known = ("", "", false);
+                    }
+                    _types[typeId] = known;
+                }
+                return known;
+            }
+
+            /// <summary>The element's family, its schedule-name value, and whether it has that parameter at all.</summary>
+            public (string Family, string Value, bool Has) Get(ElementId id)
+            {
+                if (_elements.TryGetValue(id, out var known))
+                {
+                    return known;
+                }
+                Element? element = _doc.GetElement(id);
+                if (element == null)
+                {
+                    return ("", "", false);
+                }
+                var type = Type(element.GetTypeId());
+                string family = element is FamilyInstance instance ? instance.Symbol?.FamilyName ?? type.Family : type.Family;
+                Parameter? parameter = FilterParameterOf(element);
+                string value = parameter?.AsString() ?? "";
+                known = (family, value.Length > 0 ? value : type.Value, parameter != null || type.Has);
+                _elements[id] = known;
+                return known;
+            }
+        }
+
+        /// <summary>The families and IPS_GROUP_Schedule_Name values of the elements a schedule lists.</summary>
+        private static (List<string> Families, List<string> ScheduleNames) DdmScheduledElements(
+            Document doc, ViewSchedule view, DdmElementIndex index)
         {
             var families = new SortedSet<string>(StringComparer.Ordinal);
             var scheduleNames = new SortedSet<string>(StringComparer.Ordinal);
-            IEnumerable<Element> elements;
+            ICollection<ElementId> ids;
             try
             {
-                elements = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElements();
+                ids = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElementIds();
             }
             catch (Autodesk.Revit.Exceptions.ArgumentException)
             {
                 // Some schedules (sheet lists, key schedules) can't list their elements this way.
                 return (new List<string>(), new List<string>());
             }
-            foreach (Element element in elements)
+            foreach (ElementId id in ids)
             {
-                string? family = element is FamilyInstance instance
-                    ? instance.Symbol?.FamilyName
-                    : (doc.GetElement(element.GetTypeId()) as ElementType)?.FamilyName;
-                if (!string.IsNullOrEmpty(family))
+                (string family, string value, _) = index.Get(id);
+                if (family.Length > 0)
                 {
-                    families.Add(family!);
+                    families.Add(family);
                 }
-                string? value = element.LookupParameter(DdmFilterParameter)?.AsString();
-                if (string.IsNullOrEmpty(value) && doc.GetElement(element.GetTypeId()) is ElementType type)
+                if (value.Length > 0)
                 {
-                    value = type.LookupParameter(DdmFilterParameter)?.AsString();
-                }
-                if (!string.IsNullOrEmpty(value))
-                {
-                    scheduleNames.Add(value!);
+                    scheduleNames.Add(value);
                 }
             }
             return (families.ToList(), scheduleNames.ToList());
@@ -1015,23 +1066,19 @@ namespace DesignDataManager.Schedules
         /// instance, else its type), with how many elements of each family have it, so the Design
         /// Data Manager can tell which schedule each family's elements are set up for:
         /// <c>[{"value", "family", "count"}]</c>, by value then family. Blank values are counted as "".
+        /// Only instances that have the parameter count.
         /// </summary>
-        private static List<object> DdmScheduleNameValues(Document doc)
+        private static List<object> DdmScheduleNameValues(Document doc, DdmElementIndex index)
         {
             var counts = new SortedDictionary<(string Value, string Family), int>();
-            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            foreach (ElementId id in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).ToElementIds())
             {
-                Parameter? parameter = instance.LookupParameter(DdmFilterParameter) ?? instance.Symbol?.LookupParameter(DdmFilterParameter);
-                if (parameter == null)
+                (string family, string value, bool has) = index.Get(id);
+                if (!has)
                 {
                     continue;
                 }
-                string value = parameter.AsString() ?? "";
-                if (value.Length == 0 && instance.Symbol?.LookupParameter(DdmFilterParameter)?.AsString() is string typeValue)
-                {
-                    value = typeValue;
-                }
-                var key = (value, instance.Symbol?.FamilyName ?? "");
+                var key = (value, family);
                 counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
             }
             return counts.Select(pair => (object)new { value = pair.Key.Value, family = pair.Key.Family, count = pair.Value }).ToList();

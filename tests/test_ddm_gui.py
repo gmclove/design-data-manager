@@ -4299,8 +4299,9 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
             {"parameter": first.name, "guid": None, "heading": "", "width_feet": 0.75 / 12, "hidden": False},
             {"parameter": second.name, "guid": None, "heading": "", "width_feet": 2 / 12, "hidden": False},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 1, "project": "Project", "schedules": [{"name": "S", "category": "", "columns": columns}]}
+        (tmp_path / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [],
+             "other_schedules": [{"name": "S", "category": "", "columns": columns}]}
         ), encoding="utf-8")
 
         window = gui.open_width_review(tmp_path)
@@ -4341,8 +4342,8 @@ def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_thei
              "families": [], "schedule_name_values": [], "filters": [], "columns": columns},
             {"name": "Nothing Known", "category": "Walls", "columns": [columns[2]]},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        (tmp_path / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         before = len(gui.catalog.schedules)
 
         window = gui.open_schedule_import(tmp_path)
@@ -4502,8 +4503,8 @@ def test_header_groups_from_revit_copies_one_revit_schedules_groups_onto_a_sched
              "header_groups": [{"caption": "BOTH", "parameters": [first.name, second.name]}]},
             {"name": "No Groups", "columns": columns},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        (tmp_path / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         applied = []
 
         window = gui.open_header_groups_from_revit(schedule, on_applied=lambda: applied.append(True), folder=tmp_path)

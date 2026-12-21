@@ -31,7 +31,7 @@ Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the 
   order. Numbers sort by value, and blanks go last. Every table works this way, in the windows too (Review Revit
   Changes, Column Widths From Revit, Import Schedules From Revit, Schedule Notes, a combined
   parameter's parts). Sorting only changes the view: a combined parameter's parts still join in
-  their own order, and Review Revit Changes keeps its For Information rows at the end. The Schedule
+  their own order, and Sync From Revit's Changes tab keeps its For Information rows at the end. The Schedule
   Builder's grid is the exception: a click on its header selects the column, and its order is the
   Revit schedule's.
 - **Columns fit their longest entry,** up to a cap, when a database loads.
@@ -123,8 +123,7 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 - **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
   this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
   Changes can't compare, such as one built by hand in Revit or a new master.
-  - **Where the groups come from:** the ExportScheduleWidths files, from macros and add-ins built 2026-12-10
-    or later. Older exports have no groups.
+  - **Where the groups come from:** the project snapshots Sync From Revit keeps (see **Sync From Revit**).
   - **Picking:** the left list shows the exported Revit schedules that have groups, starting on the one
     whose name is closest. The right list shows what changes.
   - **What it copies:** Revit's groups replace this schedule's own groups, over the columns this schedule
@@ -173,7 +172,7 @@ its format unticks **Use digit grouping** or the schedule's format uses the defa
 **Parameters** tab's **Default Unit Format** column shows each parameter's default in short form (for
 example `Inches, in, 0.01`); click a cell to open the same window. Blank means Revit's project units. Copy
 a cell and paste it into another parameter with the same data type to give it the same format. Formatting
-changes made in Revit can be reviewed with **Review Revit Changes**.
+changes made in Revit can be reviewed in **Sync From Revit** (Changes tab).
 
 **Build Schedules and a type mismatch:** if a column is a number in the database but a different type in
 the Revit project, Build Schedules skips that column's unit format and builds the rest. This happens when a
@@ -186,34 +185,49 @@ Linking families doesn't change the Revit macro: Revit finds a schedule's elemen
 The import replaces the open database but saves nothing until you click **Save**. Anything that
 was fixed or skipped is listed in Messages.
 
-## Column Widths From Revit
+## Sync From Revit
 
-Your own Revit schedules show how wide each column really needs to be. To take those widths:
+Everything that comes back from Revit goes through one step and one window (user, 2026-12-21).
 
-1. **Save** here: it installs the macros, including `ExportScheduleWidths`.
-2. In each Revit project with schedules worth learning from, run **ExportScheduleWidths** from the
-   Macro Manager. It changes nothing in Revit, and writes `<project>.widths.json` to a `revit-widths`
-   folder next to the database. Schedules this app's macro builds are left out: they only repeat the
-   database's widths.
-3. On the Parameters tab, click **Column Widths From Revit...**. Each parameter found shows its current
-   Default Column Width, its **typical** width in Revit, how many columns agree, and the other widths
-   used. Typical is the most common width among columns someone adjusted: columns still at Revit's
-   width for a newly added field (1") and hidden columns don't count, and a tie goes to the wider width.
-4. Check **Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that
-   already match), then **Accept Selected** and **Save**. Schedules without their own width follow the
-   new default; a schedule's own width equal to it is cleared; other schedule widths stay.
+**In Revit:** click **Design Data Manager** on the Design Data tab, or run the `SendSchedulesToDatabase`
+macro. It changes nothing in Revit, and sends one snapshot of the project:
+- the database's schedules as they are in the project, with their filters and view template;
+- the project's other schedules (made by hand, not built from the database), in full.
 
-## Import Schedules From Revit
+The latest send is `database.revit-sync.json`. Each project also keeps its own copy in a `revit-sync` folder
+next to the database, so DDM learns from every project you've sent. When it's done, the snapshot lists
+how long each step took. If sending is slow in a big project, look at those times (`timing` in the file).
+This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 
-Schedules a Revit project already has, made by hand rather than built from the database, can become
-database schedules:
+**In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. The add-in's button opens
+it on Changes:
 
-1. **Save** here, then in the Revit project run **ExportScheduleWidths** from the Macro Manager (the
-   same export as Column Widths From Revit; run it again if it was last run before this feature).
-2. On the Schedules tab, click **Import From Revit...**. Each Revit schedule is listed with how many of
-   its columns are in the database, its families and notes on what can't come across.
-3. Check the ones to import. To give one a different name, select it and type it in **Database Name**.
-   A name the database already has gets "(Imported)" added. Click **Import Checked**, then **Save**.
+- **Changes:** what changed in Revit on the database's schedules, from the latest send. Accept the changes
+  to take, then Save.
+- **New Schedules:** the projects' own schedules, to import as database schedules (below).
+- **Column Widths:** each parameter's typical width in those schedules, to take as its Default Column Width
+  (below).
+
+**Import From Revit...** (Schedules tab) and **Column Widths From Revit...** (Parameters tab) open the same
+window on their tab. Accepting or importing closes the window; open it again to carry on.
+
+### Column widths
+
+Each parameter found shows its current Default Column Width, its **typical** width in Revit, how many columns
+agree, and the other widths used. Typical is the most common width among columns someone adjusted: columns
+still at Revit's width for a newly added field (1") and hidden columns don't count, and a tie goes to the
+wider width. Schedules built from the database are left out: they only repeat the database's widths. Check
+**Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that already match),
+then **Accept Selected** and **Save**. Schedules without their own width follow the new default; a schedule's
+own width equal to it is cleared; other schedule widths stay.
+
+### New schedules (import)
+
+Schedules a Revit project already has, made by hand rather than built from the database, can become database
+schedules. Each Revit schedule is listed with how many of its columns are in the database, its families and
+notes on what can't come across. Check the ones to import. To give one a different name, select it and type
+it in **Database Name**. A name the database already has gets "(Imported)" added. Click **Import Checked**,
+then **Save**.
 
 Each import is a new database schedule with:
 
@@ -225,9 +239,11 @@ Each import is a new database schedule with:
   they differ from the parameter's default; its sorting/grouping and itemize setting; and its header groups
   (exports from 2026-12-10 on). A group over a column that's left out isn't imported and is listed in the notes.
 - its Schedule Filter: like every database schedule, it lists the elements whose
-  `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
-  value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
-  before the built schedule lists them.
+  `IPS_GROUP_Schedule_Name` is its filter value. If the Revit schedule already filters on
+  `IPS_GROUP_Schedule_Name equals …`, that value is used. Otherwise, when its elements share one value, that
+  value becomes the filter; failing that, it's the schedule's name, and the families need that value before
+  the built schedule lists them.
+- its view template, if it has one.
 
 Revit's filters (such as Level equals L1) aren't imported; the notes list them. The Revit schedule itself
 stays as it was. Building the imported schedule makes its own three schedules; if the finished one has the
@@ -244,13 +260,13 @@ module, the .NET SDK or the Macro Manager:
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
 - **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
-  on **Review Revit Changes**: the changes made in Revit since the last sync, to accept into the database.
+  on **Sync From Revit** (Changes tab): the changes made in Revit since the last sync, to accept into the database.
   The app has to have been opened once, so Revit knows where it is.
 
 **Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
 taken back from Revit). So every change knows which side made it:
 
-- **Changed in Revit:** listed in Review Revit Changes; click `[ ]` in the Accept column (or focus a row and
+- **Changed in Revit:** listed in Sync From Revit's Changes tab; click `[ ]` in the Accept column (or focus a row and
   press **Space**) to select changes, then **Accept Selected** and Save.
 - **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
   **Apply** updates them now, **Review** picks which, **Later** asks again when a project is next opened
@@ -522,7 +538,7 @@ Each schedule in the database becomes three Revit schedules:
     - **Itemize every instance:** on by default.
     - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
       schedule is left out and listed as a problem. Removing or renaming a column updates its level.
-    - **Review Revit Changes:** sorting changed in Revit shows as a Sorting/Grouping row; accepting
+    - **Sync From Revit (Changes):** sorting changed in Revit shows as a Sorting/Grouping row; accepting
       it takes Revit's settings. Header groups changed in Revit (added, renamed, regrouped or removed)
       show as a Header Groups row; accepting it makes the schedule's groups Revit's. A group that comes
       from a section can't be changed this way: change the section. Needs the add-in from 2026-12-10.
