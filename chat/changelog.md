@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-21: Families only on request after a save
+- User: family sync stays untested, so it mustn't ride along with schedule Apply (option 1). Apply and Apply
+  Anyway now update schedules only. **Replace Families...** (CommandLink3) is its own choice, behind a Yes/No
+  confirmation with No as the default (`ConfirmReplaceFamilies`). Afterwards the prompt is raised again for
+  schedules still to decide.
+- Revit allows four command links, so Later is now the dialog's Close button (with a footer). Close or the
+  window's X both ask again later.
+
 ## 2026-12-21: Merged family-sync and revit-sync into dev, and removed duplicates
 - `working-sheets` is held back: it moves the database to format 7, which 0.4.0 can't open.
 - Fixed leftover conflict markers in this changelog from the 12-14 merge of dev into family-sync.

@@ -174,27 +174,32 @@ namespace DesignDataManager.Revit
             {
                 MainInstruction = $"Database saved: {string.Join(" and ", changed)} changed",
                 MainContent = Describe(check, families),
-                CommonButtons = TaskDialogCommonButtons.None,
+                // Revit allows four command links, so Later is the dialog's own Close.
+                CommonButtons = TaskDialogCommonButtons.Close,
+                FooterText = "Close: ask again when a project is next opened or switched to.",
             };
-            if (check.ToApply.Count > 0 || families.Count > 0)
+            // Schedules and families are separate choices (user, 2026-12-21): family replacement is still
+            // untested in Revit, so applying schedules never touches families.
+            if (check.ToApply.Count > 0)
             {
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
-                    check.ToApply.Count == 0 ? "Replace the families in this project now."
-                    : (check.ChangedInBoth.Count > 0 ? "Update the schedules changed only in the Design Data Manager" : "Update these schedules")
-                        + (families.Count > 0 ? " and replace the families" : "") + " in this project now.");
-                if (check.ToApply.Count > 0)
-                {
-                    dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review",
-                        "Choose which schedules to update. Families are only replaced with Apply.");
-                }
+                    check.ChangedInBoth.Count > 0
+                        ? "Update the schedules changed only in the Design Data Manager now. Families aren't changed."
+                        : "Update these schedules in this project now. Families aren't changed.");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Review", "Choose which schedules to update.");
             }
             if (check.ChangedInBoth.Count > 0)
             {
                 // Changed in Revit too (user, 2026-12-14): the database's version can still win.
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink4, "Apply Anyway",
-                    "Update every schedule listed, including those changed in Revit: Revit's changes to them are replaced.");
+                    "Update every schedule listed, including those changed in Revit: Revit's changes to them are replaced. "
+                    + "Families aren't changed.");
             }
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Later", "Ask again when a project is next opened or switched to.");
+            if (families.Count > 0)
+            {
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Replace Families...",
+                    "Replace the families listed with clean copies from the database. Asks first. Schedules aren't changed.");
+            }
             TaskDialogResult result = dialog.Show();
             switch (result)
             {
@@ -203,24 +208,44 @@ namespace DesignDataManager.Revit
                     // Apply Anyway also takes the schedules changed in Revit too.
                     List<DdmSchedule> schedules = result == TaskDialogResult.CommandLink4
                         ? check.ToApply.Concat(check.ChangedInBoth).ToList() : check.ToApply;
-                    var summary = new List<string>();
-                    if (schedules.Count > 0)
-                    {
-                        summary.Add(routine.ApplySaved(doc, schedules));
-                    }
-                    if (families.Count > 0 && familyData != null)
-                    {
-                        summary.Add(FamilySync.Apply(doc, families, familyData));
-                    }
-                    TaskDialog.Show(Title, string.Join("\n\n", summary.Where(text => text.Length > 0)));
+                    TaskDialog.Show(Title, routine.ApplySaved(doc, schedules));
                     break;
                 case TaskDialogResult.CommandLink2:
                     routine.CreateSchedules(doc, application.MainWindowHandle, check.ToApply.Select(spec => spec.Name));
                     break;
                 case TaskDialogResult.CommandLink3:
+                    if (familyData != null && ConfirmReplaceFamilies(families.Count))
+                    {
+                        TaskDialog.Show(Title, FamilySync.Apply(doc, families, familyData));
+                    }
+                    if (scheduleCount > 0)
+                    {
+                        // The schedules are still to decide: ask about them again straight away.
+                        _pending = true;
+                        _event.Raise();
+                    }
+                    break;
+                default:
+                    // Close (or the window's X): later.
                     _pending = true;
                     break;
             }
+        }
+
+        /// <summary>The extra question before any family is opened or replaced.</summary>
+        private static bool ConfirmReplaceFamilies(int count)
+        {
+            var confirm = new TaskDialog(Title)
+            {
+                MainInstruction = $"Replace {count} famil{(count == 1 ? "y" : "ies")}?",
+                MainContent = "Each listed family is opened and compared with the database. One that differs is renamed "
+                    + "\"Name - OLD date\", keeping its placed instances, and a clean copy with exactly the database's "
+                    + "parameters is loaded under its name. Moving instances to the new family is manual.\n\n"
+                    + "This hasn't been tried in Revit yet: use a copy of the project first.",
+                CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
+                DefaultButton = TaskDialogResult.No,
+            };
+            return confirm.Show() == TaskDialogResult.Yes;
         }
 
         private static string Describe(DdmSavedCheck check, List<(Family Family, DdmFamilySpec Spec)> families)
@@ -230,8 +255,9 @@ namespace DesignDataManager.Revit
             {
                 const int shown = 12;
                 string list = string.Join("\n", families.Take(shown).Select(pair => "  " + pair.Family.Name));
-                parts.Add("Families whose parameters changed in the Design Data Manager. Apply renames each one that "
-                    + "differs to \"Name - OLD date\" (its placed instances stay on it) and loads a clean copy:\n" + list
+                parts.Add("Families whose parameters changed in the Design Data Manager. Apply leaves them alone; "
+                    + "Replace Families... (it asks first) renames each one that differs to \"Name - OLD date\" and "
+                    + "loads a clean copy:\n" + list
                     + (families.Count > shown ? $"\n  ...and {families.Count - shown} more" : ""));
             }
             List<DdmSchedule> synced = check.ToApply.Where(spec => !check.NotYetSynced.Contains(spec)).ToList();
