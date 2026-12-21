@@ -339,9 +339,10 @@ def test_only_the_finished_schedule_is_compared():
 def test_schedules_without_a_match_are_only_listed():
     catalog = make_catalog()
     gone = dict(sent_from(catalog), guid="not-in-the-database", name="Deleted")
+    # The project's own schedules (the old "unlinked" list) belong to New Schedules, not Changes (2026-12-21).
     differences = schedule_differences(catalog, file_with(sent_from(catalog), gone, unlinked=["Door Schedule"]))
-    assert kinds(differences) == [INFORMATION, INFORMATION]
-    assert [difference.schedule_name for difference in differences] == ["Deleted", "Door Schedule"]
+    assert kinds(differences) == [INFORMATION]
+    assert [difference.schedule_name for difference in differences] == ["Deleted"]
     assert not any(difference.can_apply for difference in differences)
 
 

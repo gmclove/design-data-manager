@@ -7,12 +7,11 @@ changes one by one.
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from config.app_paths import get_revit_sync_path
-from revit_sync import SyncFileError, apply_differences, read_sync_file, schedule_differences
+from revit_sync import SyncFileError, apply_differences, read_sync_file
 from table_view import CheckTable
-from ddm_windows import owned
 
 
 # How often the app checks for Revit asking for a review (ms).
@@ -23,34 +22,6 @@ class RevitSyncWindows:
     """Mixin for ``DDMGUI``: the Review Revit Changes window."""
 
     _review_render_batch_size = 200
-
-    def open_revit_changes(self):
-        """Show how the schedules Revit sent differ from the database, to take changes back."""
-        root = getattr(self, "root", None)
-        path = get_revit_sync_path(self.checkpoint_path)
-        if not Path(path).exists():
-            messagebox.showinfo(
-                "Review Revit Changes",
-                f"Nothing has been sent from Revit yet.\n\nIn Revit, click Design Data Manager on the Design Data "
-                f"tab (or run the SendSchedulesToDatabase macro). It writes:\n{path}",
-                parent=root,
-            )
-            return None
-        try:
-            data = read_sync_file(path)
-            differences = schedule_differences(self.catalog, data)
-        except (SyncFileError, KeyError, TypeError) as exc:
-            messagebox.showwarning("Review Revit Changes", f"Couldn't read {path}:\n{exc}", parent=root)
-            return None
-        if not differences:
-            messagebox.showinfo(
-                "Review Revit Changes",
-                f"The schedules in {data.get('project', 'the project')} match the database.",
-                parent=root,
-            )
-            return None
-
-        return self._build_revit_changes_window(data, differences)
 
     def _build_revit_changes_window(self, data, differences, container=None):
         """Review changes in a virtualized table, adding rows in batches to keep Tk responsive. With

@@ -299,14 +299,10 @@ namespace DesignDataManager.Schedules
         private static bool DdmFilterMatches(
             Document doc, ScheduleDefinition definition, IList<SchedulableField> schedulable, DdmSchedule spec)
         {
-            for (int index = 0; index < definition.GetFilterCount(); index++)
+            string value = DdmFilterValue(doc, definition);
+            if (value.Length > 0)
             {
-                ScheduleFilter filter = definition.GetFilter(index);
-                if (DdmFieldName(doc, definition.GetField(filter.FieldId)) == DdmFilterParameter)
-                {
-                    return filter.FilterType == ScheduleFilterType.Equal && filter.IsStringValue
-                        && filter.GetStringValue() == spec.FilterValue;
-                }
+                return value == spec.FilterValue;
             }
             return DdmFindField(doc, schedulable, DdmFilterParameter) == null;
         }
@@ -317,8 +313,7 @@ namespace DesignDataManager.Schedules
         /// </summary>
         private static bool DdmViewTemplateMatches(Document doc, ViewSchedule schedule, DdmSchedule spec)
         {
-            string current = schedule.ViewTemplateId == ElementId.InvalidElementId
-                ? "" : doc.GetElement(schedule.ViewTemplateId)?.Name ?? "";
+            string current = DdmViewTemplateName(doc, schedule);
             if (current == spec.ViewTemplate)
             {
                 return true;
@@ -693,7 +688,6 @@ namespace DesignDataManager.Schedules
                 .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
                 .OrderBy(view => view.Name)
                 .ToList();
-            List<string> unlinked = others.Select(view => view.Name).ToList();
             // The project's other schedules in full (user, 2026-12-21: one sync from Revit), to import as
             // database schedules and to learn typical column widths. This replaces ExportScheduleWidths.
             List<object> otherSchedules = others
@@ -720,7 +714,6 @@ namespace DesignDataManager.Schedules
                     sent_by = Environment.UserName,
                     review,
                     schedules = found,
-                    unlinked,
                     other_schedules = otherSchedules,
                     // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
                     schedule_name_values = scheduleNameValues,

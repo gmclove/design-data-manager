@@ -2,6 +2,16 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-21: Merged family-sync and revit-sync into dev, and removed duplicates
+- `working-sheets` is held back: it moves the database to format 7, which 0.4.0 can't open.
+- Fixed leftover conflict markers in this changelog from the 12-14 merge of dev into family-sync.
+- Duplicates removed:
+  - `DdmFilterMatches` and `DdmViewTemplateMatches` now use `DdmFilterValue` and `DdmViewTemplateName`.
+  - The snapshot no longer sends `unlinked`, and Changes no longer lists the project's other schedules,
+    which New Schedules already shows.
+  - The old entry points `open_revit_changes`, `open_width_review` and `open_schedule_import` are gone:
+    everything opens Sync From Revit.
+
 ## 2026-12-21: Sync From Revit (branch revit-sync)
 - User: the ExportScheduleWidths route isn't how Revit -> DDM should work; build the one sync from plan.md.
   George's decisions:

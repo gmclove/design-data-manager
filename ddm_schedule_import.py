@@ -22,15 +22,6 @@ TITLE = "Import Schedules From Revit"
 class ScheduleImportWindows:
     """Mixin for ``DDMGUI``: the Import Schedules From Revit window."""
 
-    def open_schedule_import(self, folder=None):
-        """Import From Revit...: read the project snapshots in ``folder`` (by default the ``revit-sync``
-        folder next to the database) and open the import window."""
-        found = self._choose_revit_exports(TITLE, "project snapshots", folder)
-        if found is None:
-            return None
-        exports, folder = found
-        return self._schedule_import_window(exports, folder)
-
     def _schedule_import_window(self, exports, folder, container=None):
         window, close, in_tab = self._revit_window(TITLE, container)
         candidates = schedule_candidates(self.catalog, exports)

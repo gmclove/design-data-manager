@@ -10,7 +10,6 @@ from tkinter import filedialog, messagebox, ttk
 from config.app_paths import get_revit_snapshots_folder
 from revit_widths import apply_typical_widths, load_project_snapshots, typical_widths
 from table_view import CheckTable, select_bar
-from ddm_windows import owned
 
 
 def _inches(value):
@@ -50,15 +49,6 @@ class WidthReviewWindows:
                 parent=parent,
             )
         return (exports, folder) if exports else None
-
-    def open_width_review(self, folder=None):
-        """Column Widths From Revit...: read the project snapshots in ``folder`` (by default the
-        ``revit-sync`` folder next to the database) and open the review."""
-        found = self._choose_revit_exports("Column Widths From Revit", "project snapshots", folder)
-        if found is None:
-            return None
-        exports, folder = found
-        return self._width_review_window(exports, folder)
 
     def _width_review_window(self, exports, folder, container=None):
         window, close, in_tab = self._revit_window("Column Widths From Revit", container)

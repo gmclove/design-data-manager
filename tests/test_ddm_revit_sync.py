@@ -51,7 +51,7 @@ def test_note_conflict_options_are_exclusive_and_accept_one_shared_list(tmp_path
             "schedules": sent, "unlinked": [],
         }), encoding="utf-8")
 
-        window = gui.open_revit_changes()
+        window = gui.open_sync_from_revit("changes").tabs["changes"]
         notes = [(difference, selected) for difference, selected in window.checks if difference.kind == "comments"]
         assert [difference.parameter for difference, _selected in notes] == ["Model", "Working"]
         find_button(window, "Select All").invoke()
@@ -79,9 +79,11 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
         gui = DDMGUI(root)
         gui.checkpoint_path = tmp_path / "database.ddm.json"
         gui._mark_saved()
-        # Nothing sent yet.
-        assert gui.open_revit_changes() is None
-        assert "Nothing has been sent" in infos[-1][1]
+        # Nothing sent yet: the Changes tab says how to send.
+        sync = gui.open_sync_from_revit("changes")
+        assert any("Nothing has been sent" in widget.cget("text") for widget in sync.tabs["changes"].winfo_children()
+                   if isinstance(widget, ttk.Label))
+        sync.destroy()
 
         schedule = gui.catalog.schedules[0]
         spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
@@ -96,19 +98,20 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
             "columns": columns, "unavailable": [],
         }
         path = app_paths.get_revit_sync_path(gui.checkpoint_path)
-        data = {"version": 1, "project": "Test", "sent_at": "now", "schedules": [sent], "unlinked": ["Other"]}
+        data = {"version": 1, "project": "Test", "sent_at": "now", "schedules": [sent],
+                "other_schedules": [{"name": "Other", "columns": []}]}
         path.write_text(json.dumps(data), encoding="utf-8")
-        # Sent exactly as the database has it, other than the unlinked schedule: nothing to accept.
-        window = gui.open_revit_changes()
-        assert window.checks == []
-        assert list(window.information.values()) == [["Other"]]
-        assert str(find_button(window, "Select All").cget("state")) == "disabled"
-        window.destroy()
+        # Sent exactly as the database has it: nothing to accept. The project's other schedules are on the
+        # New Schedules tab, not listed again here (2026-12-21).
+        sync = gui.open_sync_from_revit("changes")
+        assert any("match the database" in widget.cget("text") for widget in sync.tabs["changes"].winfo_children()
+                   if isinstance(widget, ttk.Label))
+        sync.destroy()
 
         columns[0]["heading"] = "From Revit"
         sent["itemize"] = not spec["itemize"]
         path.write_text(json.dumps(data), encoding="utf-8")
-        window = gui.open_revit_changes()
+        window = gui.open_sync_from_revit("changes").tabs["changes"]
         root.update()
         checks = {difference.kind: var for difference, var in window.checks}
         assert set(checks) == {"heading", "itemize"}

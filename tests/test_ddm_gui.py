@@ -4299,12 +4299,15 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
             {"parameter": first.name, "guid": None, "heading": "", "width_feet": 0.75 / 12, "hidden": False},
             {"parameter": second.name, "guid": None, "heading": "", "width_feet": 2 / 12, "hidden": False},
         ]
-        (tmp_path / "Project.json").write_text(json.dumps(
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        (tmp_path / "revit-sync").mkdir()
+        (tmp_path / "revit-sync" / "Project.json").write_text(json.dumps(
             {"version": 1, "project": "Project", "schedules": [],
              "other_schedules": [{"name": "S", "category": "", "columns": columns}]}
         ), encoding="utf-8")
 
-        window = gui.open_width_review(tmp_path)
+        # Column Widths From Revit... opens Sync From Revit on its Column Widths tab.
+        window = gui.open_sync_from_revit("widths").tabs["widths"]
 
         assert {row["parameter"] for row in window.rows} == {first.name, second.name}
         assert window.accepted == set()  # nothing starts selected
@@ -4342,11 +4345,14 @@ def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_thei
              "families": [], "schedule_name_values": [], "filters": [], "columns": columns},
             {"name": "Nothing Known", "category": "Walls", "columns": [columns[2]]},
         ]
-        (tmp_path / "Project.json").write_text(json.dumps(
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        (tmp_path / "revit-sync").mkdir()
+        (tmp_path / "revit-sync" / "Project.json").write_text(json.dumps(
             {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         before = len(gui.catalog.schedules)
 
-        window = gui.open_schedule_import(tmp_path)
+        # Import From Revit... opens Sync From Revit on its New Schedules tab.
+        window = gui.open_sync_from_revit("new").tabs["new"]
 
         assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]
         assert window.chosen == set()  # nothing starts checked

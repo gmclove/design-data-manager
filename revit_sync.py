@@ -495,11 +495,8 @@ def _differences(catalog, specs, data, notes=True):
                 names, INFORMATION, can_apply=False, revit_value=names,
                 note="No longer in the database.",
             ))
-    for name in data.get("unlinked", ()):
-        differences.append(Difference(
-            name, INFORMATION, can_apply=False, revit_value=name,
-            note="Not linked to a database schedule.",
-        ))
+    # The project's other schedules (``other_schedules``; older add-ins sent their names as ``unlinked``) are
+    # Sync From Revit's New Schedules tab, so they aren't listed again here (2026-12-21).
     return differences
 
 
