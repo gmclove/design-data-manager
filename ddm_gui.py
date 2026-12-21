@@ -72,7 +72,7 @@ from revit_parameter_manager import (
     NO_FORMULA, PARAM_NAME_TERMS, SCHEDULE_FILTER_PARAM, Catalog, Param, Schedule,
     build_param_name, can_have_unit_format, guid_change_warning, linker_role_text, unit_format_fits,
 )
-from revit_addin import install_all, refresh_installed
+from revit_addin import install_all, outdated_installs, refresh_installed
 from app_update import UpdateError, available_update, install_update, remove_old_version, restart
 from revit_macro_module import (
     MACROS_ROOT, USER_SETTINGS_PATH, build_module, choose_module, chosen_module, find_macro_modules,
@@ -521,18 +521,25 @@ class DDMGUI(
         return installed
 
     def refresh_revit_addin(self):
-        """On the first start of a new version: bring the installed add-in up to this version's, so
-        updating the app updates it too. Returns the refreshed Revit years."""
-        if self._addin_setting("addin_app_version") == APP_VERSION:
+        """On start: bring the installed add-in up to this copy's build, so updating the app updates it too.
+        That's on the first start of a new version, and whenever the installed add-in isn't this copy's build
+        (user, 2026-12-21: a rebuild from build_addin.py never reached Revit). Returns the refreshed years."""
+        new_version = self._addin_setting("addin_app_version") != APP_VERSION
+        try:
+            outdated = outdated_installs()
+        except OSError:
+            outdated = []
+        if not new_version and not outdated:
             return []
         refreshed, problems = refresh_installed()
         if refreshed:
             self._append_message("Updated the Revit add-in for Revit " + ", ".join(map(str, refreshed)) + ".")
         if problems:
+            lead = ("The program is updated, but its Revit add-in isn't yet:" if new_version
+                    else "There's a newer build of the Revit add-in, but it isn't installed yet:")
             messagebox.showwarning(
                 "Update the Revit Add-in",
-                "The program is updated, but its Revit add-in isn't yet:\n\n" + "\n\n".join(problems)
-                + "\n\nThen click Install Revit Add-in...",
+                lead + "\n\n" + "\n\n".join(problems) + "\n\nThen click Install Revit Add-in...",
                 parent=getattr(self, "root", None),
             )
         else:

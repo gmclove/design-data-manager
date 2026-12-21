@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-21: A rebuilt add-in reaches Revit
+- User: no "close Revit" warning when rebuilding. `build_addin.py` only built into `dist/revit-addin`, and DDM
+  reinstalled only when APP_VERSION changed, so on dev a rebuild never reached Revit. That's likely why Revit
+  ran an add-in from before 12-10.
+- `build_addin.py` now installs each year it builds, and prints NOT INSTALLED with the close-Revit message
+  when Revit has the add-in open. `--no-install` only builds.
+- DDM on start also installs when the installed add-in isn't this copy's build (`outdated_installs`, comparing
+  files). If Revit has it open, the warning says a newer build is waiting.
+
 ## 2026-12-21: Families only on request after a save
 - User: family sync stays untested, so it mustn't ride along with schedule Apply (option 1). Apply and Apply
   Anyway now update schedules only. **Replace Families...** (CommandLink3) is its own choice, behind a Yes/No

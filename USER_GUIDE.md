@@ -327,9 +327,12 @@ want before ending its process.
 
 Restarting the computer also clears them.
 
-**Building it (developers):** `.conda\python.exe build_addin.py` builds it into
-`dist\revit-addin\<year>`; `build_exe.py` does this too and bundles the builds into the `.exe`. It
-needs the .NET SDK. Revit 2025 builds from a Revit API reference package (`Nice3point.Revit.Api`,
+**Building it (developers):** close Revit, then run `.conda\python.exe build_addin.py`. It builds the add-in
+into `dist\revit-addin\<year>`, then installs it for each Revit year it built, so the next Revit start uses
+it. If Revit still has the add-in open, it prints **NOT INSTALLED** and says to close Revit and run it again.
+`--no-install` only builds. `build_exe.py` builds too and bundles the builds into the `.exe`. When the
+Design Data Manager starts, it also installs a build that's newer than the installed add-in, or warns that
+Revit has to be closed first. It needs the .NET SDK. Revit 2025 builds from a Revit API reference package (`Nice3point.Revit.Api`,
 set in `revit_addin.API_PACKAGES`) for .NET 8, so one build loads on every Revit 2025 update (2025.5
 and later run .NET 10, which still loads it) and Revit 2025 needn't be installed. Later years build
 against that Revit, so it has to be installed. The code is in

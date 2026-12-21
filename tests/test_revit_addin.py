@@ -226,3 +226,32 @@ def test_the_addin_reads_the_linker_data_and_plans_linking(tmp_path, linker_cata
         "linked_to_update": 1,
     }
     assert plans["next_ids"] == ["AHU-0012", "PUMP-10000", "ITEM-0001"]
+
+
+def test_an_installed_addin_that_isnt_the_build_is_outdated(tmp_path):
+    from revit_addin import outdated_installs
+    build_dir, appdata = tmp_path / "build", tmp_path / "appdata"
+    fake_build(build_dir, 2025)
+    assert outdated_installs(build_dir, appdata) == []  # not installed: nothing to refresh
+    install_addin(2025, build_dir, appdata)
+    assert outdated_installs(build_dir, appdata) == []
+    (build_dir / "2025" / ADDIN_ASSEMBLY).write_bytes(b"rebuilt dll")
+    assert outdated_installs(build_dir, appdata) == [2025]
+
+
+def test_build_addin_installs_each_year_it_builds_and_says_when_revit_has_it_open(monkeypatch, capsys):
+    import build_addin
+    installed = []
+    monkeypatch.setattr(build_addin, "build_addin", lambda year: f"dist/{year}")
+    monkeypatch.setattr(build_addin, "install_addin", lambda year: installed.append(year) or f"addins/{year}")
+    assert build_addin.main([2025, 2026]) == 0
+    assert installed == [2025, 2026]
+    assert build_addin.main([2025], install=False) == 0
+    assert installed == [2025, 2026]
+
+    def locked(year):
+        raise AddinError(f"Revit {year} is using the add-in, so it can't be replaced. Close Revit {year}, then install again.")
+
+    monkeypatch.setattr(build_addin, "install_addin", locked)
+    assert build_addin.main([2025]) == 1
+    assert "NOT INSTALLED: Revit 2025 is using the add-in" in capsys.readouterr().out

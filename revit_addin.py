@@ -162,6 +162,26 @@ def installed_addin_years(appdata=None):
                   if folder.name.isdigit() and (folder / ADDIN_MANIFEST).is_file())
 
 
+def _installed_matches_build(year, build_dir=ADDIN_BUILD_DIR, appdata=None):
+    """Whether Revit ``year``'s installed add-in is this copy's build, file for file."""
+    source = Path(build_dir) / str(year)
+    target = addins_folder(year, appdata) / ADDIN_FOLDER_NAME
+    for path in source.iterdir():
+        if path.is_file():
+            installed = target / path.name
+            if not installed.is_file() or installed.read_bytes() != path.read_bytes():
+                return False
+    return True
+
+
+def outdated_installs(build_dir=ADDIN_BUILD_DIR, appdata=None):
+    """The Revit years with the add-in installed whose installed copy isn't this copy's build (a newer
+    build from ``build_addin.py``, say, user 2026-12-21: a rebuild never reached Revit)."""
+    built = set(built_years(build_dir))
+    return [year for year in installed_addin_years(appdata)
+            if year in built and not _installed_matches_build(year, build_dir, appdata)]
+
+
 def refresh_installed(build_dir=ADDIN_BUILD_DIR, appdata=None):
     """After the app is updated: reinstall the add-in where the user already has it, from this copy's
     builds. Returns ``(refreshed years, problems)``; a problem is usually Revit having it open."""
