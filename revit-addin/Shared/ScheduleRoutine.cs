@@ -1356,7 +1356,7 @@ namespace DesignDataManager.Schedules
             foreach (DdmFilter rule in spec.Filters)
             {
                 string described = $"{rule.Parameter} {rule.Condition} {rule.Value}".TrimEnd();
-                if (!fieldIds.TryGetValue(rule.Parameter, out ScheduleFieldId fieldId))
+                if (!fieldIds.TryGetValue(rule.Parameter, out ScheduleFieldId? fieldId))
                 {
                     problems.Add($"{viewName}: filter '{described}' skipped: '{rule.Parameter}' isn't a column here.");
                     continue;
