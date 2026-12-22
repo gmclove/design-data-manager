@@ -625,12 +625,48 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
+        /// Send to DDM: ask whether to send the database's schedules only, or the project's other schedules too,
+        /// then send. The other schedules are slow (user, 2026-12-22: 140 took 25 minutes in a big cloud model,
+        /// while 52 database schedules took a minute), so they're only sent on request. Returns whether it sent.
+        /// </summary>
+        public bool AskAndSendSchedules(Document? doc, string syncPath, bool review = false)
+        {
+            if (doc == null)
+            {
+                TaskDialog.Show(DdmTitle, "No active Revit document is open.");
+                return false;
+            }
+            int others = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Count(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule);
+            var dialog = new TaskDialog(DdmTitle)
+            {
+                MainInstruction = "Send this project's schedules to the Design Data Manager",
+                MainContent = "Revit can't be used while it sends.",
+                CommonButtons = TaskDialogCommonButtons.Cancel,
+            };
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Database schedules",
+                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync From Revit. "
+                + "Usually a minute or two.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Database schedules and the project's other schedules",
+                $"Also every other schedule in the project (about {others} in all), for New Schedules and Column Widths. "
+                + "Slow: about 10 seconds a schedule in a big model, so this can take half an hour.");
+            TaskDialogResult result = dialog.Show();
+            if (result != TaskDialogResult.CommandLink1 && result != TaskDialogResult.CommandLink2)
+            {
+                return false;
+            }
+            return SendSchedules(doc, syncPath, review: review, includeOthers: result == TaskDialogResult.CommandLink2);
+        }
+
+        /// <summary>
         /// Write what this project's database schedules look like to <paramref name="syncPath"/>, so the
         /// Design Data Manager can show what changed in Revit. Changes nothing in Revit. With
-        /// <paramref name="quiet"/>, it reports only problems (the add-in sends before opening the app).
-        /// Returns whether the file was written.
+        /// <paramref name="quiet"/>, it reports only problems. With <paramref name="includeOthers"/>, the
+        /// project's other schedules are described too (slow); otherwise the last ones sent for this project are
+        /// kept. Returns whether the file was written.
         /// </summary>
-        public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false)
+        public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false,
+            bool includeOthers = false)
         {
             if (doc == null)
             {
@@ -684,19 +720,36 @@ namespace DesignDataManager.Schedules
             }
             timing["database_schedules_ms"] = clock.ElapsedMilliseconds;
             clock.Restart();
-            List<ViewSchedule> others = projectSchedules
-                .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
-                .OrderBy(view => view.Name)
-                .ToList();
-            // The project's other schedules in full (user, 2026-12-21: one sync from Revit), to import as
-            // database schedules and to learn typical column widths. This replaces ExportScheduleWidths.
-            List<object> otherSchedules = others
-                .Select(view => DdmDescribeOther(doc, view, index))
-                .Where(schedule => schedule != null)
-                .Select(schedule => schedule!)
-                .ToList();
-            timing["other_schedules_ms"] = clock.ElapsedMilliseconds;
-            clock.Restart();
+            string projectFile = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            string projectFolder = Path.Combine(Path.GetDirectoryName(syncPath) ?? "", "revit-sync");
+            string projectPath = Path.Combine(projectFolder, projectFile + ".json");
+            // The project's other schedules in full (user, 2026-12-21), to import as database schedules and to
+            // learn typical column widths. Only on request (2026-12-22: about 10 s each in a big model); otherwise
+            // the ones this project last sent are kept, so New Schedules and Column Widths don't lose them.
+            object otherSchedules;
+            int otherCount;
+            string? othersSentAt;
+            if (includeOthers)
+            {
+                List<object> described = projectSchedules
+                    .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
+                    .OrderBy(view => view.Name)
+                    .Select(view => DdmDescribeOther(doc, view, index))
+                    .Where(schedule => schedule != null)
+                    .Select(schedule => schedule!)
+                    .ToList();
+                timing["other_schedules_ms"] = clock.ElapsedMilliseconds;
+                clock.Restart();
+                otherSchedules = described;
+                otherCount = described.Count;
+                othersSentAt = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            }
+            else
+            {
+                (System.Text.Json.Nodes.JsonArray kept, othersSentAt) = DdmKeptOtherSchedules(projectPath);
+                otherSchedules = kept;
+                otherCount = kept.Count;
+            }
             List<object> scheduleNameValues = DdmScheduleNameValues(doc, index);
             timing["schedule_name_values_ms"] = clock.ElapsedMilliseconds;
             if (reading != null && reading.GetStatus() == TransactionStatus.Started)
@@ -715,9 +768,11 @@ namespace DesignDataManager.Schedules
                     review,
                     schedules = found,
                     other_schedules = otherSchedules,
+                    // When the other schedules were described (null: never sent from this project).
+                    other_schedules_sent_at = othersSentAt,
                     // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
                     schedule_name_values = scheduleNameValues,
-                    other_schedule_count = otherSchedules.Count,
+                    other_schedule_count = otherCount,
                     timing,
                     // What was last synced, per schedule GUID, for a three-way comparison.
                     synced = tracker.AllSynced().ToDictionary(
@@ -727,10 +782,8 @@ namespace DesignDataManager.Schedules
                 // the review opens on; each project also keeps its own copy, in the revit-sync folder next to
                 // it, so the app can learn from every project's schedules.
                 DdmWriteThrough(syncPath, json);
-                string projectFile = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-                string projectFolder = Path.Combine(Path.GetDirectoryName(syncPath) ?? "", "revit-sync");
                 Directory.CreateDirectory(projectFolder);
-                DdmWriteThrough(Path.Combine(projectFolder, projectFile + ".json"), json);
+                DdmWriteThrough(projectPath, json);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -741,8 +794,10 @@ namespace DesignDataManager.Schedules
             if (!quiet)
             {
                 long seconds = timing.Values.Sum() / 1000;
-                string message = $"Sent {found.Count} database schedule(s) and {otherSchedules.Count} of the project's own "
-                    + $"schedule(s) in {seconds} s to:\n{syncPath}\n\nIn the Design Data Manager, click Sync From Revit.";
+                string message = includeOthers
+                    ? $"Sent {found.Count} database schedule(s) and {otherCount} of the project's own schedule(s) in {seconds} s to:\n{syncPath}"
+                    : $"Sent {found.Count} database schedule(s) in {seconds} s to:\n{syncPath}";
+                message += "\n\nIn the Design Data Manager, click Sync From Revit.";
                 if (missing.Count > 0)
                 {
                     message += $"\n\nNot in this project ({missing.Count}):\n" + DdmShortList(missing);
@@ -750,6 +805,29 @@ namespace DesignDataManager.Schedules
                 TaskDialog.Show(DdmTitle, message);
             }
             return true;
+        }
+
+        /// <summary>The other schedules this project last sent, and when; none if it never sent them.</summary>
+        private static (System.Text.Json.Nodes.JsonArray Schedules, string? SentAt) DdmKeptOtherSchedules(string projectPath)
+        {
+            try
+            {
+                if (File.Exists(projectPath)
+                    && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(projectPath)) is System.Text.Json.Nodes.JsonObject last
+                    && last["other_schedules"] is System.Text.Json.Nodes.JsonArray schedules
+                    && schedules.Count > 0)
+                {
+                    string? sentAt = last["other_schedules_sent_at"]?.GetValue<string>() ?? last["sent_at"]?.GetValue<string>();
+                    last.Remove("other_schedules");  // detached, so it can go in the new file
+                    return (schedules, sentAt);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is InvalidOperationException || ex is FormatException)
+            {
+                // Unreadable: start again without them.
+            }
+            return (new System.Text.Json.Nodes.JsonArray(), null);
         }
 
         private static void DdmWriteThrough(string path, string text)

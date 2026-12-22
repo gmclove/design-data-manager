@@ -201,7 +201,7 @@ class RevitSyncWindows:
     # --- opened from Revit: review straight away ----------------------------------
 
     def start_revit_review_watch(self):
-        """Watch for Revit asking for a review: the add-in's Design Data Manager button sends a
+        """Watch for Revit asking for a review: the add-in's Send to DDM button sends a
         snapshot marked ``"review": true``, then opens this app (or leaves it to notice)."""
         self._revit_snapshot_seen = None
         self._poll_revit_snapshot()

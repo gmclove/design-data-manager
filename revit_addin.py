@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from config.app_paths import ADDIN_BUILD_DIR, PROJECT_ROOT
@@ -125,6 +126,23 @@ def manifest_text():
     return MANIFEST_TEMPLATE.format(
         assembly=f"{ADDIN_FOLDER_NAME}\\{ADDIN_ASSEMBLY}", addin_id=ADDIN_ID, full_class=ADDIN_CLASS,
     )
+
+
+# AllowSetForegroundWindow's "any process".
+_ASFW_ANY = 0xFFFFFFFF
+
+
+def allow_revit_forward():
+    """Let Revit come to the front, to ask about a save (user, 2026-12-22: its question opened behind this
+    window, unseen, and Revit seemed frozen). Windows lets only the program in front allow that, and this is
+    it when the user saves. Returns whether it was allowed; does nothing off Windows."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.AllowSetForegroundWindow(ctypes.c_uint32(_ASFW_ANY)))
+    except (AttributeError, OSError):
+        return False
 
 
 def install_addin(year, build_dir=ADDIN_BUILD_DIR, appdata=None):

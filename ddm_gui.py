@@ -72,7 +72,7 @@ from revit_parameter_manager import (
     NO_FORMULA, PARAM_NAME_TERMS, SCHEDULE_FILTER_PARAM, Catalog, Param, Schedule,
     build_param_name, can_have_unit_format, guid_change_warning, linker_role_text, unit_format_fits,
 )
-from revit_addin import install_all, outdated_installs, refresh_installed
+from revit_addin import allow_revit_forward, install_all, outdated_installs, refresh_installed
 from app_update import UpdateError, available_update, install_update, remove_old_version, restart
 from revit_macro_module import (
     MACROS_ROOT, USER_SETTINGS_PATH, build_module, choose_module, chosen_module, find_macro_modules,
@@ -757,6 +757,8 @@ class DDMGUI(
             temporary = output_path.with_name(output_path.name + ".tmp")
             temporary.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
             temporary.replace(output_path)
+            # The add-in asks about the save in Revit: let its question come to the front.
+            allow_revit_forward()
         except (OSError, ValueError) as exc:
             messagebox.showerror(
                 "Schedules File Export Failed",

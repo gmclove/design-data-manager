@@ -1,7 +1,7 @@
 """Sync From Revit (user, 2026-12-21): one window for everything that comes back from Revit.
 
-The add-in's Design Data Manager button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a
-Revit project: the database's schedules as they are there, and the project's other schedules. The latest
+The add-in's Send to DDM button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a Revit
+project: the database's schedules as they are there, and, when chosen (slow), the project's other schedules. The latest
 send is ``<database>.revit-sync.json``, and each project keeps its own copy in the ``revit-sync`` folder. This
 window sorts them into three tabs:
 
@@ -83,8 +83,9 @@ class SyncFromRevitWindows:
         notebook = ttk.Notebook(window)
         notebook.pack(fill="both", expand=True, padx=12, pady=(4, 0))
         tabs = {}
-        how_to_send = ("In Revit, click Design Data Manager on the Design Data tab (or run the SendSchedulesToDatabase "
-                       "macro). It sends the project's schedules here.")
+        how_to_send = ("In Revit, click Send to DDM on the Design Data tab (or run the SendSchedulesToDatabase macro). "
+                       "New Schedules and Column Widths need its second choice, which also sends the project's other "
+                       "schedules (slow).")
 
         def message(frame, text):
             ttk.Label(frame, text=text, wraplength=1100, justify="left").pack(anchor="w", padx=12, pady=12)

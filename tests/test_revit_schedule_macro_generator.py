@@ -298,6 +298,8 @@ def test_the_macro_sends_to_the_sync_path_and_has_no_widths_export():
     """Sync From Revit replaced ExportScheduleWidths (user, 2026-12-21)."""
     source = generate_schedule_macro_source(make_catalog(), sync_path=r"C:\data\database.revit-sync.json")
     assert "public void SendSchedulesToDatabase()" in source
+    # It asks first whether to send the project's other schedules too (slow, user 2026-12-22).
+    assert "DdmRoutine().AskAndSendSchedules(ActiveUIDocument?.Document, DdmSyncPath);" in source
     assert 'private const string DdmSyncPath = "C:\\\\data\\\\database.revit-sync.json";' in source
     assert "void ExportScheduleWidths" not in source and "DdmWidthsFolder" not in source
 

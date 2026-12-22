@@ -1,6 +1,6 @@
 """Typical column widths from Revit schedules.
 
-Sync From Revit (the add-in's Design Data Manager button, or the SendSchedulesToDatabase macro) keeps one
+Sync From Revit (the add-in's Send to DDM button, or the SendSchedulesToDatabase macro) keeps one
 snapshot per Revit project in the ``revit-sync`` folder next to the database (see
 ``revit_schedule_macro_generator``). Its ``other_schedules`` are the project's own schedules. Here they're read,
 each parameter's typical width is worked out, and chosen ones become the parameters' Default Column Widths.
@@ -42,7 +42,7 @@ def load_project_snapshots(folder):
             continue
         exports.append((path, {
             "project": data.get("project") or path.stem,
-            "exported_at": data.get("sent_at") or "",
+            "exported_at": data.get("other_schedules_sent_at") or data.get("sent_at") or "",
             "schedules": data["other_schedules"],
             "schedule_name_values": data.get("schedule_name_values") or [],
         }))

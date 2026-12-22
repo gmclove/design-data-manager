@@ -294,14 +294,17 @@ def family_parameter_data(catalog, shared_parameter_file=""):
     return {"shared_parameter_file": str(shared_parameter_file or ""), "families": families}
 
 
-# A project snapshot (the add-in's Design Data Manager button, or the SendSchedulesToDatabase macro), read by
+# A project snapshot (the add-in's Send to DDM button, or the SendSchedulesToDatabase macro), read by
 # revit_sync (the database's schedules) and revit_project_schedules (the project's other schedules):
 # {"version", "project", "sent_at", "sent_by", "review", "schedules": [<the database's, per role>], "unlinked",
 #  "schedule_name_values", "synced",
 #  "other_schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
 #                       "filter_value", "view_template",
 #                       "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}],
-#                       "header_groups"}]}
+#                       "header_groups"}],
+#  "other_schedules_sent_at"}
+# The other schedules are described only when asked for (slow); otherwise the project's last ones are kept, with
+# "other_schedules_sent_at" saying when they were sent.
 # The latest send is <database>.revit-sync.json; each project's own copy is revit-sync/<project>.json.
 
 
@@ -422,12 +425,12 @@ namespace /*NAMESPACE*/
 
         /// <summary>
         /// Send this project's schedules to the Design Data Manager (Sync From Revit): the database's
-        /// schedules, to review changes, and the project's other schedules, to import and to learn typical
-        /// column widths. Changes nothing in Revit. The add-in's Design Data Manager button does the same.
+        /// schedules, to review changes, and, if chosen (slow), the project's other schedules, to import and to
+        /// learn typical column widths. Changes nothing in Revit. The add-in's Send to DDM button does the same.
         /// </summary>
         public void SendSchedulesToDatabase()
         {
-            DdmRoutine().SendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
+            DdmRoutine().AskAndSendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
         }
     }
 }

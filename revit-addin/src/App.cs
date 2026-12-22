@@ -49,7 +49,17 @@ namespace DesignDataManager.Revit
             {
                 Image = RibbonIcons.Database(16),
                 LargeImage = RibbonIcons.Database(32),
-                ToolTip = "Open the Design Data Manager on Review Revit Changes: the schedule changes made in this project since the last sync.",
+                ToolTip = "Open the Design Data Manager, or bring it to the front. Sends nothing; Send to DDM does that.",
+            });
+            panel.AddItem(new PushButtonData(
+                "DdmSendToApp", "Send to\nDDM", assembly, typeof(SendToAppCommand).FullName)
+            {
+                Image = RibbonIcons.SyncLinked(16),
+                LargeImage = RibbonIcons.SyncLinked(32),
+                ToolTip = "Send this project's schedules to the Design Data Manager and open Sync From Revit.",
+                LongDescription = "Asks first: the database's schedules (for Changes, usually a minute or two), or those "
+                    + "and the project's other schedules too (for New Schedules and Column Widths; slow, about 10 seconds "
+                    + "a schedule in a big model). Revit can't be used while it sends. Changes nothing in Revit.",
             });
             _sync = new SyncWatcher();
             _sync.Start(application);

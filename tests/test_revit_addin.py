@@ -255,3 +255,10 @@ def test_build_addin_installs_each_year_it_builds_and_says_when_revit_has_it_ope
     monkeypatch.setattr(build_addin, "install_addin", locked)
     assert build_addin.main([2025]) == 1
     assert "NOT INSTALLED: Revit 2025 is using the add-in" in capsys.readouterr().out
+
+
+def test_allowing_revit_forward_does_nothing_off_windows(monkeypatch):
+    """Saving lets Revit's question about the save come to the front (user, 2026-12-22); only Windows has that."""
+    import revit_addin
+    monkeypatch.setattr(revit_addin.sys, "platform", "linux")
+    assert revit_addin.allow_revit_forward() is False

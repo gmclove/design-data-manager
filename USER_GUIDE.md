@@ -189,18 +189,22 @@ was fixed or skipped is listed in Messages.
 
 Everything that comes back from Revit goes through one step and one window (user, 2026-12-21).
 
-**In Revit:** click **Design Data Manager** on the Design Data tab, or run the `SendSchedulesToDatabase`
-macro. It changes nothing in Revit, and sends one snapshot of the project:
-- the database's schedules as they are in the project, with their filters and view template;
-- the project's other schedules (made by hand, not built from the database), in full.
+**In Revit:** click **Send to DDM** on the Design Data tab, or run the `SendSchedulesToDatabase` macro. It
+changes nothing in Revit. It asks what to send, then sends one snapshot of the project:
+- **Database schedules:** the database's schedules as they are in the project, with their filters and view
+  template. That's what the Changes tab needs. Usually a minute or two.
+- **Database schedules and the project's other schedules:** also the schedules made by hand, not built from
+  the database, in full, for New Schedules and Column Widths. This is slow: about 10 seconds a schedule in a
+  big model (140 took 25 minutes in a big cloud project), and Revit can't be used meanwhile. A send without
+  them keeps the ones the project sent last.
 
 The latest send is `database.revit-sync.json`. Each project also keeps its own copy in a `revit-sync` folder
 next to the database, so DDM learns from every project you've sent. When it's done, the snapshot lists
 how long each step took. If sending is slow in a big project, look at those times (`timing` in the file).
 This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 
-**In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. The add-in's button opens
-it on Changes:
+**In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. Send to DDM opens it on
+Changes:
 
 - **Changes:** what changed in Revit on the database's schedules, from the latest send. Accept the changes
   to take, then Save.
@@ -259,9 +263,11 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
-- **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
-  on **Sync From Revit** (Changes tab): the changes made in Revit since the last sync, to accept into the database.
+- **Design Data Manager:** opens the app, or brings it to the front. It sends nothing, so it's instant.
   The app has to have been opened once, so Revit knows where it is.
+- **Send to DDM:** sends this project's schedules to the app and opens it on **Sync From Revit** (Changes
+  tab): the changes made in Revit since the last sync, to accept into the database. It asks whether to send
+  the project's other schedules too (slow; see **Sync From Revit**).
 
 **Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
 taken back from Revit). So every change knows which side made it:
@@ -269,8 +275,9 @@ taken back from Revit). So every change knows which side made it:
 - **Changed in Revit:** listed in Sync From Revit's Changes tab; click `[ ]` in the Accept column (or focus a row and
   press **Space**) to select changes, then **Accept Selected** and Save.
 - **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
-  **Apply** updates them now, **Review** picks which, **Later** asks again when a project is next opened
-  or switched to. Nothing changes in the model without a click.
+  **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
+  or switched to. Nothing changes in the model without a click. The question comes to the front over the
+  app; if checking goes wrong, it says so instead of leaving Revit stuck.
 - **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's).
   Apply leaves those schedules alone; **Apply Anyway** updates them too, replacing Revit's changes.
 - **Not yet synced:** a database schedule that's in the project but was never synced there (built by an older

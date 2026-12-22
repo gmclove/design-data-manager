@@ -100,6 +100,22 @@ namespace DesignDataManager.Revit
 
         public void Execute(UIApplication application)
         {
+            // Any error is shown, not left to Revit (user, 2026-12-22: it froze or closed Revit, with no message).
+            try
+            {
+                CheckAndAsk(application);
+            }
+            catch (Exception ex)
+            {
+                _pending = false;
+                TaskDialog.Show(Title, "The database was saved, but checking this project's schedules went wrong:\n\n"
+                    + ex.GetType().Name + ": " + ex.Message
+                    + "\n\nNothing was changed. Use Build Schedules to update schedules by hand.");
+            }
+        }
+
+        private void CheckAndAsk(UIApplication application)
+        {
             Document? doc = application.ActiveUIDocument?.Document;
             if (!_pending || doc == null || doc.IsFamilyDocument || doc.IsReadOnly)
             {
@@ -200,6 +216,9 @@ namespace DesignDataManager.Revit
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Replace Families...",
                     "Replace the families listed with clean copies from the database. Asks first. Schedules aren't changed.");
             }
+            // The app was in front when it saved, and allowed Revit to come forward, so the question isn't hidden
+            // behind it.
+            Foreground.Bring(application.MainWindowHandle);
             TaskDialogResult result = dialog.Show();
             switch (result)
             {

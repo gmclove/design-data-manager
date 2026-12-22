@@ -149,6 +149,25 @@ namespace DesignDataManager.Revit
             }
         }
 
+        /// <summary>The running app's main window, or zero.</summary>
+        public static IntPtr AppWindow()
+        {
+            try
+            {
+                int? id = Read()["app_pid"]?.GetValue<int>();
+                if (id == null)
+                {
+                    return IntPtr.Zero;
+                }
+                using System.Diagnostics.Process process = System.Diagnostics.Process.GetProcessById(id.Value);
+                return process.HasExited ? IntPtr.Zero : process.MainWindowHandle;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException || ex is FormatException)
+            {
+                return IntPtr.Zero;
+            }
+        }
+
         /// <summary>How to start the app, as the program and its arguments; null if it hasn't run yet.</summary>
         public static string[]? AppCommand()
         {

@@ -2,6 +2,27 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-22: Design Data Manager button only opens; Send to DDM sends; after-save prompt can't hide
+- User: Revit froze, and the after-save prompt stopped appearing. Revit's journal: one click of the Design Data
+  Manager button kept Revit busy for 1,563 s (14 to 25 GB). The send file's timing: 52 database schedules 65 s,
+  140 other schedules 1,497 s. Reading a schedule's table makes Revit recalculate it, and this cloud model's are
+  large. The button started DDM first, so it looked like closing DDM froze Revit. The after-save check can't run
+  while a command is running.
+- **Design Data Manager** now only opens the app, or brings it to the front (`Foreground.Bring`,
+  `AddinSettings.AppWindow`).
+- New **Send to DDM** button (`SendToAppCommand`). The macro `SendSchedulesToDatabase` now uses the same
+  `AskAndSendSchedules`. It asks whether to send the database's schedules, or those and the project's other
+  schedules (slow).
+  - `SendSchedules(..., includeOthers)`: without them, the project's copy keeps the other schedules it last
+    sent (`DdmKeptOtherSchedules`).
+  - `other_schedules_sent_at` says when they were sent; `load_project_snapshots` dates them by it.
+- After-save prompt:
+  - `SyncWatcher.Execute` catches any error and shows it, instead of leaving it to Revit.
+  - Before asking, it brings Revit to the front. DDM allows that when it writes the schedules file
+    (`revit_addin.allow_revit_forward`, AllowSetForegroundWindow), because the prompt could open hidden
+    behind DDM.
+- Not compiled or tried in Revit yet.
+
 ## 2026-12-21: A rebuilt add-in reaches Revit
 - User: no "close Revit" warning when rebuilding. `build_addin.py` only built into `dist/revit-addin`, and DDM
   reinstalled only when APP_VERSION changed, so on dev a rebuild never reached Revit. That's likely why Revit

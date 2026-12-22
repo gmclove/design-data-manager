@@ -101,3 +101,15 @@ def test_project_snapshots_are_read_from_the_folder_and_bad_files_reported(tmp_p
     assert exports[0][1]["schedules"] == snapshot["other_schedules"]
     assert exports[0][1]["exported_at"] == "2026-12-21 10:00"
     assert sorted(path.name for path, _error in problems) == ["B.json", "Old.json"]
+
+
+def test_a_snapshot_dates_its_other_schedules_by_when_they_were_sent(tmp_path):
+    """Send to DDM keeps a project's other schedules from an earlier send unless asked to resend them (slow,
+    user 2026-12-22); their date is when they were sent, not the latest send."""
+    snapshot = {"version": 1, "project": "A", "sent_at": "2026-12-22 10:00", "schedules": [],
+                "other_schedules": export("A")["schedules"], "other_schedules_sent_at": "2026-12-20 09:00"}
+    (tmp_path / "A.json").write_text(json.dumps(snapshot), encoding="utf-8")
+
+    exports, _problems = load_project_snapshots(tmp_path)
+
+    assert exports[0][1]["exported_at"] == "2026-12-20 09:00"
