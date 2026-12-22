@@ -170,13 +170,37 @@ namespace DesignDataManager.Schedules
         public string[] Columns { get; }
     }
 
+    /// <summary>
+    /// One Filter tab rule after the filter value's own (user, 2026-12-22): Revit's ScheduleFilter, its condition
+    /// a ScheduleFilterType name. Kind is how Revit holds the value ("text", "integer", "number" in the project's
+    /// units, "element" by name), or blank to work it out from the column.
+    /// </summary>
+    public sealed class DdmFilter
+    {
+        public DdmFilter(string parameter, string condition, string value, string kind = "")
+        {
+            Parameter = parameter;
+            Condition = condition;
+            Value = value;
+            Kind = kind;
+        }
+
+        public string Parameter { get; }
+        public string Condition { get; }
+        public string Value { get; }
+        public string Kind { get; }
+    }
+
     public sealed class DdmSchedule
     {
         public DdmSchedule(
             string name, string guid, string filterValue, bool itemize, string viewTemplate,
             DdmColumn[] columns, DdmHeaderGroup[] headerGroups, DdmSorting? sorting = null,
-            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null)
+            DdmComment[]? comments = null, DdmSheetPart[]? sheetParts = null, DdmFilter[]? filters = null,
+            bool filterBySheet = false)
         {
+            Filters = filters ?? Array.Empty<DdmFilter>();
+            FilterBySheet = filterBySheet;
             Name = name;
             Guid = guid;
             FilterValue = filterValue;
@@ -200,6 +224,9 @@ namespace DesignDataManager.Schedules
         public DdmComment[] Comments { get; }
         // Empty unless the schedule is split into sheet parts.
         public DdmSheetPart[] SheetParts { get; }
+        // The Filter tab's rules after the filter value's own, and Filter by sheet.
+        public DdmFilter[] Filters { get; }
+        public bool FilterBySheet { get; }
     }
 
     /// <summary>A parameter by name and shared-parameter GUID (blank when the database has none).</summary>
@@ -322,7 +349,8 @@ namespace DesignDataManager.Schedules
         public static string SpecJson(DdmSchedule spec)
         {
             object basics = SpecBasics(spec);
-            if (spec.Sorting.IsNone && spec.Comments.Length == 0 && spec.SheetParts.Length == 0)
+            if (spec.Sorting.IsNone && spec.Comments.Length == 0 && spec.SheetParts.Length == 0
+                && spec.Filters.Length == 0 && !spec.FilterBySheet)
             {
                 // Without sorting, the same text as before sorting was added, so the last sync of
                 // an unsorted schedule without notes still matches.
@@ -340,6 +368,14 @@ namespace DesignDataManager.Schedules
                     name = part.Name,
                     columns = part.Columns,
                 }));
+            }
+            if (spec.Filters.Length > 0)
+            {
+                node["filters"] = JsonSerializer.SerializeToNode(FiltersJson(spec.Filters));
+            }
+            if (spec.FilterBySheet)
+            {
+                node["filter_by_sheet"] = true;
             }
             if (spec.Comments.Length > 0)
             {
@@ -370,6 +406,23 @@ namespace DesignDataManager.Schedules
             show_grand_total_count = sorting.ShowGrandTotalCount,
             grand_total_title = sorting.GrandTotalTitle,
         };
+
+        /// <summary>Filter rules in schedule_specs' shape (schedule_filter in the database); kind only when known.</summary>
+        public static List<Dictionary<string, string>> FiltersJson(IEnumerable<DdmFilter> filters) =>
+            filters.Select(filter =>
+            {
+                var data = new Dictionary<string, string>
+                {
+                    ["parameter"] = filter.Parameter,
+                    ["condition"] = filter.Condition,
+                    ["value"] = filter.Value,
+                };
+                if (filter.Kind.Length > 0)
+                {
+                    data["kind"] = filter.Kind;
+                }
+                return data;
+            }).ToList();
 
         private static object ColumnJson(DdmColumn column)
         {
@@ -571,7 +624,12 @@ namespace DesignDataManager.Schedules
                     ? partNodes.EnumerateArray().Select(part => new DdmSheetPart(
                         Text(part, "name"),
                         part.GetProperty("columns").EnumerateArray().Select(name => name.GetString() ?? "").ToArray())).ToArray()
-                    : null);
+                    : null,
+                spec.TryGetProperty("filters", out JsonElement filterNodes) && filterNodes.ValueKind == JsonValueKind.Array
+                    ? filterNodes.EnumerateArray().Select(filter => new DdmFilter(
+                        Text(filter, "parameter"), Text(filter, "condition"), Text(filter, "value"), Text(filter, "kind"))).ToArray()
+                    : null,
+                Flag(spec, "filter_by_sheet", false));
         }
 
         private static bool Flag(JsonElement element, string name, bool fallback) =>

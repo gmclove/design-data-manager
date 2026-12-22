@@ -1510,6 +1510,118 @@ def sorting_summary(data):
 	return '; '.join(parts)
 
 
+# --- Filter: Revit's ScheduleFilter rules and the Filter tab's Filter by sheet (user, 2026-12-22) ----------
+
+# Revit's Filter tab has eight rules. The first is always the schedule's own "IPS_GROUP_Schedule_Name equals
+# <filter value>", which picks its families' elements; the rest are the schedule's ``filters``.
+MAX_SCHEDULE_FILTERS = 8
+# Revit's ScheduleFilterType names, with the words its Filter tab uses.
+FILTER_CONDITIONS = {
+	'Equal': 'equals',
+	'NotEqual': 'does not equal',
+	'GreaterThan': 'is greater than',
+	'GreaterThanOrEqual': 'is greater than or equal to',
+	'LessThan': 'is less than',
+	'LessThanOrEqual': 'is less than or equal to',
+	'Contains': 'contains',
+	'NotContains': 'does not contain',
+	'BeginsWith': 'begins with',
+	'NotBeginsWith': 'does not begin with',
+	'EndsWith': 'ends with',
+	'NotEndsWith': 'does not end with',
+	'HasValue': 'has a value',
+	'HasNoValue': 'has no value',
+	'IsAssociatedWithGlobalParameter': 'is associated with global parameter',
+	'IsNotAssociatedWithGlobalParameter': 'is not associated with global parameter',
+}
+# Conditions with no value to compare with.
+VALUELESS_FILTER_CONDITIONS = ('HasValue', 'HasNoValue', 'HasParameter')
+# How Revit holds a rule's value: text, a whole number (Yes/No too), a number in the project's units, or an
+# element (a level, phase or global parameter) by name. Blank: worked out from the column in Revit.
+FILTER_VALUE_KINDS = ('text', 'integer', 'number', 'element')
+_TEXT_DTYPES = ('Text', 'Multiline Text', 'URL')
+_COMPARISONS = ('Equal', 'NotEqual', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual')
+_TEXT_CONDITIONS = ('Contains', 'NotContains', 'BeginsWith', 'NotBeginsWith', 'EndsWith', 'NotEndsWith')
+
+
+def filter_condition_label(condition):
+	"""The Filter tab's words for a condition; a condition Revit adds later shows as its name."""
+	return FILTER_CONDITIONS.get(condition, condition)
+
+
+def filter_conditions_for(dtype):
+	"""The conditions Revit offers for a column of this data type, in its order."""
+	if dtype in _TEXT_DTYPES:
+		return list(_COMPARISONS + _TEXT_CONDITIONS) + ['HasValue', 'HasNoValue']
+	if dtype == 'Yes/No':
+		return ['Equal', 'NotEqual', 'HasValue', 'HasNoValue']
+	if dtype == 'Integer' or can_have_unit_format(dtype):
+		return list(_COMPARISONS) + ['HasValue', 'HasNoValue']
+	return list(_COMPARISONS + _TEXT_CONDITIONS) + ['HasValue', 'HasNoValue']
+
+
+def schedule_filter(parameter, condition='Equal', value='', kind=None):
+	"""One Filter tab rule, as Revit's ``ScheduleFilter`` holds it: ``{"parameter", "condition", "value"}``,
+	plus ``"kind"`` when known (``FILTER_VALUE_KINDS``). The condition is a ScheduleFilterType name; the
+	Filter tab's words are accepted too."""
+	parameter = _clean_optional(parameter)
+	if parameter is None:
+		raise ValueError('A filter needs a column to filter by.')
+	condition = str(condition or '').strip()
+	condition = {label: name for name, label in FILTER_CONDITIONS.items()}.get(condition, condition)
+	if not condition:
+		raise ValueError("The filter on '{}' needs a condition.".format(parameter))
+	rule = {
+		'parameter': parameter,
+		'condition': condition,
+		'value': '' if condition in VALUELESS_FILTER_CONDITIONS or value is None else str(value),
+	}
+	kind = _clean_optional(kind)
+	if kind is not None:
+		if kind not in FILTER_VALUE_KINDS:
+			raise ValueError("Unknown filter value kind '{}'.".format(kind))
+		rule['kind'] = kind
+	return rule
+
+
+def _filter_value_key(value):
+	"""A rule's value as compared: Yes/No as 1/0, numbers as numbers (10 and 10.0 are the same)."""
+	text = value.strip()
+	if text.lower() in ('yes', 'no'):
+		return '1' if text.lower() == 'yes' else '0'
+	try:
+		return '{:.9g}'.format(float(text))
+	except ValueError:
+		return text
+
+
+def normalized_filters(filters, filter_by_sheet=False):
+	"""A schedule's filters as compared (the database's and Revit's): each rule without its kind, values
+	compared as ``_filter_value_key`` does, and Filter by sheet."""
+	rules = [schedule_filter(**rule) for rule in filters or []]
+	return {
+		'filters': [
+			{'parameter': rule['parameter'], 'condition': rule['condition'], 'value': _filter_value_key(rule['value'])}
+			for rule in rules
+		],
+		'filter_by_sheet': bool(filter_by_sheet),
+	}
+
+
+def filter_rule_text(rule):
+	"""One rule in words: "Level equals L1", "Mark has a value"."""
+	text = '{} {}'.format(rule['parameter'], filter_condition_label(rule['condition']))
+	return text if rule['condition'] in VALUELESS_FILTER_CONDITIONS else '{} {}'.format(text, rule['value'])
+
+
+def filters_summary(filters, filter_by_sheet=False):
+	"""The schedule's own rules in a line: "Level equals L1 And Mark has a value; Filtered by Sheet"."""
+	parts = [' And '.join(filter_rule_text(schedule_filter(**rule)) for rule in filters or []) or 'No Other Filters']
+	if filter_by_sheet:
+		parts.append('Filtered by Sheet')
+	return '; '.join(parts)
+
+
 class Schedule(object):
 	"""Families scheduled together.
 
@@ -1528,7 +1640,8 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None):
+				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None, filters=None,
+				 filter_by_sheet=False):
 		self._name = None
 		self.catalog = None
 		# This schedule's own captions for section header groups (user, 2026-12-14):
@@ -1567,6 +1680,11 @@ class Schedule(object):
 		self.hidden_field_names = set(hidden_field_names or ())
 		# Value of IPS_GROUP_Schedule_Name for every family here; None means the schedule's name.
 		self.filter_value = _clean_optional(filter_value)
+		# The rest of Revit's Filter tab (user, 2026-12-22): rules after the filter value's own
+		# (``schedule_filter`` dicts, on the schedule's columns) and Filter by sheet.
+		self.filters = []
+		self.filter_by_sheet = False
+		self._set_filter_values(filters or [], filter_by_sheet)
 		# Revit's "Itemize every instance".
 		self.itemize = bool(itemize)
 		# The rest of Revit's Sorting/Grouping tab: Sort by and Then by levels (``sort_group_field``
@@ -1907,6 +2025,7 @@ class Schedule(object):
 			]
 			self.hidden_field_names &= kept
 			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] in kept]
+			self.filters = [rule for rule in getattr(self, 'filters', []) if rule['parameter'] in kept]
 			for names in (getattr(self, 'sheet_repeat_columns', None), getattr(self, 'sheet_part_breaks', None)):
 				if names is not None:
 					names[:] = [name for name in names if name in kept]
@@ -2347,6 +2466,7 @@ class Schedule(object):
 		if getattr(self.catalog.get_column(new_name), 'is_combined', False):
 			# Revit can't sort or group by a combined parameter.
 			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != new_name]
+			self.filters = [rule for rule in self.filters if rule['parameter'] != new_name]
 		self.refresh_params()
 		self.validate()
 
@@ -2559,6 +2679,39 @@ class Schedule(object):
 			'grand_total_title': self.grand_total_title,
 		}
 
+	# --- Filter ----------------------------------------------------------------------
+
+	def filterable_column_names(self):
+		"""Columns a rule can filter by: every column, hidden ones too, but not combined parameters (Revit's
+		Filter tab lists the schedule's fields, and a combined parameter has no value to compare)."""
+		return self.sortable_column_names()
+
+	def _set_filter_values(self, filters, filter_by_sheet):
+		rules = [schedule_filter(**rule) for rule in filters]
+		if len(rules) > MAX_SCHEDULE_FILTERS - 1:
+			raise ValueError('Revit filters by at most {} rules, and the first is the filter value.'.format(
+				MAX_SCHEDULE_FILTERS))
+		self.filters = rules
+		self.filter_by_sheet = bool(filter_by_sheet)
+
+	def set_filters(self, filters=(), filter_by_sheet=None):
+		"""Set the Filter tab's rules (after the filter value's own) and, unless None, Filter by sheet."""
+		filterable = set(self.filterable_column_names())
+		for rule in filters:
+			name = _clean_optional(rule.get('parameter'))
+			if name is not None and name not in filterable:
+				raise ValueError("Can't filter by '{}': it isn't a column of schedule '{}' that Revit can filter by."
+								 .format(name, self.name))
+		self._set_filter_values(list(filters), self.filter_by_sheet if filter_by_sheet is None else filter_by_sheet)
+
+	def filters_dict(self):
+		"""The Filter tab but the filter value: ``{"filters": [...], "filter_by_sheet"}``."""
+		return {'filters': [dict(rule) for rule in self.filters], 'filter_by_sheet': self.filter_by_sheet}
+
+	def filters_summary(self):
+		"""A line for the Schedule Settings box."""
+		return filters_summary(self.filters, self.filter_by_sheet)
+
 	def sorting_summary(self):
 		"""A line for the Schedule Settings box: "Sort by A, Then by B (Descending); Grand Totals; Itemized"."""
 		return '{}; {}'.format(sorting_summary(self.sorting_dict()), 'Itemized' if self.itemize else 'Not Itemized')
@@ -2680,6 +2833,10 @@ class Schedule(object):
 		if unsortable:
 			issues.append('Sorts by {}, which {} a column it can sort by (edit Sorting/Grouping)'.format(
 				', '.join(unsortable), "isn't" if len(unsortable) == 1 else "aren't"))
+		unfilterable = [rule['parameter'] for rule in self.filters if rule['parameter'] not in sortable]
+		if unfilterable:
+			issues.append('Filters by {}, which {} a column it can filter by (edit Filter)'.format(
+				', '.join(unfilterable), "isn't" if len(unfilterable) == 1 else "aren't"))
 
 		if issues:
 			self.status = 'Error'
@@ -2850,6 +3007,10 @@ class Schedule(object):
 			**self.sorting_dict(),
 			'view_template': self.view_template,
 		})
+		if self.filters:
+			data['filters'] = [dict(rule) for rule in self.filters]
+		if self.filter_by_sheet:
+			data['filter_by_sheet'] = True
 		if self.comments:
 			data['comments'] = [
 				{
@@ -2923,6 +3084,8 @@ class Schedule(object):
 			grand_total_title=data.get('grand_total_title'),
 			comments=data.get('comments', []),
 			sheet_parts=data.get('sheet_parts'),
+			filters=data.get('filters', []),
+			filter_by_sheet=data.get('filter_by_sheet', False),
 		)
 
 	def override_param(self, param_name, **overrides):
@@ -2999,6 +3162,9 @@ class Schedule(object):
 		for field in self.sort_group_fields:
 			if field['parameter'] == old_name:
 				field['parameter'] = new_name
+		for rule in self.filters:
+			if rule['parameter'] == old_name:
+				rule['parameter'] = new_name
 		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
 			if names is not None:
 				names[:] = [new_name if name == old_name else name for name in names]
@@ -3016,6 +3182,7 @@ class Schedule(object):
 		self.hidden_field_names.discard(param_name)
 		# A level can't sort by a column the schedule no longer has.
 		self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != param_name]
+		self.filters = [rule for rule in self.filters if rule['parameter'] != param_name]
 		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
 			if names is not None and param_name in names:
 				names.remove(param_name)

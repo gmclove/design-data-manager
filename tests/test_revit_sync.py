@@ -641,3 +641,36 @@ def test_a_column_added_in_revit_inside_a_header_group_joins_it():
     assert problems == []
     assert schedule.field_names[:3] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
     assert schedule.header_groups[0]["parameter_names"] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
+
+
+def test_filters_changed_in_revit_can_be_accepted():
+    from revit_sync import FILTERS
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    sent = sent_from(catalog)
+    sent["filters"], sent["filter_by_sheet"] = [], False
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    sent["filters"] = [{"parameter": "DDM_Airflow", "condition": "GreaterThan", "value": "500", "kind": "number"}]
+    sent["filter_by_sheet"] = True
+    differences = schedule_differences(catalog, file_with(sent))
+    assert [(d.kind, d.database_value, d.revit_value) for d in differences] == [
+        (FILTERS, "No Other Filters", "DDM_Airflow is greater than 500; Filtered by Sheet")]
+    applied, problems = apply_differences(catalog, differences)
+    assert problems == [] and applied
+    assert schedule.filters_dict() == {"filters": sent["filters"], "filter_by_sheet": True}
+    # Revit's spelling of the same number is no difference.
+    sent["filters"][0]["value"] = "500.0"
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # A rule on a column the database schedule lacks can't be accepted.
+    sent["filters"] = [{"parameter": "Level", "condition": "Equal", "value": "L1", "kind": "element"}]
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert applied == [] and len(problems) == 1 and "Level" in problems[0]
+
+
+def test_an_older_add_in_sending_filters_as_words_is_not_compared():
+    catalog = make_catalog()
+    sent = sent_from(catalog)
+    sent["filters"] = ["Level Equal L1"]  # before 2026-12-22, with no filter_by_sheet
+    assert schedule_differences(catalog, file_with(sent)) == []

@@ -2,6 +2,30 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-22: Schedule filters like Revit's Filter tab; sending no longer reads schedule rows
+- User: step 1 of faster syncing. Stop reading the rows Revit schedules list, and sync filters instead,
+  with all of Revit's filter data and an interface like Sorting/Grouping's.
+- **Database:** `Schedule.filters` (`schedule_filter` rules: parameter, condition as a ScheduleFilterType name,
+  value, optional kind) and `filter_by_sheet`, after the filter value's own rule; at most 8 rules in all.
+  - `normalized_filters` compares by meaning (10 = 10.0, Yes = 1).
+  - Saved only when set, so other files are unchanged. Also in the CSV (`schedule_filters`).
+  - Renames and removals follow through, and a rule on a missing column is a validation error.
+- **Schedule Builder:** a **Filter...** button and summary under Schedule Filter. The Filter window has Filter by
+  sheet and eight rules, and offers conditions by data type.
+- **Revit:**
+  - `schedule_specs` sends `filters`/`filter_by_sheet` only when set, so last-synced specs still match.
+  - The add-in builds the rules after the filter value (`DdmApplyFilters`; numbers in project units, Yes/No,
+    elements by name) and compares them in up-to-date checks (`DdmFilterRulesMatch`).
+  - Sends read every rule as data (`DdmReadFilters`) for database and other schedules.
+- **Changes tab:** a Filter row, accepted with `set_filters`. **New Schedules** imports rules on matched
+  columns and lists the rest.
+- **Faster send:** `DdmScheduledElements` is gone, so other schedules no longer list their elements (families and
+  schedule-name values). Imported schedules get no families from new sends.
+  - The project-wide `schedule_name_values` stays.
+  - The file gains `slowest_schedules` (the 25 slowest, with ms).
+- Not compiled or tried in Revit yet. To check there: `ScheduleDefinition.IsFilteredBySheet`, filter
+  constructors per value type, unit conversion of number rules, and the new send time.
+
 ## 2026-12-22: Design Data Manager button only opens; Send to DDM sends; after-save prompt can't hide
 - User: Revit froze, and the after-save prompt stopped appearing. Revit's journal: one click of the Design Data
   Manager button kept Revit busy for 1,563 s (14 to 25 GB). The send file's timing: 52 database schedules 65 s,

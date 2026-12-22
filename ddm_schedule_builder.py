@@ -1,5 +1,5 @@
 """The Schedule Builder: its window, held edits (Apply/Discard), column and family editing, Schedule
-Settings, the Sorting/Grouping window and the unit format editor. Moved out of ddm_gui.py
+Settings, the Filter and Sorting/Grouping windows and the unit format editor. Moved out of ddm_gui.py
 (consolidation #6, 2026-12-07) as a mixin, like the app's other windows."""
 
 import copy
@@ -14,8 +14,9 @@ from ddm_tables import text as cell_text
 from ddm_unit_format import open_unit_format_editor
 from ddm_windows import grab, owned
 from revit_parameter_manager import (
-    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, can_have_unit_format,
-    normalized_sorting, totals_option,
+    MAX_SCHEDULE_FILTERS, MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, VALUELESS_FILTER_CONDITIONS,
+    Catalog, Param, can_have_unit_format, filter_condition_label, filter_conditions_for, normalized_filters,
+    normalized_sorting, schedule_filter, totals_option,
 )
 
 
@@ -181,10 +182,29 @@ class ScheduleBuilderWindows:
             filter_entry.insert(0, schedule.filter_value)
         filter_entry.grid(row=0, column=2, sticky="ew", pady=2)
 
+        # The rest of Revit's Filter tab (2026-12-22): its other rules and Filter by sheet, in its own window.
+        filters_row = ttk.Frame(box)
+        filters_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        filters_label = ttk.Label(filters_row, text=schedule.filters_summary())
+
+        def filters_saved():
+            filters_label.configure(text=schedule.filters_summary())
+            filter_entry.delete(0, "end")
+            if schedule.filter_value:
+                filter_entry.insert(0, schedule.filter_value)
+            filter_entry._show_if_empty()
+
+        ttk.Button(
+            filters_row, text="Filter...",
+            command=lambda: self._open_filter_window(box.winfo_toplevel(), schedule, filters_saved),
+        ).pack(side="left")
+        filters_label.pack(side="left", padx=(8, 0))
+        box.filters_label = filters_label  # for tests
+
         # Sorting/Grouping (with Itemize Every Instance) is its own window, as in Revit.
-        ttk.Label(box, text="Sorting/Grouping", style="Section.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(box, text="Sorting/Grouping", style="Section.TLabel").grid(row=2, column=0, sticky="w")
         sorting_row = ttk.Frame(box)
-        sorting_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        sorting_row.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         sorting_label = ttk.Label(sorting_row, text=schedule.sorting_summary())
         ttk.Button(
             sorting_row, text="Sorting/Grouping...",
@@ -194,15 +214,15 @@ class ScheduleBuilderWindows:
         sorting_label.pack(side="left", padx=(8, 0))
         box.sorting_label = sorting_label  # for tests
 
-        ttk.Label(box, text="View Template", style="Section.TLabel").grid(row=2, column=0, sticky="w")
+        ttk.Label(box, text="View Template", style="Section.TLabel").grid(row=3, column=0, sticky="w")
         template_entry = PlaceholderEntry(box, placeholder="None (Name of a Revit Schedule View Template)")
         if schedule.view_template:
             template_entry.insert(0, schedule.view_template)
-        template_entry.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        template_entry.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
 
-        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=3, column=0, sticky="w")
+        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=4, column=0, sticky="w")
         notes_row = ttk.Frame(box)
-        notes_row.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        notes_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         notes_count = ttk.Label(notes_row)
         notes_count.pack(side="left", padx=(8, 0))
 
@@ -223,9 +243,9 @@ class ScheduleBuilderWindows:
         update_notes_count()
 
         # A schedule too wide for a sheet: split into parts kept in step with it.
-        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=4, column=0, sticky="w")
+        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=5, column=0, sticky="w")
         parts_row = ttk.Frame(box)
-        parts_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        parts_row.grid(row=5, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         parts_label = ttk.Label(parts_row, text=schedule.sheet_parts_summary())
         ttk.Button(
             parts_row, text="Sheet Parts...",
@@ -248,6 +268,168 @@ class ScheduleBuilderWindows:
             entry.bind("<FocusOut>", save, add="+")
         box.save = save  # for tests
         return box
+
+    def _set_schedule_filters(self, schedule_name: str, filter_value: str, filters: list, filter_by_sheet: bool):
+        """Set a schedule's Filter tab: the filter value (blank means its name), its other rules and Filter by sheet."""
+        schedule = self._get_schedule(schedule_name)
+        schedule.set_filters(filters, filter_by_sheet)
+        filter_value = cell_text(filter_value)
+        schedule.filter_value = None if not filter_value or filter_value == schedule.name else filter_value
+        self.validate_all()
+
+    def _open_filter_window(self, parent, schedule, on_saved=None):
+        """The Filter window, laid out and worded like Revit's Filter tab (user, 2026-12-22).
+
+        Filter by sheet, then eight rules of column, condition and value. The first is always
+        IPS_GROUP_Schedule_Name equals the filter value (its value can be set here); the others filter by the
+        schedule's columns, hidden ones too. A rule is available once the one above it filters by something,
+        and its value once its condition takes one. OK saves; Cancel doesn't.
+        """
+        none = "(none)"
+        columns = [name for name in self._get_schedule_parameter_names(schedule)
+                   if name in set(schedule.filterable_column_names())]
+
+        def dtype_of(name):
+            return getattr(self.catalog.get_column(name), "dtype", None)
+
+        def condition_labels(name, current=None):
+            labels = [filter_condition_label(condition) for condition in filter_conditions_for(dtype_of(name))]
+            if current and current not in labels:
+                labels.append(current)  # one Revit has that this column wouldn't offer: kept
+            return labels
+
+        window = tk.Toplevel(parent)
+        window.title("Filter")
+        owned(window, parent, fixed_size=True)
+        grab(window)
+        body = ttk.Frame(window, padding=(12, 12, 12, 0))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        by_sheet_var = tk.BooleanVar(value=schedule.filter_by_sheet)
+        ttk.Checkbutton(body, text="Filter by sheet", variable=by_sheet_var).grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
+
+        # The first rule: the filter value's own. Its column and condition can't change.
+        ttk.Label(body, text="Filter by:").grid(row=1, column=0, sticky="w", pady=2)
+        own_combo = SearchableCombobox(body, values=[SCHEDULE_FILTER_PARAM], width=34)
+        own_combo.set(SCHEDULE_FILTER_PARAM)
+        own_combo.state(["disabled"])
+        own_combo.grid(row=1, column=1, sticky="ew", padx=(8, 8), pady=2)
+        own_condition = SearchableCombobox(body, values=[filter_condition_label("Equal")], width=26)
+        own_condition.set(filter_condition_label("Equal"))
+        own_condition.state(["disabled"])
+        own_condition.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=2)
+        own_value = PlaceholderEntry(body, placeholder=schedule.name, width=30)
+        if schedule.filter_value:
+            own_value.insert(0, schedule.filter_value)
+        own_value.grid(row=1, column=3, sticky="ew", pady=2)
+
+        rules = []
+        for index in range(MAX_SCHEDULE_FILTERS - 1):
+            saved = schedule.filters[index] if index < len(schedule.filters) else None
+            parameter = saved["parameter"] if saved else none
+            rule = {
+                "saved": saved,
+                "parameter": tk.StringVar(value=parameter),
+                "condition": tk.StringVar(value=filter_condition_label(saved["condition"]) if saved else
+                                          filter_condition_label("Equal")),
+                "value": tk.StringVar(value=saved["value"] if saved else ""),
+            }
+            row = index + 2
+            rule["label"] = ttk.Label(body, text="And:")
+            rule["label"].grid(row=row, column=0, sticky="w", pady=2)
+            rule["combo"] = SearchableCombobox(body, textvariable=rule["parameter"], values=[none] + columns,
+                                               state="readonly", width=34)
+            rule["combo"].grid(row=row, column=1, sticky="ew", padx=(8, 8), pady=2)
+            rule["condition_combo"] = SearchableCombobox(
+                body, textvariable=rule["condition"], state="readonly", width=26,
+                values=condition_labels(parameter, rule["condition"].get()) if saved else [])
+            rule["condition_combo"].grid(row=row, column=2, sticky="ew", padx=(0, 8), pady=2)
+            rule["value_combo"] = ttk.Combobox(body, textvariable=rule["value"], width=30)
+            rule["value_combo"].grid(row=row, column=3, sticky="ew", pady=2)
+            rules.append(rule)
+
+        def enable(widget, on, readonly=False):
+            widget.state(["!disabled"] if on else ["disabled"])
+            if on and readonly:
+                widget.state(["readonly"])
+
+        def column_changed(rule):
+            # A new column: its data type's conditions, keeping the condition when it still applies.
+            name = rule["parameter"].get()
+            labels = condition_labels(name) if name != none else []
+            rule["condition_combo"].configure(values=labels)
+            if labels and rule["condition"].get() not in labels:
+                rule["condition"].set(labels[0])
+            rule["value_combo"].configure(values=["Yes", "No"] if dtype_of(name) == "Yes/No" else [])
+            refresh()
+
+        def refresh(*_args):
+            # As in Revit: a rule is available once the one above filters by something; its condition once it
+            # filters by something itself; its value once the condition takes one.
+            available = True
+            for rule in rules:
+                chosen = available and rule["parameter"].get() != none
+                enable(rule["label"], available)
+                enable(rule["combo"], available, readonly=True)
+                enable(rule["condition_combo"], chosen, readonly=True)
+                condition = schedule_filter("x", rule["condition"].get())["condition"] if chosen else None
+                enable(rule["value_combo"], chosen and condition not in VALUELESS_FILTER_CONDITIONS)
+                available = chosen
+
+        for rule in rules:
+            rule["parameter"].trace_add("write", lambda *_args, rule=rule: column_changed(rule))
+            rule["condition"].trace_add("write", refresh)
+            name = rule["parameter"].get()
+            rule["value_combo"].configure(values=["Yes", "No"] if dtype_of(name) == "Yes/No" else [])
+        refresh()
+
+        def chosen_filters():
+            filters = []
+            for rule in rules:
+                parameter = rule["parameter"].get()
+                if parameter == none:
+                    break  # the rules below a (none) are unavailable, as in Revit
+                saved = rule["saved"]
+                # A rule read from Revit keeps how Revit holds its value while it stays on the same column.
+                kind = saved.get("kind") if saved and saved["parameter"] == parameter else None
+                filters.append(schedule_filter(parameter, rule["condition"].get(), rule["value"].get(), kind))
+            return filters
+
+        def ok():
+            try:
+                filters = chosen_filters()
+            except ValueError as exc:
+                messagebox.showerror("Filter", str(exc), parent=window)
+                return
+            value = own_value.get().strip()
+            value = "" if value == schedule.name else value
+            unchanged = (
+                normalized_filters(filters, by_sheet_var.get())
+                == normalized_filters(schedule.filters, schedule.filter_by_sheet)
+                and [rule.get("kind") for rule in filters] == [rule.get("kind") for rule in schedule.filters]
+                and value == (schedule.filter_value or "")
+            )
+            if not unchanged:
+                try:
+                    self._set_schedule_filters(schedule.name, value, filters, by_sheet_var.get())
+                except ValueError as exc:
+                    messagebox.showerror("Filter", str(exc), parent=window)
+                    return
+            window.destroy()
+            if not unchanged and on_saved is not None:
+                on_saved()
+
+        buttons = ttk.Frame(window, padding=(12, 8, 12, 12))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text="OK", command=ok, style="Action.TButton").pack(side="right", padx=(0, 8))
+        window.bind("<Escape>", lambda _event: window.destroy())
+        window.rules = rules  # for tests
+        window.by_sheet_var, window.own_value = by_sheet_var, own_value
+        window.ok = ok
+        return window
 
     def _set_schedule_sorting(self, schedule_name: str, sorting: dict, itemize: bool):
         """Set a schedule's Sorting/Grouping: its Sort by and Then by levels, grand totals and Itemize."""

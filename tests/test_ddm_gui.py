@@ -2685,7 +2685,7 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         form = find_window(root, f"Schedule Builder: {schedule.name}")
         box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
-        assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
+        assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "No Other Filters", "Sorting/Grouping",
                           "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes",
                           "Sheet Parts", "Not Split"]
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
@@ -4563,5 +4563,63 @@ def test_the_formula_builder_offers_no_formula_for_a_family(monkeypatch):
         root.update()
         window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
         assert not [w for w in descendants(window) if isinstance(w, ttk.Button) and w.cget("text") == "No Formula"]
+    finally:
+        root.destroy()
+
+
+def test_filter_window_works_like_revits(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        schedule = gui.catalog.schedules[0]
+        gui._open_detail_window("schedule", schedule.name)
+        root.update()
+        form = find_window(root, f"Schedule Builder: {schedule.name}")
+        box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
+        find_button(box, "Filter...").invoke()
+        root.update()
+        window = find_window(root, "Filter")
+        first, second = window.rules[0], window.rules[1]
+        columns = list(first["combo"].cget("values"))
+        assert columns[0] == "(none)" and columns[1:] == [
+            name for name in gui._get_schedule_parameter_names(schedule) if name in schedule.filterable_column_names()]
+        texts = {w.cget("text") for w in descendants(window) if isinstance(w, (ttk.Label, ttk.Checkbutton, ttk.Button))}
+        assert {"Filter by sheet", "Filter by:", "And:", "OK", "Cancel"} <= texts
+
+        # The filter value's rule comes first; the next rule is available, the one after waits for it.
+        assert first["combo"].instate(["!disabled"]) and first["condition_combo"].instate(["disabled"])
+        assert second["combo"].instate(["disabled"])
+        first["parameter"].set(columns[1])
+        assert first["condition"].get() == "equals" and first["value_combo"].instate(["!disabled"])
+        assert second["combo"].instate(["!disabled"])
+        first["value"].set("AHU-1")
+        second["parameter"].set(columns[2])
+        second["condition"].set("has a value")
+        assert second["value_combo"].instate(["disabled"])  # no value to compare with
+        window.by_sheet_var.set(True)
+        window.own_value.insert(0, "AIR HANDLERS")
+        window.ok()
+        root.update()
+
+        assert schedule.filters == [
+            {"parameter": columns[1], "condition": "Equal", "value": "AHU-1"},
+            {"parameter": columns[2], "condition": "HasValue", "value": ""},
+        ]
+        assert schedule.filter_by_sheet and schedule.filter_value == "AIR HANDLERS"
+        assert box.filters_label.cget("text") == (
+            f"{columns[1]} equals AHU-1 And {columns[2]} has a value; Filtered by Sheet")
+
+        # Reopened, it shows what was saved; (none) drops every rule below it.
+        find_button(box, "Filter...").invoke()
+        root.update()
+        window = find_window(root, "Filter")
+        assert window.rules[1]["condition"].get() == "has a value"
+        window.rules[0]["parameter"].set("(none)")
+        assert window.rules[1]["combo"].instate(["disabled"])
+        window.ok()
+        root.update()
+        assert schedule.filters == []
     finally:
         root.destroy()

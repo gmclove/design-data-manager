@@ -1251,3 +1251,71 @@ def test_no_formula_survives_the_csv(scheduled, tmp_path):
 	loaded, issues = catalog_from_tables(header_groups=header_groups, **tables)
 	assert loaded.get_family('F1').overrides['Width']['formula'] == ''
 	assert loaded.resolved_value(('F2', None), 'Width', 'formula') == 'Height * 2'
+
+
+# --- Filter (2026-12-22) ------------------------------------------------------
+
+def test_filters_round_trip_and_follow_renames_and_removals(scheduled, tmp_path):
+	from ddm_tables import catalog_from_tables, read_database_csv, write_database_csv
+	schedule = scheduled.schedules[0]
+	names = [param.name for param in schedule.params]
+	assert schedule.filters_dict() == {'filters': [], 'filter_by_sheet': False}
+	assert 'filters' not in schedule.to_dict() and 'filter_by_sheet' not in schedule.to_dict()
+	# The Filter tab's words are accepted; the condition is kept as Revit's ScheduleFilterType name.
+	schedule.set_filters(
+		[{'parameter': names[0], 'condition': 'equals', 'value': 'L1', 'kind': 'element'},
+		 {'parameter': names[1], 'condition': 'HasValue', 'value': 'ignored'}],
+		filter_by_sheet=True,
+	)
+	assert schedule.filters == [
+		{'parameter': names[0], 'condition': 'Equal', 'value': 'L1', 'kind': 'element'},
+		{'parameter': names[1], 'condition': 'HasValue', 'value': ''},
+	]
+	assert schedule.filters_summary() == '{} equals L1 And {} has a value; Filtered by Sheet'.format(*names[:2])
+
+	restored = Catalog.from_dict(json.loads(json.dumps(scheduled.to_dict()))).schedules[0]
+	assert restored.filters_dict() == schedule.filters_dict()
+	assert scheduled.duplicate_schedule(schedule.name, 'Copy').filters_dict() == schedule.filters_dict()
+	write_database_csv(scheduled, tmp_path / 'db.csv')
+	tables, header_groups = read_database_csv(tmp_path / 'db.csv')
+	loaded, issues = catalog_from_tables(header_groups=header_groups, **tables)
+	assert not [issue for issue in issues if 'Filter' in issue]
+	assert loaded.get_schedule(schedule.name).filters_dict() == schedule.filters_dict()
+
+	scheduled.rename_param(names[0], 'Renamed', keep_guid=True)
+	assert schedule.filters[0]['parameter'] == 'Renamed'
+	schedule.remove_columns(['Renamed'])
+	assert [rule['parameter'] for rule in schedule.filters] == [names[1]]
+	scheduled.remove_param(names[1])
+	assert schedule.filters == []
+
+
+def test_filters_only_by_the_schedules_own_columns_and_at_most_eight_rules(scheduled):
+	schedule = scheduled.schedules[0]
+	names = [param.name for param in schedule.params]
+	with pytest.raises(ValueError, match="Can't filter by 'Ghost'"):
+		schedule.set_filters([{'parameter': 'Ghost'}])
+	# The filter value's own rule is the first of Revit's eight.
+	with pytest.raises(ValueError, match='at most 8 rules'):
+		schedule.set_filters([{'parameter': names[0], 'condition': 'HasValue'}] * 8)
+	schedule.set_filters([{'parameter': names[0], 'condition': 'HasValue'}] * 7)
+	scheduled.add_combined_param('TAG', names[:2])
+	schedule.add_columns(['TAG'])
+	with pytest.raises(ValueError, match="Can't filter by 'TAG'"):
+		schedule.set_filters([{'parameter': 'TAG', 'condition': 'HasValue'}])
+	data = scheduled.to_dict()
+	data['schedules'][0]['filters'] = [{'parameter': 'Ghost', 'condition': 'Equal', 'value': 'x'}]
+	loaded = Catalog.from_dict(data).schedules[0]
+	loaded.validate()
+	assert loaded.status == 'Error' and "Filters by Ghost, which isn't a column" in loaded.validation_message
+
+
+def test_filters_compare_by_meaning_not_spelling():
+	from revit_parameter_manager import filter_conditions_for, normalized_filters
+	assert normalized_filters([{'parameter': 'A', 'condition': 'Equal', 'value': '10.0', 'kind': 'number'}]) \
+		== normalized_filters([{'parameter': 'A', 'condition': 'equals', 'value': '10'}])
+	assert normalized_filters([{'parameter': 'A', 'condition': 'Equal', 'value': 'Yes'}]) \
+		== normalized_filters([{'parameter': 'A', 'condition': 'Equal', 'value': '1'}])
+	assert normalized_filters([], True) != normalized_filters([], False)
+	assert filter_conditions_for('Yes/No') == ['Equal', 'NotEqual', 'HasValue', 'HasNoValue']
+	assert 'Contains' in filter_conditions_for('Text') and 'Contains' not in filter_conditions_for('Length')

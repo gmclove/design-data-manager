@@ -15,7 +15,9 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from revit_parameter_manager import COMMON_PARAM_NAMES, SCHEDULE_FILTER_PARAM, normalized_sorting, sorting_summary
+from revit_parameter_manager import (
+    COMMON_PARAM_NAMES, SCHEDULE_FILTER_PARAM, filters_summary, normalized_filters, normalized_sorting, sorting_summary,
+)
 from revit_schedule_macro_generator import schedule_specs
 
 SYNC_FORMAT_VERSION = 1
@@ -47,13 +49,14 @@ WIDTH = "width"
 HIDDEN = "hidden"
 ITEMIZE = "itemize"
 SORTING = "sorting"
+FILTERS = "filters"
 COMMENTS = "comments"
 HEADER_GROUPS = "header_groups"
 INFORMATION = "information"
 # Columns change first, so settings can then apply to a column that was just added.
 UNIT_FORMAT = "unit_format"
 APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, UNIT_FORMAT, HEADING, WIDTH, HIDDEN, HEADER_GROUPS, ITEMIZE,
-               SORTING, COMMENTS)
+               SORTING, FILTERS, COMMENTS)
 CHANGE_LABELS = {
     NAME: "Name",
     COLUMN_REMOVED: "Column Removed in Revit",
@@ -65,6 +68,7 @@ CHANGE_LABELS = {
     UNIT_FORMAT: "Unit Format",
     ITEMIZE: "Itemize Every Instance",
     SORTING: "Sorting/Grouping",
+    FILTERS: "Filter",
     COMMENTS: "Schedule Notes",
     HEADER_GROUPS: "Header Groups",
     INFORMATION: "Information",
@@ -352,6 +356,17 @@ def _schedule_differences(catalog, spec, finished):
                 # Same order, different headers, footers, blank lines or totals.
                 database_text += " (Other Settings Differ)"
             add(SORTING, database_value=database_text, revit_value=revit_text, value=revit_sorting)
+    # The Filter tab's other rules and Filter by sheet (2026-12-22); older add-ins send them only as words.
+    if "filter_by_sheet" in finished:
+        database_filters = spec.get("filters") or []
+        revit_filters = finished.get("filters") or []
+        if (normalized_filters(revit_filters, finished["filter_by_sheet"])
+                != normalized_filters(database_filters, spec.get("filter_by_sheet", False))):
+            database_text = filters_summary(database_filters, spec.get("filter_by_sheet", False))
+            revit_text = filters_summary(revit_filters, finished["filter_by_sheet"])
+            add(FILTERS, database_value=database_text, revit_value=revit_text,
+                value={"filters": [dict(rule) for rule in revit_filters],
+                       "filter_by_sheet": bool(finished["filter_by_sheet"])})
 
     # Older add-ins don't send header groups: nothing to compare.
     if "header_groups" in finished:
@@ -573,6 +588,9 @@ def _apply_one(catalog, schedule, difference):
             value["sort_group_fields"], value["show_grand_total"], value["show_grand_total_title"],
             value["show_grand_total_count"], value["grand_total_title"],
         )
+    elif kind == FILTERS:
+        # Raises if Revit filters by a column the database schedule doesn't have.
+        schedule.set_filters(value["filters"], value["filter_by_sheet"])
     elif kind == HEADER_GROUPS:
         _apply_header_groups(schedule, value)
     elif kind == COMMENTS:

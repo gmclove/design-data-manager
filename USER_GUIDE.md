@@ -194,13 +194,16 @@ changes nothing in Revit. It asks what to send, then sends one snapshot of the p
 - **Database schedules:** the database's schedules as they are in the project, with their filters and view
   template. That's what the Changes tab needs. Usually a minute or two.
 - **Database schedules and the project's other schedules:** also the schedules made by hand, not built from
-  the database, in full, for New Schedules and Column Widths. This is slow: about 10 seconds a schedule in a
-  big model (140 took 25 minutes in a big cloud project), and Revit can't be used meanwhile. A send without
-  them keeps the ones the project sent last.
+  the database, for New Schedules and Column Widths: columns, sorting, filters and header groups. It's slower,
+  and Revit can't be used meanwhile. Since 2026-12-22 it doesn't read the elements each schedule lists (their
+  families and schedule-name values): that made Revit work out every row, about 10 seconds a schedule in a big
+  model (140 took 25 minutes in a big cloud project). Their filter rules say which elements they list instead.
+  A send without them keeps the ones the project sent last.
 
 The latest send is `database.revit-sync.json`. Each project also keeps its own copy in a `revit-sync` folder
 next to the database, so DDM learns from every project you've sent. When it's done, the snapshot lists
-how long each step took. If sending is slow in a big project, look at those times (`timing` in the file).
+how long each step took (`timing` in the file) and its 25 slowest schedules (`slowest_schedules`). If sending is
+slow in a big project, look at those.
 This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 
 **In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. Send to DDM opens it on
@@ -238,18 +241,22 @@ Each import is a new database schedule with:
 - the columns that are in the database, matched by shared parameter GUID first, then by name. Columns
   that aren't (calculated values, Revit's own parameters, parameters not in the database) are left out
   and listed in the notes. Add them as parameters first and import again to keep them.
-- the families that are in the database, matched by name.
+- no families from sends since 2026-12-22 (the elements aren't read any more): add them in the Schedule
+  Builder. Older sends' families that are in the database come across, matched by name.
 - the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
   they differ from the parameter's default; its sorting/grouping and itemize setting; and its header groups
   (exports from 2026-12-10 on). A group over a column that's left out isn't imported and is listed in the notes.
 - its Schedule Filter: like every database schedule, it lists the elements whose
   `IPS_GROUP_Schedule_Name` is its filter value. If the Revit schedule already filters on
-  `IPS_GROUP_Schedule_Name equals …`, that value is used. Otherwise, when its elements share one value, that
-  value becomes the filter; failing that, it's the schedule's name, and the families need that value before
-  the built schedule lists them.
+  `IPS_GROUP_Schedule_Name equals …`, that value is used. Otherwise (older sends: when its elements shared
+  one value, that value) it's the schedule's name, and the families need that value before the built schedule
+  lists them.
+- its other filter rules (such as Level equals L1) and Filter by sheet, on the columns that come across. A rule
+  on a left-out column is listed in the notes. Sends before 2026-12-22 had the rules only in words, so they're
+  listed instead.
 - its view template, if it has one.
 
-Revit's filters (such as Level equals L1) aren't imported; the notes list them. The Revit schedule itself
+The Revit schedule itself
 stays as it was. Building the imported schedule makes its own three schedules; if the finished one has the
 same name as the old Revit schedule but a different category, the build leaves the old one alone and says
 so, so rename or delete the old one once the new one is right.
@@ -541,6 +548,22 @@ Each schedule in the database becomes three Revit schedules:
   - **Schedule Filter:** the `IPS_GROUP_Schedule_Name` value. It defaults to the schedule's
     name and overrides that parameter for every family in the schedule. Each Revit schedule
     lists only the elements with that value; the filter column itself is hidden.
+  - **Filter...:** opens a window laid out and worded like Revit's Filter tab (2026-12-22); a summary
+    under the Schedule Filter shows the other rules.
+    - **Filter by sheet,** then eight rules. The first is always `IPS_GROUP_Schedule_Name` equals the
+      Schedule Filter (its value can be set here too). Each other rule ("And:") picks a column of the
+      schedule (hidden columns too; not combined parameters), a condition offered for that column's data type
+      (equals, does not equal, is greater than, contains, begins with, has a value and so on) and a value. A
+      rule is available once the one above it filters by something; setting a rule to (none) drops the rules
+      below it. Has a value and has no value take no value.
+    - **Values** are typed as Revit shows them: numbers in the Revit project's units, Yes/No as Yes or No, a
+      level or phase by its name.
+    - **In Revit:** all three Revit schedules get these rules after the Schedule Filter. A rule whose column
+      Revit can't schedule, or whose value Revit won't take, is left out and listed as a problem. Removing or
+      renaming a column updates its rules.
+    - **Sync From Revit (Changes):** rules or Filter by sheet changed in Revit show as a Filter row;
+      accepting it takes Revit's rules. A rule on a column the database schedule doesn't have can't be
+      accepted: add the column first.
   - **Sorting/Grouping...:** opens a window laid out and worded like Revit's Sorting/Grouping tab;
     a summary next to the button shows what's set.
     - **Sort by and three Then by levels:** each picks a column of the schedule (hidden columns too;

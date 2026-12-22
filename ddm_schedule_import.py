@@ -14,6 +14,7 @@ from revit_schedule_import import (
     revit_header_group_sources,
     schedule_candidates,
 )
+from revit_parameter_manager import filters_summary
 from table_view import CheckTable, HeaderSort, select_bar
 from ddm_windows import owned
 TITLE = "Import Schedules From Revit"
@@ -35,10 +36,11 @@ class ScheduleImportWindows:
         ttk.Label(
             top, wraplength=1000, justify="left",
             text=(f"From {folder}. Each schedule checked becomes a new database schedule with the columns "
-                  "that are in the database (matched by shared parameter GUID, then name), its families, "
-                  "headings, widths, hidden columns, formats, sorting and header groups. Columns not in the database and "
-                  "Revit's filters are left out; see the notes. The new schedule lists the elements whose "
-                  "IPS_GROUP_Schedule_Name is its filter value."),
+                  "that are in the database (matched by shared parameter GUID, then name), its "
+                  "headings, widths, hidden columns, formats, sorting, filters and header groups. Columns not in the "
+                  "database, and filter rules on them, are left out; see the notes. The new schedule lists the "
+                  "elements whose IPS_GROUP_Schedule_Name is its filter value and that pass its other filter rules. "
+                  "Add its families in the Schedule Builder."),
         ).pack(anchor="w", pady=(2, 0))
 
         bottom = ttk.Frame(window)
@@ -104,7 +106,8 @@ class ScheduleImportWindows:
             name_var.set(names[candidate["key"]])
             lines = [f"Columns: {', '.join(column['parameter'] for column in candidate['columns']) or 'none'}",
                      f"Families: {', '.join(candidate['families']) or 'none'}",
-                     f"Filter value: {candidate['filter_value'] or 'the schedule name'}"]
+                     f"Filter value: {candidate['filter_value'] or 'the schedule name'}",
+                     f"Other filters: {filters_summary(candidate['filters'], candidate.get('filter_by_sheet'))}"]
             notes.configure(text="\n".join(lines + candidate["notes"]))
 
         def rename(_event=None):

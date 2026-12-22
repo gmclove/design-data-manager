@@ -45,7 +45,7 @@ LINK_OVERRIDE_COLUMNS = {
 ENTRY_COLUMNS = [
     "family_name", "group_name", "parameter_name", "header_text_override",
     "grid_column_width_override", "unit_format_override", "hidden", "override_entry", "schedule_filter", "itemize", "sorting",
-    "view_template", "schedule_guid", "status", "validation_message",
+    "schedule_filters", "view_template", "schedule_guid", "status", "validation_message",
 ]
 CSV_COLUMNS = [
     "record_type",     "name", "guid", "header_text", "grid_column_width", "unit_format", "dtype", "group_under",
@@ -53,7 +53,7 @@ CSV_COLUMNS = [
     "country", "country_code", "category", "category_code", "category_1", "category_1_code", "category_2",
     "category_2_code", "description", "family_name", "parameter_name", "group_name",
     "header_text_override", "grid_column_width_override", "unit_format_override", "hidden", "override_entry",
-    "schedule_filter", "itemize", "sorting", "view_template", "schedule_guid", "caption",
+    "schedule_filter", "itemize", "sorting", "schedule_filters", "view_template", "schedule_guid", "caption",
     "parameter_names", "top_row", "bottom_row", "hidden_parameter_names", "parts", "header_groups",
     "linker_tag_set", "linker_role_setting", "section_header_texts", "section_caption",
 ] + PARAM_TERM_COLUMNS
@@ -357,7 +357,7 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
         entry = schedules.setdefault(schedule_name, {
             # Fields keep the order they first appear in: the schedule's column order.
             "families": [], "fields": {}, "headers": {}, "widths": {}, "unit_formats": {}, "values": [], "hidden": set(),
-            "filter": "", "itemize": True, "view_template": "", "guid": "", "sorting": None,
+            "filter": "", "itemize": True, "view_template": "", "guid": "", "sorting": None, "filters": None,
         })
         # Schedule-wide settings repeat on every row of the schedule; the first one given wins.
         if not entry["filter"]:
@@ -379,6 +379,14 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
             except ValueError:
                 entry["sorting"] = {}
                 issues.append(f"Schedule '{schedule_name}': Sorting/Grouping isn't readable; not sorted.")
+        if entry["filters"] is None and text(row.get("schedule_filters")):
+            try:
+                entry["filters"] = json.loads(text(row.get("schedule_filters")))
+                if not isinstance(entry["filters"], dict):
+                    raise ValueError
+            except ValueError:
+                entry["filters"] = {}
+                issues.append(f"Schedule '{schedule_name}': Filter isn't readable; only the filter value filters it.")
         # A row without a family is a schedule column on its own (a schedule can stand alone).
         if family_name:
             fam = catalog.get_family(family_name)
@@ -443,6 +451,12 @@ def _load_schedules(catalog, entry_rows, header_groups, issues):
                 )
             except (ValueError, TypeError) as exc:
                 issues.append(f"Schedule '{schedule_name}': Sorting/Grouping: {exc} Not sorted.")
+        filters = entry["filters"] or {}
+        if filters:
+            try:
+                schedule.set_filters(filters.get("filters") or [], filters.get("filter_by_sheet", False))
+            except (ValueError, TypeError) as exc:
+                issues.append(f"Schedule '{schedule_name}': Filter: {exc} Only the filter value filters it.")
         for family_name, param_name, value in entry["values"]:
             fam = catalog.get_family(family_name)
             if param_name not in {param.name for param in fam.params}:
@@ -551,6 +565,14 @@ def sorting_text(schedule):
     return json.dumps(data, sort_keys=True)
 
 
+def filters_text(schedule):
+    """The schedule's Filter rules (but the filter value) as JSON for its table rows; blank when it has none."""
+    data = schedule.filters_dict()
+    if not data["filters"] and not data["filter_by_sheet"]:
+        return ""
+    return json.dumps(data, sort_keys=True)
+
+
 def _schedule_rows(catalog, columns):
     """With ``columns``, one row per schedule column in column order (no family);
     otherwise one row per family and column (the schedule's families)."""
@@ -572,6 +594,7 @@ def _schedule_rows(catalog, columns):
             "schedule_filter": _blank(schedule.filter_value),
             "itemize": schedule.itemize,
             "sorting": sorting_text(schedule),
+            "schedule_filters": filters_text(schedule),
             "view_template": _blank(schedule.view_template),
             "schedule_guid": schedule.guid,
             "override_entry": _blank(value),

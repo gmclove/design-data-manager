@@ -101,7 +101,9 @@ def schedule_specs(catalog):
     "columns": [{"parameter", "header", "width_feet", "hidden", "parts"}],
     "header_groups": [{"caption", "parameters"}]}``, plus ``"sorting"`` (``Schedule.sorting_dict``, its
     levels only on these columns) when the schedule is sorted or has grand totals, and ``"sheet_parts"``
-    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts. Notes explain each database schedule
+    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts, and ``"filters"`` (``schedule_filter``
+    rules on these columns, after the filter value's own) and ``"filter_by_sheet"`` when it has them. Notes explain
+    each database schedule
     left out, and are shown in Revit when the macro runs.
     """
     specs = []
@@ -182,6 +184,12 @@ def schedule_specs(catalog):
         # Only a sorted schedule has "sorting", as the add-in writes it, so specs compare the same.
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting
+        # Likewise filters: only when it has its own rules (on columns Revit gets) or filters by sheet.
+        filters = [dict(rule) for rule in schedule.filters if rule["parameter"] in sortable]
+        if filters:
+            spec["filters"] = filters
+        if schedule.filter_by_sheet:
+            spec["filter_by_sheet"] = True
         specs.append(spec)
     return specs, notes
 
@@ -297,12 +305,15 @@ def family_parameter_data(catalog, shared_parameter_file=""):
 # A project snapshot (the add-in's Send to DDM button, or the SendSchedulesToDatabase macro), read by
 # revit_sync (the database's schedules) and revit_project_schedules (the project's other schedules):
 # {"version", "project", "sent_at", "sent_by", "review", "schedules": [<the database's, per role>], "unlinked",
-#  "schedule_name_values", "synced",
-#  "other_schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
+#  "schedule_name_values", "synced", "timing", "slowest_schedules": [{"name", "kind", "ms"}],
+#  "other_schedules": [{"name", "category", "itemize", "sorting", "filters", "filter_by_sheet",
 #                       "filter_value", "view_template",
 #                       "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}],
 #                       "header_groups"}],
 #  "other_schedules_sent_at"}
+# "filters" are schedule_filter rules but the filter value's own (2026-12-22; before, words); the database's
+# schedules send them too. The elements a schedule lists ("families", "schedule_name_values") are no longer read
+# (2026-12-22: slow); older files have them.
 # The other schedules are described only when asked for (slow); otherwise the project's last ones are kept, with
 # "other_schedules_sent_at" saying when they were sent.
 # The latest send is <database>.revit-sync.json; each project's own copy is revit-sync/<project>.json.

@@ -188,3 +188,23 @@ def test_import_uses_revits_own_filter_value_and_view_template(catalog):
     schedule = import_schedule(catalog, candidate, name="Fans")
     assert schedule.filter_value == "FAN SCHEDULE"
     assert schedule.view_template == "IPS_Standard"
+
+
+def test_revits_filter_rules_come_across_on_matched_columns(catalog):
+    # A send from 2026-12-22 on: rules as data, no elements (no families or schedule-name values).
+    exports = fan_schedule(
+        catalog, families=None, schedule_name_values=None, filter_value="FANS", filter_by_sheet=True,
+        filters=[
+            {"parameter": "Air Flow", "condition": "GreaterThan", "value": "500", "kind": "number"},
+            {"parameter": "Mark", "condition": "HasValue", "value": ""},
+        ])
+    [candidate] = schedule_candidates(catalog, exports)
+    assert candidate["filters"] == [
+        {"parameter": "Airflow", "condition": "GreaterThan", "value": "500", "kind": "number"}]
+    assert candidate["dropped_filters"] == ["Mark has a value"]
+    assert candidate["families"] == [] and candidate["filter_value"] == "FANS"
+    assert "Filter rules on left-out columns not imported: Mark has a value" in candidate["notes"]
+
+    schedule = import_schedule(catalog, candidate)
+    assert schedule.filters_dict() == {"filters": candidate["filters"], "filter_by_sheet": True}
+    assert schedule.filter_value == "FANS"

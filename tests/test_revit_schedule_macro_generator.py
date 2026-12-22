@@ -516,3 +516,15 @@ def test_the_schedules_file_lists_each_familys_parameters_for_the_add_in():
     common = next(p for p in ahu["parameters"] if p["name"] == "IPS_GROUP_Schedule_Name")
     assert common["guid"] == catalog.get_param("IPS_GROUP_Schedule_Name").guid
     assert generate_schedule_data(catalog, shared_parameter_file="x.txt")["family_parameters"] == family_parameter_data(catalog, "x.txt")
+
+
+def test_filters_go_to_revit_on_the_schedules_columns():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    assert "filters" not in schedule_specs(catalog)[0][0] and "filter_by_sheet" not in schedule_specs(catalog)[0][0]
+    schedule.set_filters([{"parameter": "DDM_Notes", "condition": "Contains", "value": "AHU"}], filter_by_sheet=True)
+    spec = schedule_specs(catalog)[0][0]
+    assert spec["filters"] == [{"parameter": "DDM_Notes", "condition": "Contains", "value": "AHU"}]
+    assert spec["filter_by_sheet"] is True
+    embedded = embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]
+    assert embedded["filters"] == spec["filters"] and embedded["filter_by_sheet"] is True
