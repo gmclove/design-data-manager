@@ -295,7 +295,7 @@ def test_schedules_revit_cant_name_or_that_clash_are_left_out_with_a_note():
 
 
 def test_the_macro_sends_to_the_sync_path_and_has_no_widths_export():
-    """Sync From Revit replaced ExportScheduleWidths (user, 2026-12-21)."""
+    """Sync with Revit replaced ExportScheduleWidths (user, 2026-12-21)."""
     source = generate_schedule_macro_source(make_catalog(), sync_path=r"C:\data\database.revit-sync.json")
     assert "public void SendSchedulesToDatabase()" in source
     # It asks first whether to send the project's other schedules too (slow, user 2026-12-22).

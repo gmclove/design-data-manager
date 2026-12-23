@@ -1,6 +1,6 @@
 """Import Schedules From Revit: make database schedules from a Revit project's own schedules.
 
-The schedules come from the project snapshots Sync From Revit keeps (``revit_widths.load_project_snapshots``):
+The schedules come from the project snapshots Sync with Revit keeps (``revit_widths.load_project_snapshots``):
 each schedule's columns and formats, sorting, itemize, filters (with its "IPS_GROUP_Schedule_Name equals" value),
 view template and header groups. Each Revit schedule chosen becomes a new database schedule (user, 2026-12-04:
 option 1, not adopting the Revit schedule in place):

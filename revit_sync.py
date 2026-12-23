@@ -502,7 +502,7 @@ def _differences(catalog, specs, data, notes=True):
                 note="No longer in the database.",
             ))
     # The project's other schedules (``other_schedules``; older add-ins sent their names as ``unlinked``) are
-    # Sync From Revit's New Schedules tab, so they aren't listed again here (2026-12-21).
+    # Sync with Revit's New Schedules tab, so they aren't listed again here (2026-12-21).
     return differences
 
 

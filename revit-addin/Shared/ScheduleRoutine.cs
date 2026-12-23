@@ -675,7 +675,7 @@ namespace DesignDataManager.Schedules
                 : field.GetSchedulableField().GetName(doc);
         }
 
-        /// <summary>What to send to the Design Data Manager (Send to DDM, or before opening it).</summary>
+        /// <summary>What to send to the Design Data Manager (Sync with DDM, or before opening it).</summary>
         public enum DdmSendChoice
         {
             Cancel,
@@ -685,7 +685,7 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
-        /// Send to DDM: ask whether to send the database's schedules only, or the project's other schedules too,
+        /// Sync with DDM: ask whether to send the database's schedules only, or the project's other schedules too,
         /// then send. The other schedules are slow (user, 2026-12-22: 140 took 25 minutes in a big cloud model,
         /// while 52 database schedules took a minute), so they're only sent on request. Returns whether it sent.
         /// </summary>
@@ -712,25 +712,24 @@ namespace DesignDataManager.Schedules
         {
             int others = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
                 .Count(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule);
-            var dialog = new TaskDialog(beforeOpening ? "Design Data Manager" : DdmTitle)
+            var dialog = new TaskDialog(beforeOpening ? "Design Data Manager" : "Sync with DDM")
             {
                 MainInstruction = beforeOpening
-                    ? "Send this project's schedules to the Design Data Manager before opening it?"
-                    : "Send this project's schedules to the Design Data Manager",
-                MainContent = beforeOpening
-                    ? "Sending lets Sync From Revit show what changed here. Revit can't be used while it sends."
-                    : "Revit can't be used while it sends.",
+                    ? "Sync this project's schedules before opening the Design Data Manager?"
+                    : "Sync this project's schedules with the Design Data Manager",
+                MainContent = "Revit sends its schedules, then Sync with Revit shows every change both ways to choose from. "
+                    + "Revit can't be used while it sends.",
                 CommonButtons = TaskDialogCommonButtons.Cancel,
             };
             if (beforeOpening)
             {
-                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Open without sending",
-                    "Opens it straight away. Sync From Revit shows the last send.");
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Open without syncing",
+                    "Opens it straight away. Sync with Revit shows the last sync.");
                 dialog.DefaultButton = TaskDialogResult.CommandLink3;
             }
             string then = beforeOpening ? ", then open" : "";
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Database schedules" + then,
-                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync From Revit. "
+                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync with Revit. "
                 + "Usually a minute or two.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Database schedules and the project's other schedules" + then,
                 $"Also every other schedule in the project (about {others} in all), for New Schedules and Column Widths. "
@@ -756,7 +755,7 @@ namespace DesignDataManager.Schedules
         /// kept. Returns whether the file was written.
         /// </summary>
         public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false,
-            bool includeOthers = false, string focus = "")
+            bool includeOthers = false)
         {
             if (doc == null)
             {
@@ -867,8 +866,6 @@ namespace DesignDataManager.Schedules
                     sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                     sent_by = Environment.UserName,
                     review,
-                    // What the app's Sync with Revit table shows first: "to_revit" from Import from DDM.
-                    review_focus = focus,
                     schedules = found,
                     other_schedules = otherSchedules,
                     // When the other schedules were described (null: never sent from this project).
@@ -903,7 +900,7 @@ namespace DesignDataManager.Schedules
                 string message = includeOthers
                     ? $"Sent {found.Count} database schedule(s) and {otherCount} of the project's own schedule(s) in {seconds} s to:\n{syncPath}"
                     : $"Sent {found.Count} database schedule(s) in {seconds} s to:\n{syncPath}";
-                message += "\n\nIn the Design Data Manager, click Sync From Revit.";
+                message += "\n\nIn the Design Data Manager, click Sync with Revit.";
                 if (missing.Count > 0)
                 {
                     message += $"\n\nNot in this project ({missing.Count}):\n" + DdmShortList(missing);

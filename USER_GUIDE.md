@@ -31,7 +31,7 @@ Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the 
   order. Numbers sort by value, and blanks go last. Every table works this way, in the windows too (Review Revit
   Changes, Column Widths From Revit, Import Schedules From Revit, Schedule Notes, a combined
   parameter's parts). Sorting only changes the view: a combined parameter's parts still join in
-  their own order, and Sync From Revit's Changes tab keeps its For Information rows at the end. The Schedule
+  their own order, and Sync with Revit's Changes tab keeps its For Information rows at the end. The Schedule
   Builder's grid is the exception: a click on its header selects the column, and its order is the
   Revit schedule's.
 - **Columns fit their longest entry,** up to a cap, when a database loads.
@@ -123,7 +123,7 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 - **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
   this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
   Changes can't compare, such as one built by hand in Revit or a new master.
-  - **Where the groups come from:** the project snapshots Sync From Revit keeps (see **Sync From Revit**).
+  - **Where the groups come from:** the project snapshots Sync with Revit keeps (see **Sync with Revit**).
   - **Picking:** the left list shows the exported Revit schedules that have groups, starting on the one
     whose name is closest. The right list shows what changes.
   - **What it copies:** Revit's groups replace this schedule's own groups, over the columns this schedule
@@ -172,7 +172,7 @@ its format unticks **Use digit grouping** or the schedule's format uses the defa
 **Parameters** tab's **Default Unit Format** column shows each parameter's default in short form (for
 example `Inches, in, 0.01`); click a cell to open the same window. Blank means Revit's project units. Copy
 a cell and paste it into another parameter with the same data type to give it the same format. Formatting
-changes made in Revit can be reviewed in **Sync From Revit** (Changes tab).
+changes made in Revit can be reviewed in **Sync with Revit** (Changes tab).
 
 **Build Schedules and a type mismatch:** if a column is a number in the database but a different type in
 the Revit project, Build Schedules skips that column's unit format and builds the rest. This happens when a
@@ -185,12 +185,12 @@ Linking families doesn't change the Revit macro: Revit finds a schedule's elemen
 The import replaces the open database but saves nothing until you click **Save**. Anything that
 was fixed or skipped is listed in Messages.
 
-## Sync From Revit
+## Sync with Revit
 
-Everything that comes back from Revit goes through one step and one window (user, 2026-12-21).
+Syncing goes both ways through one button and one window (user, 2026-12-21; one window since 2026-12-23).
 
-**In Revit:** click **Send to DDM** on the Design Data tab, or run the `SendSchedulesToDatabase` macro. It
-changes nothing in Revit. It asks what to send, then sends one snapshot of the project:
+**In Revit:** click **Sync with DDM** on the Design Data tab, or run the `SendSchedulesToDatabase` macro. It
+changes nothing in Revit by itself. It asks what to send, then sends one snapshot of the project:
 - **Database schedules:** the database's schedules as they are in the project, with their filters and view
   template. That's what the Changes tab needs. Usually a minute or two.
 - **Database schedules and the project's other schedules:** also the schedules made by hand, not built from
@@ -206,7 +206,7 @@ how long each step took (`timing` in the file) and its 25 slowest schedules (`sl
 slow in a big project, look at those.
 This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 
-**In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. Send to DDM opens it on
+**In DDM:** **Sync with Revit...** on the toolbar opens one window with three tabs. Sync with DDM opens it on
 Changes:
 
 - **Changes (Sync with Revit):** every difference in the database's schedules between the latest send and the
@@ -270,34 +270,33 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
-- **Design Data Manager:** opens the app, or brings it to the front. In a project it first asks whether to send the
-  schedules: **Open without sending** (the default, instant), or either of Send to DDM's two choices, then open on
-  **Sync From Revit**.
+- **Design Data Manager:** opens the app, or brings it to the front. In a project it first asks whether to sync:
+  **Open without syncing** (the default, instant), or either of Sync with DDM's two choices, then open on
+  **Sync with Revit**.
   The app has to have been opened once, so Revit knows where it is.
-- **Send to DDM:** sends this project's schedules to the app and opens it on **Sync From Revit** (Changes
-  tab, Sync with Revit). It asks whether to send the project's other schedules too (slow; see **Sync From Revit**).
-- **Import from DDM:** the other direction. It sends the database's schedules (the quick send, no question) and
-  opens the same table showing **To Revit**: what the database would change here. Choose, then **Send to Revit**.
+- **Sync with DDM:** sends this project's schedules to the app and opens it on **Sync with Revit** (Changes
+  tab), where you choose what goes each way. It asks whether to send the project's other schedules too (slow;
+  see **Sync with Revit**).
 
 **Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
 taken back from Revit). So every change knows which side made it:
 
-**Sync with Revit** (Sync From Revit's Changes tab) lists each change by schedule, like the Linker tab: click a
-schedule's arrow for its changes. **Changed In** says which side made it (Revit, DDM, Both, or Not synced yet)
-and **Use** which side to keep:
+**Sync with Revit**'s Changes tab lists each change by schedule, like the Linker tab: click a schedule's arrow
+for its changes. **Changed In** says which side made it (Revit, DDM, Both, or Not synced yet) and **Keep** which
+side wins:
 
 - **Revit's** (the default for changes made in Revit): taken into the database.
-- **DDM's** (the default for changes made in the database): the schedule is sent to Revit. Revit rebuilds a
-  whole schedule from the database, so its rows left alone show *DDM's (schedule sent)*.
+- **DDM's** (the default for changes made in the database): Revit's schedule is updated. Revit rebuilds a whole
+  schedule from the database, so its rows left alone show *DDM's (schedule updated)*.
 - **Leave:** neither. Changes made on both sides, or never synced, start as *Choose* (highlighted): until you
   pick, they're left.
 
-Select rows (or whole schedules) and click **Use Revit's**, **Use DDM's** or **Leave**, or double-click a row to
-step through them. **Show** narrows the table to what needs a choice, what goes into DDM or what goes to Revit;
-**Reset** puts the defaults back. **Apply** takes Revit's into the database (then Save). If any schedule goes to
-Revit, it's **Apply and Send to Revit**: it also saves, and Revit asks *Apply N schedules sent from the Design
-Data Manager?* (**Apply** as one undo step, **Discard**, or **Close** to ask again later). A schedule where a
-Revit change couldn't be taken isn't sent, so Revit keeps it.
+Select rows (or whole schedules) and click **Keep Revit's**, **Keep DDM's** or **Leave**, or double-click a row
+to step through them. **Show** narrows the table to what needs a choice, what goes into DDM or what goes to
+Revit; **Reset** puts the defaults back. **Apply** takes Revit's into the database (then Save). If any schedule
+updates Revit, it's **Apply and Update Revit**: it also saves, and Revit asks *Update N schedules from the Design
+Data Manager?* (**Update** as one undo step, **Discard**, or **Close** to ask again later). A schedule where a
+Revit change couldn't be taken isn't updated, so Revit keeps it.
 
 - **Changed in the database, without the table:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
   **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
@@ -579,7 +578,7 @@ Each schedule in the database becomes three Revit schedules:
     - **In Revit:** all three Revit schedules get these rules after the Schedule Filter. A rule whose column
       Revit can't schedule, or whose value Revit won't take, is left out and listed as a problem. Removing or
       renaming a column updates its rules.
-    - **Sync From Revit (Changes):** rules or Filter by sheet changed in Revit show as a Filter row;
+    - **Sync with Revit (Changes):** rules or Filter by sheet changed in Revit show as a Filter row;
       accepting it takes Revit's rules. A rule on a column the database schedule doesn't have can't be
       accepted: add the column first.
   - **Sorting/Grouping...:** opens a window laid out and worded like Revit's Sorting/Grouping tab;
@@ -593,7 +592,7 @@ Each schedule in the database becomes three Revit schedules:
     - **Itemize every instance:** on by default.
     - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
       schedule is left out and listed as a problem. Removing or renaming a column updates its level.
-    - **Sync From Revit (Changes):** sorting changed in Revit shows as a Sorting/Grouping row; accepting
+    - **Sync with Revit (Changes):** sorting changed in Revit shows as a Sorting/Grouping row; accepting
       it takes Revit's settings. Header groups changed in Revit (added, renamed, regrouped or removed)
       show as a Header Groups row; accepting it makes the schedule's groups Revit's. A group that comes
       from a section can't be changed this way: change the section. Needs the add-in from 2026-12-10.

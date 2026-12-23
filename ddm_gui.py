@@ -309,7 +309,7 @@ class DDMGUI(
             toolbar, text="Install Revit Add-in...", command=self.install_revit_addin, style="Action.TButton",
         ).pack(side="left", padx=(8, 0))
         ttk.Button(
-            toolbar, text="Sync From Revit...", command=self.open_sync_from_revit, style="Action.TButton",
+            toolbar, text="Sync with Revit...", command=self.open_sync_from_revit, style="Action.TButton",
         ).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Create GitHub Ticket", command=self.open_new_ticket).pack(side="right")
         ttk.Button(toolbar, text="Check for Updates...", command=self.check_for_updates).pack(side="right", padx=(0, 8))

@@ -1,10 +1,10 @@
-"""Sync with Revit (user, 2026-12-22): every difference between a Revit project's schedules and the database, in
-both directions, in one table like the Linker tab's.
+"""Sync with Revit's Changes tab (user, 2026-12-22): every difference between a Revit project's schedules and the
+database, in both directions, in one table like the Linker tab's.
 
-The add-in (Send to DDM or Import from DDM, or the ``SendSchedulesToDatabase`` macro) writes a snapshot of a Revit
+The add-in (Sync with DDM, or the ``SendSchedulesToDatabase`` macro) writes a snapshot of a Revit
 project's schedules; ``revit_sync`` compares it with the database and says which side changed each difference since
 the last sync. Rows are grouped by schedule, and each says which side to keep (``sync_choices``): Revit's goes into
-the database, DDM's goes to Revit (the whole schedule; the add-in asks first), Leave does neither.
+the database, DDM's updates Revit (the whole schedule; the add-in asks first), Leave does neither.
 """
 
 import getpass
@@ -27,19 +27,17 @@ REVIEW_POLL_MS = 2000
 SYNC_TABLE_TITLE = "Sync with Revit"
 SHOW_ALL, SHOW_NEEDS_CHOICE, SHOW_INTO_DDM, SHOW_TO_REVIT = "All", "Needs a Choice", "Into DDM", "To Revit"
 SHOW_OPTIONS = (SHOW_ALL, SHOW_NEEDS_CHOICE, SHOW_INTO_DDM, SHOW_TO_REVIT)
-# What Revit's review focus (``review_focus`` in the snapshot) shows first.
-FOCUS_SHOWS = {"to_revit": SHOW_TO_REVIT, "into_ddm": SHOW_INTO_DDM}
 # Schedules start open when there are no more rows than this.
 OPEN_ROW_LIMIT = 300
 
 
 class RevitSyncWindows:
-    """Mixin for ``DDMGUI``: the Sync with Revit table (Sync From Revit's Changes tab)."""
+    """Mixin for ``DDMGUI``: Sync with Revit's Changes table."""
 
     _review_render_batch_size = 200
 
     def _build_revit_changes_window(self, data, differences, container=None, show=SHOW_ALL):
-        """The two-way table. With ``container`` it fills that frame (Sync From Revit's Changes tab) instead of a
+        """The two-way table. With ``container`` it fills that frame (Sync with Revit's Changes tab) instead of a
         window of its own. Rows are added in batches to keep Tk responsive."""
         window, close, in_tab = self._revit_window(SYNC_TABLE_TITLE, container)
         if not in_tab:
@@ -55,9 +53,9 @@ class RevitSyncWindows:
                   text=f"From {data.get('project', 'Revit')}, sent {data.get('sent_at', '')}").pack(
             anchor="w", padx=10, pady=(10, 0))
         ttk.Label(window, wraplength=1150, justify="left", foreground="#4b5563", text=(
-            "Each change since the project's last sync, by schedule, with the side that changed it. Use says which "
-            "to keep: Revit's goes into the database, DDM's goes to Revit, Leave does neither. A schedule is sent to "
-            "Revit whole, so its rows left alone get DDM's too. Double-click a row to change it.")).pack(
+            "Each change since the project's last sync, by schedule, with the side that changed it. Keep says which "
+            "side wins: Revit's goes into the database, DDM's updates Revit, Leave does neither. Revit updates a "
+            "whole schedule, so its rows left alone get DDM's too. Double-click a row to change it.")).pack(
             anchor="w", padx=10, pady=(2, 4))
 
         top = ttk.Frame(window)
@@ -70,7 +68,7 @@ class RevitSyncWindows:
         search_var = tk.StringVar(window)
         ttk.Entry(top, textvariable=search_var, width=28).pack(side="left", padx=(4, 12))
         choice_buttons = {}
-        for choice, text in ((USE_REVIT, "Use Revit's"), (USE_DDM, "Use DDM's"), (LEAVE, "Leave")):
+        for choice, text in ((USE_REVIT, "Keep Revit's"), (USE_DDM, "Keep DDM's"), (LEAVE, "Leave")):
             choice_buttons[choice] = ttk.Button(top, text=text, state="disabled",
                                                 command=lambda choice=choice: set_selected(choice))
             choice_buttons[choice].pack(side="left", padx=(0, 4))
@@ -90,7 +88,7 @@ class RevitSyncWindows:
         box = ttk.Frame(window)
         box.pack(fill="both", expand=True, padx=10)
         columns = (("changed", "Changed In", 110), ("database", "DDM Value", 210), ("revit", "Revit Value", 210),
-                   ("use", "Use", 150), ("details", "Details", 330))
+                   ("use", "Keep", 150), ("details", "Details", 330))
         tree = ttk.Treeview(box, columns=[column for column, _h, _w in columns], show="tree headings")
         tree.heading("#0", text="Schedule / Change")
         tree.column("#0", width=300, stretch=False)
@@ -119,7 +117,7 @@ class RevitSyncWindows:
         def use_text(row, sent):
             difference, choice = row
             if choice == LEAVE and difference.schedule_guid in sent:
-                return "DDM's (schedule sent)"
+                return "DDM's (schedule updated)"
             if needs_choice(difference, choice):
                 return "Choose"
             return CHOICE_LABELS[choice]
@@ -158,7 +156,7 @@ class RevitSyncWindows:
             guid = schedule_rows[0][0].schedule_guid
             parts = []
             if guid in sent:
-                parts.append("Sent to Revit")
+                parts.append("Updates Revit")
             if taking:
                 parts.append(f"{taking} into DDM")
             waiting = sum(needs_choice(difference, choice) for difference, choice in schedule_rows) if guid not in sent else 0
@@ -264,7 +262,7 @@ class RevitSyncWindows:
                 parts.append(f"{waiting} to choose (left as they are)")
             summary_label.configure(text=". ".join(parts) + ".")
             if current.send:
-                text = "Apply and Send to Revit" if current.take else "Save and Send to Revit"
+                text = "Apply and Update Revit" if current.take else "Save and Update Revit"
             else:
                 text = "Apply"
             apply_button.configure(text=text, state="normal" if current.take or current.send else "disabled")
@@ -339,11 +337,11 @@ class RevitSyncWindows:
                         get_revit_apply_path(self.checkpoint_path), data.get("project", ""), send,
                         datetime.now().strftime("%Y-%m-%d %H:%M:%S"), getpass.getuser())
                     messages.append(
-                        f"Saved, and sent {len(send)} schedule(s) to {data.get('project', 'Revit')}: "
+                        f"Saved. {data.get('project', 'Revit')} will update {len(send)} schedule(s): "
                         + ", ".join(name for _guid, name in send)
-                        + ". Revit asks before it changes them.")
+                        + ". Revit asks before it updates them.")
                 else:
-                    messages.append("Nothing was sent to Revit: the database couldn't be saved.")
+                    messages.append("Revit wasn't updated: the database couldn't be saved.")
             close()
             if messages:
                 self._show_messages(messages)
@@ -367,7 +365,7 @@ class RevitSyncWindows:
     # --- opened from Revit: review straight away ----------------------------------
 
     def start_revit_review_watch(self):
-        """Watch for Revit asking for a review: the add-in's Send to DDM button sends a
+        """Watch for Revit asking for a review: the add-in's Sync with DDM button sends a
         snapshot marked ``"review": true``, then opens this app (or leaves it to notice)."""
         self._revit_snapshot_seen = None
         self._poll_revit_snapshot()
@@ -407,5 +405,5 @@ class RevitSyncWindows:
             root.deiconify()
             root.lift()
             root.focus_force()
-        self.open_sync_from_revit("changes", show=FOCUS_SHOWS.get(data.get("review_focus"), SHOW_ALL))
+        self.open_sync_from_revit("changes")
         return True

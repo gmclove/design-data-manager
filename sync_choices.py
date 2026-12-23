@@ -3,8 +3,8 @@
 
 ``revit_sync`` lists the differences and which side changed each since the project's last sync. Here each
 gets a choice: take Revit's into the database, send the database's to Revit, or leave it for now. Revit's
-are applied to the catalog straight away. Sending works per schedule, since the add-in rebuilds a whole
-schedule from the database: a schedule with any "DDM's" row is sent, and Revit then shows everything the
+are applied to the catalog straight away. Updating Revit works per schedule, since the add-in rebuilds a whole
+schedule from the database: a schedule with any "DDM's" row is updated, and Revit then shows everything the
 database has for it, including rows left alone. The request (``write_apply_request``) names those
 schedules; the add-in asks before applying them.
 """
@@ -84,7 +84,7 @@ def take_revit_choices(catalog, plan):
     send = []
     for guid, name in plan.send:
         if guid in failed:
-            problems.append(f"{name}: not sent to Revit, since a change couldn't be taken from Revit.")
+            problems.append(f"{name}: Revit isn't updated, since a change couldn't be taken from Revit.")
         else:
             send.append((guid, name))
     return applied, problems, send

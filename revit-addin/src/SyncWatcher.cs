@@ -258,8 +258,8 @@ namespace DesignDataManager.Revit
         }
 
         /// <summary>
-        /// The schedules the app's Sync with Revit table sent to this project (its Send to Revit, user 2026-12-22):
-        /// ask once, then apply the database's version of each as one undo step and remove the request. Returns
+        /// The schedules the app's Sync with Revit window chose to update in this project (user, 2026-12-22): ask
+        /// once, then apply the database's version of each as one undo step and remove the request. Returns
         /// whether there was a request for this project (so the usual question isn't asked as well).
         /// </summary>
         private bool AskAboutRequest(UIApplication application, Document doc, DdmScheduleRoutine routine, DdmSavedCheck check)
@@ -308,8 +308,8 @@ namespace DesignDataManager.Revit
             List<DdmSchedule> alsoInRevit = chosen.Where(check.ChangedInBoth.Contains).ToList();
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = $"Apply {chosen.Count} schedule(s) sent from the Design Data Manager?",
-                MainContent = (sentBy.Length > 0 ? $"Sent by {sentBy} from Sync with Revit:\n" : "Sent from Sync with Revit:\n")
+                MainInstruction = $"Update {chosen.Count} schedule(s) from the Design Data Manager?",
+                MainContent = (sentBy.Length > 0 ? $"Chosen by {sentBy} in Sync with Revit:\n" : "Chosen in Sync with Revit:\n")
                     + ShortList(chosen)
                     + (alsoInRevit.Count > 0
                         ? "\n\nAlso changed in Revit since the last sync; Revit's changes to them are replaced:\n" + ShortList(alsoInRevit)
@@ -317,7 +317,7 @@ namespace DesignDataManager.Revit
                 CommonButtons = TaskDialogCommonButtons.Close,
                 FooterText = "Close: ask again when a project is next opened or switched to.",
             };
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Update",
                 "Update these schedules to the database's version now, as one undo step.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Discard",
                 "Leave them as they are and forget this request.");

@@ -49,27 +49,18 @@ namespace DesignDataManager.Revit
             {
                 Image = RibbonIcons.Database(16),
                 LargeImage = RibbonIcons.Database(32),
-                ToolTip = "Open the Design Data Manager, or bring it to the front. In a project it first asks whether to send its schedules.",
+                ToolTip = "Open the Design Data Manager, or bring it to the front. In a project it first asks whether to sync.",
             });
             panel.AddItem(new PushButtonData(
-                "DdmSendToApp", "Send to\nDDM", assembly, typeof(SendToAppCommand).FullName)
+                "DdmSyncWithApp", "Sync with\nDDM", assembly, typeof(SyncWithAppCommand).FullName)
             {
                 Image = RibbonIcons.SyncLinked(16),
                 LargeImage = RibbonIcons.SyncLinked(32),
-                ToolTip = "Send this project's schedules to the Design Data Manager and open Sync From Revit.",
-                LongDescription = "Asks first: the database's schedules (for Changes, usually a minute or two), or those "
-                    + "and the project's other schedules too (for New Schedules and Column Widths; slow, about 10 seconds "
-                    + "a schedule in a big model). Revit can't be used while it sends. Changes nothing in Revit.",
-            });
-            panel.AddItem(new PushButtonData(
-                "DdmImportFromApp", "Import\nfrom DDM", assembly, typeof(ImportFromAppCommand).FullName)
-            {
-                Image = RibbonIcons.SyncLinked(16),
-                LargeImage = RibbonIcons.SyncLinked(32),
-                ToolTip = "See what the Design Data Manager would change in this project's schedules, and choose what to apply.",
-                LongDescription = "Sends the database's schedules as they are here (usually a minute or two), then opens "
-                    + "Sync with Revit in the Design Data Manager on the changes going to Revit. Its Send to Revit saves, and "
-                    + "Revit asks before applying the schedules chosen, as one undo step.",
+                ToolTip = "Sync this project's schedules with the Design Data Manager: see every change both ways and choose which to keep.",
+                LongDescription = "Sends the project's schedules, then opens Sync with Revit in the Design Data Manager. Asks first: "
+                    + "the database's schedules (usually a minute or two), or those and the project's other schedules too (for "
+                    + "New Schedules and Column Widths; slow in a big model). Revit can't be used while it sends. Revit changes "
+                    + "only when you choose to update it there, and asks first.",
             });
             _sync = new SyncWatcher();
             _sync.Start(application);

@@ -44,8 +44,8 @@ namespace DesignDataManager.Revit
 
     /// <summary>
     /// Design Data Manager: open the app, or bring it to the front if it's already open. In a project it first
-    /// asks whether to send its schedules (user, 2026-12-22); opening without sending is the default, since
-    /// sending every schedule once kept Revit busy for 26 minutes.
+    /// asks whether to sync (user, 2026-12-22); opening without syncing is the default, since sending every
+    /// schedule once kept Revit busy for 26 minutes.
     /// </summary>
     [Transaction(TransactionMode.Manual)]
     public sealed class OpenAppCommand : IExternalCommand
@@ -126,7 +126,7 @@ namespace DesignDataManager.Revit
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {
-                TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was sent:\n{ex.Message}");
+                TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was synced:\n{ex.Message}");
                 return true;
             }
             var routine = new DdmScheduleRoutine(data.Schedules, data.Notes);
@@ -137,7 +137,7 @@ namespace DesignDataManager.Revit
             }
             if (choice != DdmScheduleRoutine.DdmSendChoice.Nothing)
             {
-                // review: the app opens Sync From Revit on it.
+                // review: the app opens Sync with Revit on it.
                 routine.SendSchedules(doc, syncPath, review: true,
                     includeOthers: choice == DdmScheduleRoutine.DdmSendChoice.AllSchedules);
             }
@@ -146,13 +146,14 @@ namespace DesignDataManager.Revit
     }
 
     /// <summary>
-    /// Send to DDM: send this project's schedules to the app for Sync From Revit, then open it there. It asks
+    /// Sync with DDM: send this project's schedules to the app and open its Sync with Revit window, where each
+    /// change in either direction is chosen (user, 2026-12-23: one button and one window for both ways). It asks
     /// first whether to include the project's other schedules, which are slow.
     /// </summary>
     [Transaction(TransactionMode.Manual)]
-    public sealed class SendToAppCommand : IExternalCommand
+    public sealed class SyncWithAppCommand : IExternalCommand
     {
-        private const string Title = "Send to DDM";
+        private const string Title = "Sync with DDM";
 
         /// <summary>
         /// The open project, where to send and the database's schedules; null (after saying why) if one is missing.
@@ -183,7 +184,7 @@ namespace DesignDataManager.Revit
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {
-                TaskDialog.Show(title, $"Couldn't read the schedules file, so nothing was sent:\n{ex.Message}");
+                TaskDialog.Show(title, $"Couldn't read the schedules file, so nothing was synced:\n{ex.Message}");
                 return null;
             }
         }
@@ -208,38 +209,12 @@ namespace DesignDataManager.Revit
                 return Result.Cancelled;
             }
             (Document doc, string syncPath, DdmScheduleRoutine routine) = prepared.Value;
-            // review: the app opens Sync From Revit on it.
+            // review: the app opens Sync with Revit on it.
             if (!routine.AskAndSendSchedules(doc, syncPath, review: true))
             {
                 return Result.Cancelled;
             }
             return Open(Title);
-        }
-    }
-
-    /// <summary>
-    /// Import from DDM (user, 2026-12-22): the converse of Send to DDM. Sends the database's schedules as they are
-    /// here (no question: the quick send), and the app's Sync with Revit table opens on what goes to Revit. Its
-    /// Send to Revit saves and asks Revit to apply the schedules chosen; the add-in asks before changing them.
-    /// </summary>
-    [Transaction(TransactionMode.Manual)]
-    public sealed class ImportFromAppCommand : IExternalCommand
-    {
-        private const string Title = "Import from DDM";
-
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
-        {
-            var prepared = SendToAppCommand.Prepare(commandData.Application, Title);
-            if (prepared == null)
-            {
-                return Result.Cancelled;
-            }
-            (Document doc, string syncPath, DdmScheduleRoutine routine) = prepared.Value;
-            if (!routine.SendSchedules(doc, syncPath, review: true, focus: "to_revit"))
-            {
-                return Result.Failed;
-            }
-            return SendToAppCommand.Open(Title);
         }
     }
 }

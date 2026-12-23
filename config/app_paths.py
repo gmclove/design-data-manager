@@ -76,7 +76,7 @@ def get_database_output_paths(database_path):
 
 
 def get_revit_snapshots_folder(database_path):
-    """Where Sync From Revit keeps one snapshot per Revit project: a ``revit-sync`` folder next to the
+    """Where Sync with Revit keeps one snapshot per Revit project: a ``revit-sync`` folder next to the
     database (user, 2026-12-21). Revit writes these files, so they aren't Save outputs."""
     return Path(database_path).parent / "revit-sync"
 

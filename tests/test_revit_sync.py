@@ -701,4 +701,4 @@ def test_sync_choices_plan_sends_whole_schedules_and_keeps_revit_takes():
     applied, problems, send = take_revit_choices(
         catalog, sync_plan([(missing, USE_REVIT), (Difference("Gone", ITEMIZE, schedule_guid="gone"), USE_DDM)]))
     assert applied == [] and send == []
-    assert problems[-1] == "Gone: not sent to Revit, since a change couldn't be taken from Revit."
+    assert problems[-1] == "Gone: Revit isn't updated, since a change couldn't be taken from Revit."

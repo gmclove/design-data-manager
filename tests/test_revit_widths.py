@@ -87,7 +87,7 @@ def test_applying_a_width_clears_only_the_overrides_it_makes_redundant(catalog):
 
 
 def test_project_snapshots_are_read_from_the_folder_and_bad_files_reported(tmp_path):
-    """Sync From Revit keeps one snapshot per project; its other_schedules are what widths and import read."""
+    """Sync with Revit keeps one snapshot per project; its other_schedules are what widths and import read."""
     snapshot = {"version": 1, "project": "A", "sent_at": "2026-12-21 10:00", "schedules": [],
                 "other_schedules": export("A")["schedules"], "schedule_name_values": []}
     (tmp_path / "A.json").write_text(json.dumps(snapshot), encoding="utf-8")
@@ -104,7 +104,7 @@ def test_project_snapshots_are_read_from_the_folder_and_bad_files_reported(tmp_p
 
 
 def test_a_snapshot_dates_its_other_schedules_by_when_they_were_sent(tmp_path):
-    """Send to DDM keeps a project's other schedules from an earlier send unless asked to resend them (slow,
+    """Sync with DDM keeps a project's other schedules from an earlier send unless asked to resend them (slow,
     user 2026-12-22); their date is when they were sent, not the latest send."""
     snapshot = {"version": 1, "project": "A", "sent_at": "2026-12-22 10:00", "schedules": [],
                 "other_schedules": export("A")["schedules"], "other_schedules_sent_at": "2026-12-20 09:00"}

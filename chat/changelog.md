@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-23: One Sync button and one Sync with Revit window
+- User: use "sync" and one window with the choices; no separate send and import buttons or views.
+- **Revit:** Send to DDM and Import from DDM are one **Sync with DDM** button (`SyncWithAppCommand`); the
+  `review_focus` hint is gone. The Design Data Manager button asks "Sync ... before opening?" (Open without syncing).
+  The request question is "Update N schedules from the Design Data Manager?" with **Update**.
+- **DDM:** the window and toolbar button are **Sync with Revit**. The table's Use column is **Keep** (Keep Revit's,
+  Keep DDM's, Leave), and the button **Apply and Update Revit**. Import and Build keep their names: they make new
+  schedules (in DDM and in Revit).
+
 ## 2026-12-22: Sync with Revit: one two-way table, and Import from DDM
 - User: an Import from DDM button beside Send to DDM, and a better window for accepting changes both ways, like
   the Linker table. Chose one table in DDM over a Revit dialog.

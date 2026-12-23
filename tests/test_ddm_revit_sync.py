@@ -108,13 +108,13 @@ def test_sync_table_shows_both_sides_by_schedule_and_takes_only_revit_choices(tm
         root.update()
         tree = window.diff_tree
         headings = {tree.heading(column)["text"] for column in tree["columns"]}
-        assert {"Changed In", "DDM Value", "Revit Value", "Use"} <= headings
+        assert {"Changed In", "DDM Value", "Revit Value", "Keep"} <= headings
         shown = _table_rows(tree)[schedule.name]
         by_change = {change: values for change, values in shown}
         heading = by_change[f"Header: {columns[0]['parameter']}"]
         assert (heading[0], heading[2], heading[3]) == ("Revit", "From Revit", "Revit's")
         assert (by_change["Itemize Every Instance"][0], by_change["Itemize Every Instance"][3]) == ("DDM", "DDM's")
-        assert window.apply_button.cget("text") == "Apply and Send to Revit"
+        assert window.apply_button.cget("text") == "Apply and Update Revit"
         assert window.summary_label.cget("text") == "Into DDM: 1 change. To Revit: 1 schedule."
 
         # Show To Revit: only what goes to Revit.
@@ -157,16 +157,16 @@ def test_sending_to_revit_saves_and_asks_revit_for_the_schedules_chosen(tmp_path
         ]
         window = gui._build_revit_changes_window({"project": "Tower", "sent_at": "now"}, differences, show="To Revit")
         tree = window.diff_tree
-        # Opened from Import from DDM: what goes to Revit. A row left alone in a sent schedule gets DDM's too.
+        # Showing what goes to Revit. A row left alone in an updated schedule gets DDM's too.
         assert window.show_var.get() == "To Revit"
         assert {name: [values[3] for _change, values in rows] for name, rows in _table_rows(tree).items()} == {
-            "AHU": ["DDM's", "DDM's (schedule sent)"]}
+            "AHU": ["DDM's", "DDM's (schedule updated)"]}
         assert window.summary_label.cget("text") == "Into DDM: 0 changes. To Revit: 1 schedule. 1 to choose (left as they are)."
         window.apply_button.invoke()
         assert saved[0] is True
         request = json.loads(app_paths.get_revit_apply_path(gui.checkpoint_path).read_text(encoding="utf-8"))
         assert request["project"] == "Tower" and request["schedules"] == [{"guid": "g-ahu", "name": "AHU"}]
-        assert "Revit asks before it changes them" in saved[1][-1]
+        assert "Revit asks before it updates them" in saved[1][-1]
     finally:
         root.destroy()
 
@@ -213,7 +213,7 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     gui = make_test_gui()
     gui.checkpoint_path = tmp_path / "database.ddm.json"
     opened = []
-    monkeypatch.setattr(gui, "open_sync_from_revit", lambda tab="changes", show="All": opened.append(tab == "changes"))
+    monkeypatch.setattr(gui, "open_sync_from_revit", lambda tab="changes": opened.append(tab == "changes"))
     root_calls = []
 
     class Root:

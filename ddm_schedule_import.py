@@ -1,6 +1,6 @@
 """Import Schedules From Revit: pick a Revit project's own schedules and make database schedules of them.
 
-The schedules come from the project snapshots Sync From Revit keeps (see ``revit_schedule_import``).
+The schedules come from the project snapshots Sync with Revit keeps (see ``revit_schedule_import``).
 """
 
 import tkinter as tk

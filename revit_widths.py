@@ -1,6 +1,6 @@
 """Typical column widths from Revit schedules.
 
-Sync From Revit (the add-in's Send to DDM button, or the SendSchedulesToDatabase macro) keeps one
+Sync with Revit (the add-in's Sync with DDM button, or the SendSchedulesToDatabase macro) keeps one
 snapshot per Revit project in the ``revit-sync`` folder next to the database (see
 ``revit_schedule_macro_generator``). Its ``other_schedules`` are the project's own schedules. Here they're read,
 each parameter's typical width is worked out, and chosen ones become the parameters' Default Column Widths.

@@ -327,7 +327,7 @@ and other people's copies of the program and the Revit add-in read and write it 
 | `database.ddm.csv` | A copy you can open in Excel. Written on every Save. |
 | `database.schedules.json` | What the Revit add-in builds schedules from. Written on every Save. |
 | `database.txt`, `.rfps`, `.cs` | Revit shared parameter file and exports. Written on every Save. |
-| `database.revit-sync.json`, `revit-sync` folder | Written **by Revit** when someone clicks Design Data Manager there (Sync From Revit). |
+| `database.revit-sync.json`, `revit-sync` folder | Written **by Revit** when someone clicks Sync with DDM there (read by Sync with Revit). |
 
 **Don't rename these files or move them out of the folder**, and keep the folder name the same once
 people are connected.

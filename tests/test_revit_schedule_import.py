@@ -180,7 +180,7 @@ def test_header_groups_from_revit_leave_section_groups(catalog):
 
 
 def test_import_uses_revits_own_filter_value_and_view_template(catalog):
-    """Sync From Revit sends each schedule's "IPS_GROUP_Schedule_Name equals" value and view template (2026-12-21)."""
+    """Sync with Revit sends each schedule's "IPS_GROUP_Schedule_Name equals" value and view template (2026-12-21)."""
     [candidate] = schedule_candidates(catalog, fan_schedule(
         catalog, schedule_name_values=["FANS", "PUMPS"], filter_value="FAN SCHEDULE", view_template="IPS_Standard"))
     assert candidate["filter_value"] == "FAN SCHEDULE"

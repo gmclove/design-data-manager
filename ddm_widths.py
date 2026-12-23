@@ -1,6 +1,6 @@
 """Column Widths From Revit: review each parameter's typical width in Revit and take the ones wanted.
 
-The widths come from the project snapshots Sync From Revit keeps (see ``revit_widths``).
+The widths come from the project snapshots Sync with Revit keeps (see ``revit_widths``).
 """
 
 import tkinter as tk
@@ -23,7 +23,7 @@ class WidthReviewWindows:
         return get_revit_snapshots_folder(Path(self.checkpoint_path).resolve())
 
     def _choose_revit_exports(self, title, what, folder=None):
-        """The project snapshots Sync From Revit keeps, in ``folder`` (by default the ``revit-sync`` folder
+        """The project snapshots Sync with Revit keeps, in ``folder`` (by default the ``revit-sync`` folder
         next to the database), offering to pick another folder when there are none. Returns
         ``(exports, folder)``, or ``None`` when there's nothing to show. Column Widths From Revit, Import
         Schedules From Revit and Header Groups From Revit read them."""

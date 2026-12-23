@@ -4306,7 +4306,7 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
              "other_schedules": [{"name": "S", "category": "", "columns": columns}]}
         ), encoding="utf-8")
 
-        # Column Widths From Revit... opens Sync From Revit on its Column Widths tab.
+        # Column Widths From Revit... opens Sync with Revit on its Column Widths tab.
         window = gui.open_sync_from_revit("widths").tabs["widths"]
 
         assert {row["parameter"] for row in window.rows} == {first.name, second.name}
@@ -4351,7 +4351,7 @@ def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_thei
             {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         before = len(gui.catalog.schedules)
 
-        # Import From Revit... opens Sync From Revit on its New Schedules tab.
+        # Import From Revit... opens Sync with Revit on its New Schedules tab.
         window = gui.open_sync_from_revit("new").tabs["new"]
 
         assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]

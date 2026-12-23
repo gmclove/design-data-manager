@@ -1,6 +1,6 @@
-"""Sync From Revit (user, 2026-12-21): one window for everything that comes back from Revit.
+"""Sync with Revit (user, 2026-12-21; named 2026-12-23): one window for syncing with Revit, both ways.
 
-The add-in's Send to DDM button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a Revit
+The add-in's Sync with DDM button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a Revit
 project: the database's schedules as they are there, and, when chosen (slow), the project's other schedules. The latest
 send is ``<database>.revit-sync.json``, and each project keeps its own copy in the ``revit-sync`` folder. This
 window sorts them into three tabs:
@@ -20,16 +20,16 @@ from ddm_windows import owned
 from revit_sync import SyncFileError, read_sync_file, schedule_differences
 from revit_widths import load_project_snapshots
 
-SYNC_TITLE = "Sync From Revit"
+SYNC_TITLE = "Sync with Revit"
 SYNC_TABS = ("changes", "new", "widths")
 
 
 class SyncFromRevitWindows:
-    """Mixin for ``DDMGUI``: the Sync From Revit window."""
+    """Mixin for ``DDMGUI``: the Sync with Revit window."""
 
     def _revit_window(self, title, container=None):
         """Where a Revit window builds: ``(window, close, in_tab)``. Without ``container``, a window of its own;
-        with one, that frame (a Sync From Revit tab), and closing closes Sync From Revit."""
+        with one, that frame (a Sync with Revit tab), and closing closes Sync with Revit."""
         if container is not None:
             return container, container.winfo_toplevel().destroy, True
         parent = getattr(self, "root", None)
@@ -40,7 +40,7 @@ class SyncFromRevitWindows:
         return window, window.destroy, False
 
     def open_sync_from_revit(self, tab="changes", show="All"):
-        """The Sync From Revit window, on ``tab`` ("changes", "new" or "widths"). ``show`` is what the Changes
+        """The Sync with Revit window, on ``tab`` ("changes", "new" or "widths"). ``show`` is what the Changes
         table shows first (``ddm_revit_sync.SHOW_OPTIONS``)."""
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
@@ -85,7 +85,7 @@ class SyncFromRevitWindows:
         notebook = ttk.Notebook(window)
         notebook.pack(fill="both", expand=True, padx=12, pady=(4, 0))
         tabs = {}
-        how_to_send = ("In Revit, click Send to DDM on the Design Data tab (or run the SendSchedulesToDatabase macro). "
+        how_to_send = ("In Revit, click Sync with DDM on the Design Data tab (or run the SendSchedulesToDatabase macro). "
                        "New Schedules and Column Widths need its second choice, which also sends the project's other "
                        "schedules (slow).")
 

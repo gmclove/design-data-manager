@@ -83,7 +83,7 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 ## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11; started 2026-12-21, branch `revit-sync`)
 - [x] Phase 1: one snapshot from the Design Data Manager button (database schedules + the project's other
       schedules, filters, view template), per project in `revit-sync/`; ExportScheduleWidths removed; faster.
-- [x] Phase 2-3: one Sync From Revit window (Changes, New Schedules, Column Widths) reading the snapshots.
+- [x] Phase 2-3: one Sync with Revit window (Changes, New Schedules, Column Widths) reading the snapshots.
 - [ ] Build and try in Revit on Windows; check the send `timing` in a big project.
 - [ ] Next gaps: show filter and view template changes in Changes; formula/count columns; combined-column parts;
       sheet part details; per-column totals; schedule notes on import.
