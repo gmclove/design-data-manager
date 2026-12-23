@@ -217,7 +217,7 @@ def test_schedule_builder_says_which_sections_are_used_and_explains_a_refused_co
 
 	bar = app._build_schedule_edit_buttons(app.root, tank, Table, lambda: None)
 	labels = [child.cget('text') for child in bar.winfo_children() if child.winfo_class() == 'TLabel']
-	assert labels == ['Sections: Electrical']
+	assert labels == ['Sections: 1 (named in the Section row)']
 	picker = bar.add_parameters()
 	picker.search_var.set('Flow')
 	picker.listbox.selection_set(0)
