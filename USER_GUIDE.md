@@ -270,7 +270,9 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
-- **Design Data Manager:** opens the app, or brings it to the front. It sends nothing, so it's instant.
+- **Design Data Manager:** opens the app, or brings it to the front. In a project it first asks whether to send the
+  schedules: **Open without sending** (the default, instant), or either of Send to DDM's two choices, then open on
+  **Sync From Revit**.
   The app has to have been opened once, so Revit knows where it is.
 - **Send to DDM:** sends this project's schedules to the app and opens it on **Sync From Revit** (Changes
   tab): the changes made in Revit since the last sync, to accept into the database. It asks whether to send

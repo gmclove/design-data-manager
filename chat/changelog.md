@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-22: Design Data Manager button asks whether to send first
+- User: a dialog before opening DDM that offers a send. In a project (once the database is saved), the button asks:
+  **Open without sending** (default), database schedules, or database and other schedules, then opens the app.
+- `DdmScheduleRoutine.AskWhatToSend` (shared with Send to DDM and the macro) returns a `DdmSendChoice`; Cancel
+  opens nothing, and a failed send still opens the app.
+
 ## 2026-12-22: Schedule filters like Revit's Filter tab; sending no longer reads schedule rows
 - User: step 1 of faster syncing. Stop reading the rows Revit schedules list, and sync filters instead,
   with all of Revit's filter data and an interface like Sorting/Grouping's.

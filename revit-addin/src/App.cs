@@ -49,7 +49,7 @@ namespace DesignDataManager.Revit
             {
                 Image = RibbonIcons.Database(16),
                 LargeImage = RibbonIcons.Database(32),
-                ToolTip = "Open the Design Data Manager, or bring it to the front. Sends nothing; Send to DDM does that.",
+                ToolTip = "Open the Design Data Manager, or bring it to the front. In a project it first asks whether to send its schedules.",
             });
             panel.AddItem(new PushButtonData(
                 "DdmSendToApp", "Send to\nDDM", assembly, typeof(SendToAppCommand).FullName)

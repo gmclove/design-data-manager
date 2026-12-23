@@ -675,6 +675,15 @@ namespace DesignDataManager.Schedules
                 : field.GetSchedulableField().GetName(doc);
         }
 
+        /// <summary>What to send to the Design Data Manager (Send to DDM, or before opening it).</summary>
+        public enum DdmSendChoice
+        {
+            Cancel,
+            Nothing,
+            DatabaseSchedules,
+            AllSchedules,
+        }
+
         /// <summary>
         /// Send to DDM: ask whether to send the database's schedules only, or the project's other schedules too,
         /// then send. The other schedules are slow (user, 2026-12-22: 140 took 25 minutes in a big cloud model,
@@ -687,26 +696,56 @@ namespace DesignDataManager.Schedules
                 TaskDialog.Show(DdmTitle, "No active Revit document is open.");
                 return false;
             }
-            int others = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
-                .Count(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule);
-            var dialog = new TaskDialog(DdmTitle)
-            {
-                MainInstruction = "Send this project's schedules to the Design Data Manager",
-                MainContent = "Revit can't be used while it sends.",
-                CommonButtons = TaskDialogCommonButtons.Cancel,
-            };
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Database schedules",
-                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync From Revit. "
-                + "Usually a minute or two.");
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Database schedules and the project's other schedules",
-                $"Also every other schedule in the project (about {others} in all), for New Schedules and Column Widths. "
-                + "Slower: a few minutes in a big model. The file lists the slowest schedules.");
-            TaskDialogResult result = dialog.Show();
-            if (result != TaskDialogResult.CommandLink1 && result != TaskDialogResult.CommandLink2)
+            DdmSendChoice choice = AskWhatToSend(doc, beforeOpening: false);
+            if (choice != DdmSendChoice.DatabaseSchedules && choice != DdmSendChoice.AllSchedules)
             {
                 return false;
             }
-            return SendSchedules(doc, syncPath, review: review, includeOthers: result == TaskDialogResult.CommandLink2);
+            return SendSchedules(doc, syncPath, review: review, includeOthers: choice == DdmSendChoice.AllSchedules);
+        }
+
+        /// <summary>
+        /// Ask what to send. <paramref name="beforeOpening"/> (the Design Data Manager button, user 2026-12-22)
+        /// also offers opening it without sending, the default.
+        /// </summary>
+        public DdmSendChoice AskWhatToSend(Document doc, bool beforeOpening)
+        {
+            int others = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Count(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule);
+            var dialog = new TaskDialog(beforeOpening ? "Design Data Manager" : DdmTitle)
+            {
+                MainInstruction = beforeOpening
+                    ? "Send this project's schedules to the Design Data Manager before opening it?"
+                    : "Send this project's schedules to the Design Data Manager",
+                MainContent = beforeOpening
+                    ? "Sending lets Sync From Revit show what changed here. Revit can't be used while it sends."
+                    : "Revit can't be used while it sends.",
+                CommonButtons = TaskDialogCommonButtons.Cancel,
+            };
+            if (beforeOpening)
+            {
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Open without sending",
+                    "Opens it straight away. Sync From Revit shows the last send.");
+                dialog.DefaultButton = TaskDialogResult.CommandLink3;
+            }
+            string then = beforeOpening ? ", then open" : "";
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Database schedules" + then,
+                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync From Revit. "
+                + "Usually a minute or two.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Database schedules and the project's other schedules" + then,
+                $"Also every other schedule in the project (about {others} in all), for New Schedules and Column Widths. "
+                + "Slower: a few minutes in a big model. The file lists the slowest schedules.");
+            switch (dialog.Show())
+            {
+                case TaskDialogResult.CommandLink1:
+                    return DdmSendChoice.DatabaseSchedules;
+                case TaskDialogResult.CommandLink2:
+                    return DdmSendChoice.AllSchedules;
+                case TaskDialogResult.CommandLink3:
+                    return DdmSendChoice.Nothing;
+                default:
+                    return DdmSendChoice.Cancel;
+            }
         }
 
         /// <summary>

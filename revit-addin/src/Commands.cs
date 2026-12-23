@@ -43,8 +43,9 @@ namespace DesignDataManager.Revit
     }
 
     /// <summary>
-    /// Design Data Manager: open the app, or bring it to the front if it's already open. It sends nothing
-    /// (user, 2026-12-22: sending every schedule kept Revit busy for 26 minutes); Send to DDM does that.
+    /// Design Data Manager: open the app, or bring it to the front if it's already open. In a project it first
+    /// asks whether to send its schedules (user, 2026-12-22); opening without sending is the default, since
+    /// sending every schedule once kept Revit busy for 26 minutes.
     /// </summary>
     [Transaction(TransactionMode.Manual)]
     public sealed class OpenAppCommand : IExternalCommand
@@ -84,6 +85,15 @@ namespace DesignDataManager.Revit
 
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
+            UIApplication application = commandData.Application;
+            Document? doc = application.ActiveUIDocument?.Document;
+            string? syncPath = AddinSettings.RevitSyncPath();
+            // Nothing to send outside a project, or before the database has been saved once.
+            if (doc != null && !doc.IsFamilyDocument && syncPath != null
+                && !AskAndSend(application, doc, syncPath))
+            {
+                return Result.Cancelled;
+            }
             if (AddinSettings.AppIsRunning())
             {
                 Foreground.Bring(AddinSettings.AppWindow());
@@ -96,6 +106,42 @@ namespace DesignDataManager.Revit
                 return launchFailure;
             }
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// Ask whether to send first, and send if chosen. Returns false on Cancel; a failed send still opens the
+        /// app (the send says what went wrong).
+        /// </summary>
+        private static bool AskAndSend(UIApplication application, Document doc, string syncPath)
+        {
+            string? dataPath = AddinSettings.FindScheduleData(application.MainWindowHandle);
+            if (dataPath == null)
+            {
+                return true;
+            }
+            DdmScheduleData data;
+            try
+            {
+                data = DdmScheduleData.Load(dataPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was sent:\n{ex.Message}");
+                return true;
+            }
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes);
+            DdmScheduleRoutine.DdmSendChoice choice = routine.AskWhatToSend(doc, beforeOpening: true);
+            if (choice == DdmScheduleRoutine.DdmSendChoice.Cancel)
+            {
+                return false;
+            }
+            if (choice != DdmScheduleRoutine.DdmSendChoice.Nothing)
+            {
+                // review: the app opens Sync From Revit on it.
+                routine.SendSchedules(doc, syncPath, review: true,
+                    includeOthers: choice == DdmScheduleRoutine.DdmSendChoice.AllSchedules);
+            }
+            return true;
         }
     }
 
