@@ -687,9 +687,26 @@ add a parameter to the Revit project.
 - **Preview Changes...** shows each schedule's columns now and after, and which header groups are replaced,
   trimmed or dropped. Nothing changes until **Apply Selected**. If a schedule shows a different header from
   the parameter's, a check lets you go back to the parameter's.
-- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column, and a label
-  names the sections in use. Remove a section's column to leave it out of that schedule; add it back and it
-  returns to its place. A section's columns move only together.
+- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column. Remove a
+  section's column to leave it out of that schedule; add it back and it returns to its place.
+  - **Section row:** above the header groups, a coloured band over each section's columns names it, and the
+    column headers under it are tinted the same colour. Columns of the schedule's own stay white. Hover over
+    a band to see the section's caption, the sections inside it and how many columns this schedule leaves out.
+  - **Click a band** to select the whole section. **Right-click** it for **Open Section...**, **Columns Left
+    Out...**, **Stop Using Section (Keep Columns)...** (the columns stay as the schedule's own) and **Remove
+    Section From Schedule...**.
+  - **A section moves as one:** with any of its columns selected, **◀ Move Left** and **Move Right ▶** move the
+    whole section past the next section, header group or column. If only some of one section's columns are
+    selected, DDM asks: **Move Whole Section**, or **Move Inside Section**, which changes the order in the
+    section for every schedule using it.
+- **Who owns what:** the section owns its columns, their order, its caption and groups, its column headers,
+  and which new columns start hidden. The schedule owns where the section sits, the columns it leaves out, and
+  its own headers, widths, hidden columns, unit formats and captions. **ⓘ Override Rules** says the same.
+- **From Revit (Sync with Revit):** changes to a section's columns stay in that schedule: a removed column is
+  left out, and a changed header, width, hidden setting or group caption becomes the schedule's own. A column
+  added in Revit inside a section goes just after it, as the schedule's own. Keeping Revit's order inside a
+  section changes the section for every schedule using it; the row's Details say which section and how many
+  schedules.
 - **Editing a section's columns in the Schedule Builder:** when an edit touches a section, DDM says which
   section it is and which schedules use it, then asks:
   - **Header text:** **This Schedule Only** gives this schedule its own header. **Update Section** changes the

@@ -159,6 +159,22 @@ OVERRIDE_RULES = (
         "Overrides follow parameter and family renames, including parameter names used inside "
         "formula overrides."
     )),
+    # Keep in step with decisions.md "Who owns what: sections and schedules" (user, 2026-12-23).
+    ("Sections and Schedules", (
+        "The section owns: which columns it has, their order, its caption and header groups, its column "
+        "headers, and whether a column it adds starts hidden. Changing these asks whether to update the "
+        "section, which changes every schedule using it.\n"
+        "The schedule owns: where the section sits among its columns, which of its columns it leaves out, "
+        "its own headers, widths, hidden columns and unit formats, and its own captions over the "
+        "section's groups.\n"
+        "In the Schedule Builder the Section row shows each section over its columns. Click a section to "
+        "select it; Move Left and Move Right then move the whole section past the next section, group or "
+        "column. Right-click a section to open it, see the columns left out, or stop using it.\n"
+        "From Revit (Sync with Revit): a removed column is left out of the schedule; a changed header, "
+        "width, hidden setting or caption becomes the schedule's own; a whole section moved is the "
+        "schedule's; a column added inside a section goes after it, as the schedule's own; and keeping "
+        "Revit's order inside a section changes the section, for every schedule using it."
+    )),
 )
 
 

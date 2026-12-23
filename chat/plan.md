@@ -350,8 +350,8 @@ unsaved-changes prompts.
       `IPS_COIL_Htg_*` and `IPS_COIL_Clg_*`.
 - [ ] Later for sections: picking schedules from family links; schedule templates made of
       sections, which may not need a new feature, since a section with no caption that includes others (`Fan
-      Coil Unit`: fan and coil) already works as one; a rule for Revit changes inside a section when `revit-schedule-sync` merges (a removed column
-      becomes excluded; a header or order change stays local).
+      Coil Unit`: fan and coil) already works as one. (The rule for Revit changes inside a section is done,
+      2026-12-23: see decisions.md "Who owns what"; an order change inside a section updates the section.)
 - [ ] Long term: push parameters into families and audit families against the catalog from Revit
       (pyRevit or an add-in); real storage (SQLite or a server database) with change
       history and multi-user editing; a web UI instead of Tkinter if other people will use it.

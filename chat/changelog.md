@@ -2,6 +2,19 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-23: Sections in the Schedule Builder: shown, moved as one, and exchange rules
+- User: show which parts of a schedule are sections and move each left and right as one; better data exchange
+  rules. Choices taken as recommended: a band row plus tinted headers, jump a whole neighbour per move, Revit's
+  order inside a section updates the section, one band per linked section with inner ones on hover.
+- **Schedule Builder:** Section row in `OverrideTable` (`section_bands`, `SECTION_COLOURS`); click selects the
+  section, right-click menu (Open, Columns Left Out, Stop Using, Remove). Move Left/Right moves whole sections
+  (`Schedule.section_blocks`, `column_units`, `move_sections`; `_move_selection`), asking Move Whole Section or
+  Move Inside Section when part of one is selected.
+- **Sync with Revit:** a section caption Revit changed becomes the schedule's own (was an error); Revit's order
+  inside a section updates the section (was an error); a column Revit added inside a section goes after it (was
+  an error); rows on a section's columns say which section and what keeping Revit's does.
+- **Rules** written in `decisions.md` and the Override Rules window.
+
 ## 2026-12-23: Families tab Parameters column and Family Parameters window
 - User: "lets add a parameters column as well that leads to a window that allows you to add and delete parameters"
 - **Parameters column** (count, then names) after Description; clicking it opens **Family Parameters**

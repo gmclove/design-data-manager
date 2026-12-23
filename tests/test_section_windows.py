@@ -648,15 +648,60 @@ def test_a_builder_move_inside_a_section_offers_to_reorder_the_section(app, monk
 	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
 	fan.apply_section(section)
 	pump.apply_section(section)
-	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: 'section')
+	asked = []
+	monkeypatch.setattr(app, '_ask_move_in_section', lambda *args, **kw: asked.append(args) or 'inside')
 	from types import SimpleNamespace
 	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Hertz'], get_selected_family_names=lambda: [])
 	changed = []
 	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
 	bar.move(-1)
-	assert changed == [(['Hertz'],)]
+	assert asked and changed == [(['Hertz'],)]
 	assert section.members == ['Volts', 'Hertz', 'Phase']
 	assert columns(app, 'Pump')[-3:] == ['Volts', 'Hertz', 'Phase']
+
+
+def test_a_builder_move_takes_the_whole_section_past_the_next_section(app, monkeypatch):
+	electrical = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(electrical)
+	before = columns(app, 'Fan')
+	block = [name for name in before if name in ELECTRICAL]
+	other = before[:before.index(block[0])]
+	assert other, 'the test needs a column left of the section'
+	sizing = app.catalog.add_section('Sizing', [other[-1]])
+	fan.apply_section(sizing)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Sizing', 'Electrical']
+	from types import SimpleNamespace
+	changed = []
+
+	# The whole section selected moves past the whole neighbouring section, without asking.
+	table = SimpleNamespace(get_selected_parameter_names=lambda: list(block), get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
+	bar.move(-1)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Electrical', 'Sizing']
+	assert changed and set(changed[0][0]) == set(block)
+
+	# Part of it, choosing Move Whole Section: the whole section moves back.
+	monkeypatch.setattr(app, '_ask_move_in_section', lambda *args, **kw: 'whole')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: [block[0]], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
+	bar.move(1)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Sizing', 'Electrical']
+	assert electrical.members == list(ELECTRICAL)
+
+
+def test_section_bands_show_each_section_over_its_columns(app):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(section)
+	popup, table = open_builder_table(app, 'Fan')
+	assert [band['name'] for band in table.section_bands] == ['Electrical']
+	band = table.section_bands[0]
+	assert band['parameter_names'] == [name for name in columns(app, 'Fan') if name in ELECTRICAL]
+	assert 'Caption: ELEC DATA' in band['tooltip']
+	assert table.section_row_height and table.header_top >= table.section_row_height + table.group_row_height
+	table.select_section(band)
+	assert table.get_selected_parameter_names() == band['parameter_names']
 
 
 def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):

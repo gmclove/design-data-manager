@@ -315,13 +315,31 @@ def _apply_header_groups(schedule, revit_groups):
     section_groups = [group for group in schedule.header_groups if group.get("section_guid")]
     from_sections = set(shown_header_groups(
         [{"caption": group["caption"], "parameters": group["parameter_names"]} for group in section_groups], shown))
-    missing = from_sections - {(caption, tuple(columns)) for caption, columns in revit_groups}
+    revit_set = {(caption, tuple(columns)) for caption, columns in revit_groups}
+    missing = from_sections - revit_set
+    # A section's group that Revit shows over the same columns with another caption: that caption becomes
+    # this schedule's own (user, 2026-12-23: Revit changes to a section stay in the schedule).
+    recaptioned = {}
+    for caption, columns in sorted(missing):
+        other = next((revit_caption for revit_caption, revit_columns in revit_groups
+                      if tuple(revit_columns) == columns and (revit_caption, tuple(revit_columns)) not in from_sections),
+                     None)
+        if other:
+            recaptioned[(caption, columns)] = other
+    missing -= set(recaptioned)
     if missing:
-        raise ValueError("header group(s) {} come from a section; change the section instead.".format(
-            ", ".join(sorted(caption for caption, _columns in missing))))
+        raise ValueError("header group(s) {} come from a section and Revit doesn't show them; change the section "
+                         "instead.".format(", ".join(sorted(caption for caption, _columns in missing))))
+    for (caption, columns), new_caption in recaptioned.items():
+        group = next(group for group in section_groups
+                     if group["caption"] == caption and tuple(name for name in shown if name in group["parameter_names"])
+                     == columns)
+        schedule.set_section_group_caption(group["parameter_names"], new_caption)
+    section_groups = [group for group in schedule.header_groups if group.get("section_guid")]
+    taken = set(revit_set & from_sections) | {(new, columns) for (_old, columns), new in recaptioned.items()}
     wanted = []
     for caption, columns in revit_groups:
-        if (caption, tuple(columns)) in from_sections:
+        if (caption, tuple(columns)) in taken:
             continue
         first, last = order.index(columns[0]), order.index(columns[-1])
         wanted.append((caption, order[first:last + 1]))  # the hidden columns between come along
@@ -419,6 +437,43 @@ def _schedule_differences(catalog, spec, finished):
     return differences
 
 
+# What keeping Revit's does to a column in a section (user, 2026-12-23).
+SECTION_NOTES = {
+    COLUMN_REMOVED: "left out of this schedule; the section keeps it",
+    COLUMN_ADDED: "goes after the section, as this schedule's own",
+    HEADING: "becomes this schedule's own header",
+    WIDTH: "this schedule's own width",
+    HIDDEN: "hidden or shown in this schedule only",
+    UNIT_FORMAT: "this schedule's own format",
+}
+
+
+def _note_sections(catalog, guid, differences):
+    """Say which section a row's column is in, and what keeping Revit's does there."""
+    schedule = next((item for item in catalog.schedules if item.guid == guid), None)
+    if schedule is None or not schedule.section_uses:
+        return
+    for difference in differences:
+        note = ""
+        if difference.kind == COLUMN_ORDER:
+            note = section_order_note(catalog, schedule, difference.value)
+        elif difference.kind == COLUMN_ADDED:
+            after = difference.value["order"][:difference.value["order"].index(difference.parameter)]
+            block = next((block for _section, block in schedule.section_blocks() if after and after[-1] in block
+                          and after[-1] != block[-1]), None)
+            if block:
+                section = catalog.section_of_column(schedule, block[0])
+                note = f"Revit put it inside section '{section.name}': it {SECTION_NOTES[COLUMN_ADDED]}"
+        elif difference.kind in SECTION_NOTES and difference.parameter:
+            section = catalog.section_of_column(schedule, difference.parameter)
+            if section is not None:
+                note = f"Section '{section.name}': {SECTION_NOTES[difference.kind]}"
+        elif difference.kind == HEADER_GROUPS and any(group.get("section_guid") for group in schedule.header_groups):
+            note = "A section's group with another caption in Revit gets it as this schedule's own caption"
+        if note:
+            difference.note = f"{difference.note} {note}.".strip() if difference.note else note + "."
+
+
 # Which side changed a difference since the last sync.
 REVIT_CHANGED = "revit"
 DATABASE_CHANGED = "database"
@@ -471,6 +526,7 @@ def _differences(catalog, specs, data, notes=True):
         roles = sent.get(spec["guid"])
         if not roles:
             continue
+        start = len(differences)
         differences.extend(_setting_differences(spec, roles))
         differences.extend(_comment_differences(spec, roles, data))
         finished = roles.get(FINISHED_ROLE)
@@ -485,6 +541,7 @@ def _differences(catalog, specs, data, notes=True):
         differences.extend(_schedule_differences(catalog, spec, finished))
         if not notes:
             continue
+        _note_sections(catalog, spec["guid"], differences[start:])
         spec_names = {column["parameter"] for column in spec["columns"]}
         for role in OTHER_ROLES:
             if role in roles:
@@ -514,8 +571,47 @@ def _current_columns(schedule):
     return names
 
 
+def _section_order_changes(catalog, schedule, revit_order):
+    """``[(section, new members)]``: the sections (at any depth) whose own order Revit changed in this
+    schedule. Columns Revit doesn't show keep their place next to the one before them."""
+    position = {name: index for index, name in enumerate(revit_order)}
+    changes = []
+
+    def visit(section):
+        keys, last = [], -1.0
+        for member in section.members:
+            if isinstance(member, dict):
+                inner = catalog.get_section_by_guid(member["section"])
+                found = [position[name] for name in (inner.parameter_names if inner else ()) if name in position]
+                if inner is not None:
+                    visit(inner)
+            else:
+                found = [position[member]] if member in position else []
+            last = min(found) if found else last + 0.001
+            keys.append(last)
+        members = [member for _key, _index, member in sorted(
+            (key, index, member) for index, (key, member) in enumerate(zip(keys, section.members)))]
+        if members != list(section.members):
+            changes.append((section, members))
+
+    for section, _use in schedule._used_sections():
+        visit(section)
+    return changes
+
+
+def section_order_note(catalog, schedule, revit_order):
+    """For a column order row: the sections whose order Revit changed, and how many schedules each reaches."""
+    changes = _section_order_changes(catalog, schedule, revit_order) if schedule is not None else []
+    return "; ".join(
+        f"Keeping Revit's changes the order in section '{section.name}', used by "
+        f"{len(catalog.schedules_using(section))} schedule(s)" for section, _members in changes)
+
+
 def _reorder(schedule, revit_order):
     position = {name: index for index, name in enumerate(revit_order)}
+    # An order changed inside a section changes the section, for every schedule using it (user, 2026-12-23).
+    for section, members in _section_order_changes(schedule.catalog, schedule, revit_order):
+        schedule.catalog.update_section(section, members=members)
     current = _current_columns(schedule)
     # Sorting is stable: a column Revit doesn't have keeps its place among those at the end.
     order = sorted(current, key=lambda name: position.get(name, len(position)))
@@ -553,8 +649,13 @@ def _apply_one(catalog, schedule, difference):
         position = added.index(parameter)
         if position > 0 and schedule.field_names is not None:
             # Like adding it in the Builder: it joins a header group it lands inside, and a section
-            # column goes back into its section's order.
-            schedule.add_columns([parameter], after=added[position - 1])
+            # column goes back into its section's order. One its section doesn't list goes just after the
+            # section, as the schedule's own (user, 2026-12-23).
+            after = added[position - 1]
+            for _section, block in schedule.section_blocks():
+                if after in block and parameter not in block and after != block[-1]:
+                    after = block[-1]
+            schedule.add_columns([parameter], after=after)
         else:
             schedule.set_field_names(added)
         schedule.override_param(parameter, header_text=value["heading"], grid_column_width=value["inches"])

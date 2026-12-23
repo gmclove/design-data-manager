@@ -121,6 +121,18 @@ Standing rules that every design has to meet. Check new work against them.
 - **The starting sections went in a separate file, not the live database** (my call, a change from the
   approved plan): format 4 would stop any copy of the app without this work opening the database.
 
+- **Who owns what: sections and schedules** (user, 2026-12-23; also in the app's Override Rules). The section owns
+  its columns, their order, its caption and header groups, its column headers, and which new columns start
+  hidden. The schedule owns where the section sits, the columns it leaves out, its own headers, widths, hidden
+  columns, unit formats and captions. Revit changes stay in the schedule (a removed column is left out; a header,
+  width, hidden setting or caption becomes the schedule's own; a column added inside a section goes after it),
+  except an order change inside a section: keeping Revit's changes the section for every schedule using it.
+- **A section moves as one** (user, 2026-12-23). Move Left/Right with any of a section's columns selected moves the
+  whole section past the next unit: another section, a header group of the schedule's own, or one column
+  (`Schedule.column_units`, `move_sections`). Part of one section selected asks: Move Whole Section, or Move
+  Inside Section (every schedule). The Schedule Builder shows a Section row (one band per section the schedule
+  links to; sections inside it are listed on hover).
+
 ## Model
 - **Model objects are the source of truth; the GUI should be a view on them.** The `Catalog`
   object owns params, families and schedules (no more class-level `_instances` registries).

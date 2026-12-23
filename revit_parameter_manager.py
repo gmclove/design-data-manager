@@ -2436,6 +2436,67 @@ class Schedule(object):
 		self.set_field_names(order)
 		return True
 
+	def section_blocks(self):
+		"""``[(section, [column names])]``: each section this schedule links to, with its columns
+		here, in column order (a section's columns sit together)."""
+		order = [param.name for param in self.params]
+		position = {name: index for index, name in enumerate(order)}
+		blocks = []
+		for section, use in self._used_sections():
+			names = [name for name in section.parameter_names if name in position and name not in use['excluded']]
+			if names:
+				blocks.append((section, sorted(names, key=position.get)))
+		blocks.sort(key=lambda block: position[block[1][0]])
+		return blocks
+
+	def column_units(self):
+		"""The schedule's columns as the units that move together (user, 2026-12-23): each section
+		block, each header group of the schedule's own, merged where they overlap, and every other
+		column on its own. A list of lists of names, in column order."""
+		order = [param.name for param in self.params]
+		position = {name: index for index, name in enumerate(order)}
+		spans = [(position[names[0]], position[names[-1]]) for _section, names in self.section_blocks()]
+		for group in self.header_groups:
+			indices = [position[name] for name in group['parameter_names'] if name in position]
+			if indices and not group.get('section_guid'):
+				spans.append((min(indices), max(indices)))
+		spans.sort()
+		merged = []
+		for start, end in spans:
+			if merged and start <= merged[-1][1]:
+				merged[-1][1] = max(merged[-1][1], end)
+			else:
+				merged.append([start, end])
+		units, index = [], 0
+		for start, end in merged:
+			units.extend([name] for name in order[index:start])
+			units.append(order[start:end + 1])
+			index = end + 1
+		units.extend([name] for name in order[index:])
+		return units
+
+	def move_sections(self, param_names, step):
+		"""Move each section holding one of ``param_names``, as a whole, one unit left (``step`` -1) or
+		right (+1): past the next section, header group or single column (``column_units``). Other
+		selected columns move with them. Returns ``False`` when they're already at that end."""
+		selected = set(param_names)
+		units = self.column_units()
+		moving = [index for index, unit in enumerate(units) if selected & set(unit)]
+		if not moving or (step < 0 and moving[0] == 0) or (step > 0 and moving[-1] == len(units) - 1):
+			return False
+		moving_set = set(moving)
+		for index in (moving if step < 0 else reversed(moving)):
+			if index + step not in moving_set:
+				units[index], units[index + step] = units[index + step], units[index]
+				moving_set.discard(index)
+				moving_set.add(index + step)
+		order = [name for unit in units for name in unit]
+		self._check_section_blocks(order)
+		if self.field_names is None:
+			self.field_names = [param.name for param in self.params]
+		self.set_field_names(order)
+		return True
+
 	def swap_column(self, old_name, new_name):
 		"""Put parameter ``new_name`` in place of column ``old_name``. The column keeps its place,
 		header group, hidden setting, width and sort levels; its header override and Schedule Default

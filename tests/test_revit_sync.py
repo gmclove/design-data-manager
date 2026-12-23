@@ -605,9 +605,77 @@ def test_a_section_header_group_changed_in_revit_is_a_problem():
     sent = sent_from(catalog)
     sent["header_groups"] = []
     applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
-    assert applied == [] and "section" in problems[0]
+    assert applied == [] and "come from a section" in problems[0]
     assert [g["caption"] for g in schedule.header_groups] == ["PERFORMANCE"]
 
+
+
+def _section_catalog():
+    """Two schedules using section Perf (Airflow, Capacity)."""
+    catalog = make_catalog()
+    section = catalog.add_section("Perf", ["DDM_Airflow", "DDM_Capacity"], caption="PERFORMANCE")
+    other = catalog.add_schedule("Other", field_names=["DDM_Airflow", "DDM_Capacity"])
+    catalog.schedules[0].apply_section(section)
+    other.apply_section(section)
+    return catalog, section, catalog.schedules[0], other
+
+
+def test_a_section_caption_changed_in_revit_becomes_the_schedules_own():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["header_groups"] = [{"caption": "AIR SIDE", "parameters": ["DDM_Airflow", "DDM_Capacity"]}]
+    differences = schedule_differences(catalog, file_with(sent))
+    [difference] = [d for d in differences if d.kind == HEADER_GROUPS]
+    assert "own caption" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == [] and applied
+    assert section.caption == "PERFORMANCE"
+    assert [g["caption"] for g in schedule.header_groups] == ["AIR SIDE"]
+    assert [g["caption"] for g in other.header_groups] == ["PERFORMANCE"]
+    assert schedule.section_uses  # still uses the section
+
+
+def test_a_section_order_changed_in_revit_updates_the_section_for_every_schedule():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["columns"] = [column(sent, "DDM_Capacity"), column(sent, "DDM_Airflow")] + [
+        item for item in sent["columns"] if item["parameter"] not in ("DDM_Airflow", "DDM_Capacity")]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ORDER]
+    assert "section 'Perf', used by 2 schedule(s)" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert section.members == ["DDM_Capacity", "DDM_Airflow"]
+    assert [p.name for p in other.params][:2] == ["DDM_Capacity", "DDM_Airflow"]
+    assert [p.name for p in schedule.params][:2] == ["DDM_Capacity", "DDM_Airflow"]
+
+
+def test_a_column_added_in_revit_inside_a_section_goes_after_it():
+    catalog, section, schedule, _other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["columns"].insert(1, {"parameter": "DDM_Extra", "heading": "Extra", "width_feet": 1, "hidden": False})
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ADDED]
+    assert "inside section 'Perf'" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert [p.name for p in schedule.params][:3] == ["DDM_Airflow", "DDM_Capacity", "DDM_Extra"]
+    assert section.members == ["DDM_Airflow", "DDM_Capacity"]
+
+
+def test_a_section_header_changed_in_revit_is_the_schedules_own():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    column(sent, "DDM_Capacity")["heading"] = "CAP"
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == HEADING]
+    assert difference.note.startswith("Section 'Perf': becomes this schedule's own header")
+    apply_differences(catalog, [difference])
+    assert schedule.header_text_overrides.get("DDM_Capacity") == "CAP"
+    assert "DDM_Capacity" not in other.header_text_overrides and not section.own_header_texts
 
 
 def test_a_revit_column_order_that_splits_a_header_group_is_refused():

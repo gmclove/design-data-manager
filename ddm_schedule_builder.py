@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 from typing import List, Optional, Sequence
 
 from config.revit_unit_format_definitions import describe_unit_format
+from ddm_clipboard import context_menu
 from ddm_dropdown import SearchableCombobox
 from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
 from ddm_tables import text as cell_text
@@ -732,36 +733,13 @@ class ScheduleBuilderWindows:
             names = selected("parameter")
             if not names:
                 messagebox.showinfo(
-                    "Move Parameters", "Select the columns to move first: click their headers or names.",
-                    parent=bar,
+                    "Move Parameters", "Select the columns to move first: click their headers or names, or a "
+                    "section's band.", parent=bar,
                 )
                 return
-            try:
-                moved = self._move_schedule_parameters(schedule.name, names, step)
-            except ValueError as exc:
-                # A move inside one section can only be made in the section: offer that.
-                sections = {self.catalog.section_of_column(schedule, name) for name in names}
-                section = sections.pop() if len(sections) == 1 else None
-                if section is None or not set(names) <= set(section.own_parameter_names):
-                    messagebox.showwarning("Move Parameters", str(exc), parent=bar)
-                    return
-                if self._ask_section_scope(
-                    bar.winfo_toplevel(), "Move Section Columns",
-                    f"These columns are in section '{section.name}', which sets their order. Move them in the "
-                    f"section, for every schedule using it?", section, schedule_only=False,
-                ) != "section":
-                    return
-                result = {}
-
-                def change():
-                    result["moved"] = self.catalog.move_in_section(
-                        section, names, step, shown={param.name for param in schedule.params})
-
-                if self._section_edit(bar, "Move Section Columns", change) and result.get("moved"):
-                    on_change(names)
-                return
+            moved = self._move_selection(bar.winfo_toplevel(), schedule, names, step)
             if moved:
-                on_change(names)
+                on_change(moved)
 
         def add_families():
             linked = {fam.name for fam in schedule.fams}
@@ -849,6 +827,140 @@ class ScheduleBuilderWindows:
             parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
             other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
         )
+
+    # --- sections shown in the Schedule Builder (user, 2026-12-23) -----------------
+
+    def _schedule_section_bands(self, schedule):
+        """The Schedule Builder's Section row: one band per section the schedule uses, over its columns.
+        Hovering names the sections inside it and the columns this schedule leaves out."""
+        bands = []
+        for section, names in schedule.section_blocks():
+            use = schedule._section_use(section.guid)
+            inside = [inner.name for inner in self.catalog.sections if inner.guid in section.included_guids()]
+            lines = [f"Section: {section.name} ({len(names)} columns)"]
+            if section.caption:
+                lines.append(f"Caption: {section.caption}")
+            if inside:
+                lines.append("Includes: " + ", ".join(inside))
+            if use and use["excluded"]:
+                lines.append(f"Left out here: {len(use['excluded'])}")
+            lines.append("Click to select it; right-click for more.")
+            bands.append({"name": section.name + (f"  (+{len(inside)} inside)" if inside else ""),
+                          "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid})
+        return bands
+
+    def _section_band_menu(self, form, schedule, band, x_root, y_root, refresh, reopen):
+        """Right-click on a section band: open the section, see the columns left out, or stop using it."""
+        section = self.catalog.get_section_by_guid(band["guid"])
+        if section is None:
+            return None
+        use = schedule._section_use(section.guid) or {"excluded": []}
+        excluded = list(use["excluded"])
+
+        def open_section():
+            window = self.open_section_window(section, on_saved=lambda _section: reopen())
+            owned(window, form)
+            return window
+
+        def show_left_out():
+            messagebox.showinfo(
+                "Columns Left Out", f"'{schedule.name}' leaves out these columns of section '{section.name}':\n\n"
+                + "\n".join(excluded) + "\n\nAdd one back with Add Parameter...: it goes in the section's place.",
+                parent=form)
+
+        def stop_using(remove):
+            what = ("Remove section '{0}' and its {1} columns from '{2}'?" if remove else
+                    "Stop using section '{0}' in '{2}'? Its {1} columns stay as the schedule's own, and section "
+                    "edits no longer reach them.").format(section.name, len(band["parameter_names"]), schedule.name)
+            if not messagebox.askyesno("Remove Section" if remove else "Stop Using Section", what, parent=form):
+                return
+            (schedule.remove_section if remove else schedule.detach_section)(section)
+            self.validate_all()
+            refresh()
+
+        menu = context_menu(form, [
+            (f"Open Section '{section.name}'...", open_section),
+            (f"Columns Left Out ({len(excluded)})...", show_left_out if excluded else None),
+            ("Stop Using Section (Keep Columns)...", lambda: stop_using(False)),
+            ("Remove Section From Schedule...", lambda: stop_using(True)),
+        ])
+        form.section_menu = menu  # for tests
+        menu.tk_popup(x_root, y_root)
+        return menu
+
+    def _move_selection(self, parent, schedule, names, step):
+        """Move Left / Move Right (user, 2026-12-23): a section moves as one. Columns of the schedule's
+        own move one place; a selection touching a section moves the whole section past the next section,
+        header group or column. Part of one section selected: ask whether to move the whole section, or
+        those columns inside the section (for every schedule using it). Returns the names to keep
+        selected, or ``None`` when nothing moved."""
+        blocks = schedule.section_blocks()
+        touched = [(section, block) for section, block in blocks if set(names) & set(block)]
+        if not touched:
+            try:
+                return names if self._move_schedule_parameters(schedule.name, names, step) else None
+            except ValueError as exc:
+                messagebox.showwarning("Move Parameters", str(exc), parent=parent)
+                return None
+        whole = [name for _section, block in touched for name in block]
+        partial = [(section, block) for section, block in touched if not set(block) <= set(names)]
+        if len(touched) == 1 and partial:
+            section = touched[0][0]
+            inner = self.catalog.section_of_column(schedule, names[0])
+            if set(names) <= set(touched[0][1]) and inner is not None and all(
+                    self.catalog.section_of_column(schedule, name) is inner for name in names) \
+                    and set(names) <= set(inner.own_parameter_names):
+                choice = self._ask_move_in_section(parent, section, inner, names)
+                if choice is None:
+                    return None
+                if choice == "inside":
+                    result = {}
+
+                    def change():
+                        result["moved"] = self.catalog.move_in_section(
+                            inner, names, step, shown={param.name for param in schedule.params})
+
+                    return names if self._section_edit(parent, "Move Section Columns", change) and result.get(
+                        "moved") else None
+        try:
+            moved = schedule.move_sections(names, step)
+        except ValueError as exc:
+            messagebox.showwarning("Move Section", str(exc), parent=parent)
+            return None
+        if not moved:
+            return None
+        self.validate_all()
+        return list(dict.fromkeys(list(names) + whole))
+
+    def _ask_move_in_section(self, parent, section, inner, names):
+        """Part of a section is selected: "whole" (move the section), "inside" (move the columns in
+        section ``inner``, for every schedule using it) or ``None``."""
+        using = self.catalog.schedules_using(inner)
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title("Move Section Columns")
+        where = f"section '{inner.name}'" + (f" (inside '{section.name}')" if inner is not section else "")
+        ttk.Label(dialog, wraplength=520, justify="left", text=(
+            f"{len(names)} column(s) of {where} are selected.\n\nMove the whole section '{section.name}' in this "
+            f"schedule, or move these columns inside the section? The section sets its columns' order, so that "
+            f"changes all {len(using)} schedule(s) using it.")).pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(buttons, text=f"Move Inside Section ({len(using)} Schedules)",
+                   command=lambda: choose("inside")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Move Whole Section", command=lambda: choose("whole"),
+                   style="Action.TButton").pack(side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        grab(dialog)
+        dialog.wait_window()
+        return answer["value"]
 
     # --- section edits from the Schedule Builder (user, 2026-12-11) ---------------
 
@@ -1130,6 +1242,7 @@ class ScheduleBuilderWindows:
                 grid_column_widths=[self._get_schedule_grid_column_width(schedule, name) for name in parameter_names],
                 selected_names=selected_parameters,
                 format_rows=format_rows(),
+                section_bands=self._schedule_section_bands(schedule),
             )
             table.see_columns(selected_parameters)
             edit_buttons.refresh_sections()
@@ -1388,6 +1501,9 @@ class ScheduleBuilderWindows:
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
+            section_bands=self._schedule_section_bands(schedule),
+            on_section_menu=lambda band, x, y: self._section_band_menu(form, schedule, band, x, y, refresh_columns,
+                                                                    reopen),
         )
 
         if view:
