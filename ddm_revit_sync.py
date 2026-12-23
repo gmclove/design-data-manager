@@ -1,202 +1,368 @@
-"""Review Revit Changes: take schedule changes made in Revit back into the database.
+"""Sync with Revit (user, 2026-12-22): every difference between a Revit project's schedules and the database, in
+both directions, in one table like the Linker tab's.
 
-The add-in (or the ``SendSchedulesToDatabase`` macro) writes a snapshot of a Revit project's
-schedules; ``revit_sync`` compares it with the database, and this window lets the user accept
-changes one by one.
+The add-in (Send to DDM or Import from DDM, or the ``SendSchedulesToDatabase`` macro) writes a snapshot of a Revit
+project's schedules; ``revit_sync`` compares it with the database and says which side changed each difference since
+the last sync. Rows are grouped by schedule, and each says which side to keep (``sync_choices``): Revit's goes into
+the database, DDM's goes to Revit (the whole schedule; the add-in asks first), Leave does neither.
 """
 
+import getpass
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
-from config.app_paths import get_revit_sync_path
-from revit_sync import SyncFileError, apply_differences, read_sync_file
-from table_view import CheckTable
+from config.app_paths import get_revit_apply_path, get_revit_sync_path
+from revit_sync import ORIGIN_LABELS, SyncFileError, read_sync_file
+from sync_choices import (
+    CHOICE_LABELS, LEAVE, USE_DDM, USE_REVIT, can_send, default_choice, needs_choice, sync_plan, take_revit_choices,
+    write_apply_request,
+)
+from table_view import HeaderSort
 
 
 # How often the app checks for Revit asking for a review (ms).
 REVIEW_POLL_MS = 2000
+SYNC_TABLE_TITLE = "Sync with Revit"
+SHOW_ALL, SHOW_NEEDS_CHOICE, SHOW_INTO_DDM, SHOW_TO_REVIT = "All", "Needs a Choice", "Into DDM", "To Revit"
+SHOW_OPTIONS = (SHOW_ALL, SHOW_NEEDS_CHOICE, SHOW_INTO_DDM, SHOW_TO_REVIT)
+# What Revit's review focus (``review_focus`` in the snapshot) shows first.
+FOCUS_SHOWS = {"to_revit": SHOW_TO_REVIT, "into_ddm": SHOW_INTO_DDM}
+# Schedules start open when there are no more rows than this.
+OPEN_ROW_LIMIT = 300
 
 
 class RevitSyncWindows:
-    """Mixin for ``DDMGUI``: the Review Revit Changes window."""
+    """Mixin for ``DDMGUI``: the Sync with Revit table (Sync From Revit's Changes tab)."""
 
     _review_render_batch_size = 200
 
-    def _build_revit_changes_window(self, data, differences, container=None):
-        """Review changes in a virtualized table, adding rows in batches to keep Tk responsive. With
-        ``container`` it fills that frame (Sync From Revit's Changes tab) instead of a window of its own."""
-        window, close, in_tab = self._revit_window("Review Revit Changes", container)
+    def _build_revit_changes_window(self, data, differences, container=None, show=SHOW_ALL):
+        """The two-way table. With ``container`` it fills that frame (Sync From Revit's Changes tab) instead of a
+        window of its own. Rows are added in batches to keep Tk responsive."""
+        window, close, in_tab = self._revit_window(SYNC_TABLE_TITLE, container)
         if not in_tab:
-            window.geometry("1100x640")
+            window.geometry("1250x680")
 
         changes = [difference for difference in differences if difference.can_apply]
         information = [difference for difference in differences if not difference.can_apply]
-        checks = []
+        # One entry per change: [difference, choice]; the choice changes in place.
+        rows = [[difference, default_choice(difference)] for difference in changes]
+        by_item = {}
 
-        ttk.Label(
-            window, style="Section.TLabel",
-            text=f"From {data.get('project', 'Revit')}, Sent {data.get('sent_at', '')}",
-        ).pack(anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(window, style="Section.TLabel",
+                  text=f"From {data.get('project', 'Revit')}, sent {data.get('sent_at', '')}").pack(
+            anchor="w", padx=10, pady=(10, 0))
+        ttk.Label(window, wraplength=1150, justify="left", foreground="#4b5563", text=(
+            "Each change since the project's last sync, by schedule, with the side that changed it. Use says which "
+            "to keep: Revit's goes into the database, DDM's goes to Revit, Leave does neither. A schedule is sent to "
+            "Revit whole, so its rows left alone get DDM's too. Double-click a row to change it.")).pack(
+            anchor="w", padx=10, pady=(2, 4))
+
         top = ttk.Frame(window)
-        top.pack(fill="x", padx=10, pady=(4, 6))
+        top.pack(fill="x", padx=10, pady=(2, 4))
+        ttk.Label(top, text="Show:").pack(side="left")
+        show_var = tk.StringVar(window, value=show if show in SHOW_OPTIONS else SHOW_ALL)
+        show_box = ttk.Combobox(top, textvariable=show_var, values=SHOW_OPTIONS, state="readonly", width=16)
+        show_box.pack(side="left", padx=(4, 12))
+        ttk.Label(top, text="Search:").pack(side="left")
+        search_var = tk.StringVar(window)
+        ttk.Entry(top, textvariable=search_var, width=28).pack(side="left", padx=(4, 12))
+        choice_buttons = {}
+        for choice, text in ((USE_REVIT, "Use Revit's"), (USE_DDM, "Use DDM's"), (LEAVE, "Leave")):
+            choice_buttons[choice] = ttk.Button(top, text=text, state="disabled",
+                                                command=lambda choice=choice: set_selected(choice))
+            choice_buttons[choice].pack(side="left", padx=(0, 4))
+        ttk.Button(top, text="Reset", command=lambda: reset()).pack(side="left", padx=(8, 0))
+
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=10, pady=(6, 10))
         if hasattr(self, "add_undo_controls") and not in_tab:
-            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Review Revit Changes")).pack(side="left")
-
-        # The For Information rows stay at the end, under their heading, however the table is sorted.
-        table = CheckTable(window, [
-            ("accept", "Accept", 64), ("schedule", "Schedule", 190), ("change", "Change", 190),
-            ("database", "Database Value", 200), ("revit", "Revit Value", 200), ("details", "Details", 300),
-        ], on_toggle=lambda items: toggle(items), selectmode="browse", horizontal=True, stretch="details",
-            pinned=lambda item: bool(table.tree.item(item, "tags")))
-        table.frame.pack(fill="both", expand=True, padx=10)
-        tree = table.tree
-        tree.tag_configure("information", foreground="#4b5563")
-        tree.tag_configure("information_heading", background="#e5e7eb")
-        tree.bind("<MouseWheel>", lambda event: tree.yview_scroll(-int(event.delta / 120), "units"))
-
-        count_label = ttk.Label(top)
-        accept_button = ttk.Button(bottom, style="Action.TButton")
-        state = {"loading": False, "bulk": False, "position": 0}
-        row_variables = {}
-        exclusive_variables = {}
-
-        def update_count(*_args):
-            selected = sum(var.get() for _, var in checks)
-            count_label.configure(text=f"{selected} of {len(checks)} Selected")
-            accept_button.configure(
-                text=f"Accept Selected ({selected})",
-                state="normal" if selected else "disabled",
-            )
-
-        def set_all(value):
-            state["bulk"] = True
-            for difference, var in checks:
-                var.set(value and not difference.exclusive_group)
-            state["bulk"] = False
-            update_count()
-
-        def accept():
-            accepted = [difference for difference, var in checks if var.get()]
-            applied, problems = apply_differences(self.catalog, accepted)
-            close()
-            self._after_revit_changes(applied, problems)
-
-        def selection_changed(*_args, current, current_var, item_id):
-            if current_var.get() and current.exclusive_group:
-                for other_var in exclusive_variables[current.exclusive_group]:
-                    if other_var is not current_var:
-                        other_var.set(False)
-            table.set_mark(item_id, current_var.get())
-            if not state["bulk"]:
-                update_count()
-
-        render_rows = []
-        by_schedule = {}
-        for difference in changes:
-            by_schedule.setdefault(difference.schedule_name, []).append(difference)
-        for schedule_changes in by_schedule.values():
-            render_rows.extend(("change", difference) for difference in schedule_changes)
-
-        # Grouped by what they say: one project can have many schedules that aren't linked.
-        by_note = {}
-        for difference in information:
-            name = difference.schedule_name
-            by_note.setdefault(difference.note, []).append(
-                f"{name}: {difference.parameter}" if difference.parameter else name
-            )
-        if by_note:
-            render_rows.append(("information_heading", f"For Information ({len(information)})"))
-            render_rows.extend(("information", note, ", ".join(names)) for note, names in by_note.items())
-
-        select_all_button = ttk.Button(top, text="Select All", command=lambda: set_all(True), state="disabled")
-        select_all_button.pack(side="left")
-        deselect_all_button = ttk.Button(top, text="Deselect All", command=lambda: set_all(False), state="disabled")
-        deselect_all_button.pack(side="left", padx=(6, 12))
-        count_label.pack(side="left")
-        accept_button.configure(command=accept)
-        accept_button.configure(state="disabled")
-        accept_button.pack(side="right")
+            self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, SYNC_TABLE_TITLE)).pack(side="left")
+        summary_label = ttk.Label(bottom)
+        summary_label.pack(side="left", padx=(8, 0))
+        apply_button = ttk.Button(bottom, text="Apply", style="Action.TButton", command=lambda: apply())
+        apply_button.pack(side="right")
         if not in_tab:
             ttk.Button(bottom, text="Cancel", command=close).pack(side="right", padx=(0, 6))
-        count_label.configure(text=f"Loading 0 of {len(render_rows)} rows...")
 
-        def toggle(items):
-            if state["loading"]:
-                return
-            for item_id in items:
-                if item_id in row_variables:
-                    row_variables[item_id].set(not row_variables[item_id].get())
+        box = ttk.Frame(window)
+        box.pack(fill="both", expand=True, padx=10)
+        columns = (("changed", "Changed In", 110), ("database", "DDM Value", 210), ("revit", "Revit Value", 210),
+                   ("use", "Use", 150), ("details", "Details", 330))
+        tree = ttk.Treeview(box, columns=[column for column, _h, _w in columns], show="tree headings")
+        tree.heading("#0", text="Schedule / Change")
+        tree.column("#0", width=300, stretch=False)
+        for column, heading, width in columns:
+            tree.heading(column, text=heading)
+            tree.column(column, width=width, stretch=column == "details")
+        scroll_y = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
+        scroll_x = ttk.Scrollbar(box, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x.grid(row=1, column=0, sticky="ew")
+        box.rowconfigure(0, weight=1)
+        box.columnconfigure(0, weight=1)
+        for tag, options in (("schedule", {"font": ("TkDefaultFont", 9, "bold")}),
+                             ("needs_choice", {"background": "#fef3c7"}), ("to_revit", {"foreground": "#1d4ed8"}),
+                             ("into_ddm", {"foreground": "#047857"}), ("information", {"foreground": "#4b5563"}),
+                             ("information_heading", {"background": "#e5e7eb"})):
+            tree.tag_configure(tag, **options)
+        sorter = HeaderSort(tree, pinned=lambda item: item.startswith("info"))
+        state = {"loading": False, "position": 0, "batches": [], "generation": 0}
 
-        def add_row(row, index):
-            item_id = f"review-{index}"
-            if row[0] == "change":
-                difference = row[1]
-                var = tk.BooleanVar(window, value=False)
-                checks.append((difference, var))
-                row_variables[item_id] = var
-                if difference.exclusive_group:
-                    exclusive_variables.setdefault(difference.exclusive_group, []).append(var)
-                var.trace_add(
-                    "write",
-                    lambda *_args, current=difference, current_var=var, current_item=item_id:
-                        selection_changed(
-                            current=current, current_var=current_var, item_id=current_item,
-                        ),
-                )
-                table.insert(item_id, False, (
-                    difference.schedule_name, difference.change, difference.database_value,
-                    difference.revit_value, difference.note,
-                ))
-            elif row[0] == "information_heading":
-                table.insert(item_id, None, ("", row[1], "", "", ""), tags=("information_heading",))
+        def plan():
+            return sync_plan([(difference, choice) for difference, choice in rows])
+
+        def use_text(row, sent):
+            difference, choice = row
+            if choice == LEAVE and difference.schedule_guid in sent:
+                return "DDM's (schedule sent)"
+            if needs_choice(difference, choice):
+                return "Choose"
+            return CHOICE_LABELS[choice]
+
+        def row_tags(row, sent):
+            difference, choice = row
+            if needs_choice(difference, choice) and difference.schedule_guid not in sent:
+                return ("needs_choice",)
+            if choice == USE_REVIT:
+                return ("into_ddm",)
+            if choice == USE_DDM or difference.schedule_guid in sent:
+                return ("to_revit",)
+            return ()
+
+        def shown(row, sent):
+            difference, choice = row
+            text = search_var.get().strip().lower()
+            if text and text not in " ".join((difference.schedule_name, difference.change, difference.database_value,
+                                               difference.revit_value)).lower():
+                return False
+            mode = show_var.get()
+            if mode == SHOW_NEEDS_CHOICE:
+                return needs_choice(difference, choice) and difference.schedule_guid not in sent
+            if mode == SHOW_INTO_DDM:
+                return choice == USE_REVIT
+            if mode == SHOW_TO_REVIT:
+                return choice == USE_DDM or (choice == LEAVE and difference.schedule_guid in sent)
+            return True
+
+        def schedule_values(schedule_rows, sent):
+            origins = {}
+            for difference, _choice in schedule_rows:
+                label = ORIGIN_LABELS.get(difference.origin, difference.origin)
+                origins[label] = origins.get(label, 0) + 1
+            taking = sum(choice == USE_REVIT for _difference, choice in schedule_rows)
+            guid = schedule_rows[0][0].schedule_guid
+            parts = []
+            if guid in sent:
+                parts.append("Sent to Revit")
+            if taking:
+                parts.append(f"{taking} into DDM")
+            waiting = sum(needs_choice(difference, choice) for difference, choice in schedule_rows) if guid not in sent else 0
+            if waiting:
+                parts.append(f"{waiting} to choose")
+            count = len(schedule_rows)
+            return (", ".join(f"{label} {number}" for label, number in origins.items()), "", "",
+                    ", ".join(parts) or "Leave", f"{count} change{'s' if count != 1 else ''}")
+
+        def refresh():
+            """Refill the table for the Show and Search choices."""
+            state["generation"] += 1
+            generation = state["generation"]
+            open_items = {item for item in tree.get_children() if tree.item(item, "open")}
+            tree.delete(*tree.get_children())
+            by_item.clear()
+            sent = plan().send_guids
+            groups = {}
+            for index, row in enumerate(rows):
+                if shown(row, sent):
+                    groups.setdefault((row[0].schedule_guid, row[0].schedule_name), []).append((index, row))
+            visible = sum(len(group) for group in groups.values())
+            start_open = visible <= OPEN_ROW_LIMIT
+            state["batches"] = list(groups.items())
+            state["position"] = 0
+            state["loading"] = bool(state["batches"])
+            window.loading = state["loading"]
+
+            def add_batch():
+                if generation != state["generation"] or not window.winfo_exists():
+                    return
+                added = 0
+                while state["position"] < len(state["batches"]) and added < self._review_render_batch_size:
+                    (guid, name), group = state["batches"][state["position"]]
+                    state["position"] += 1
+                    parent = f"schedule:{guid or name}"
+                    tree.insert("", "end", iid=parent, text=name, tags=("schedule",),
+                                values=schedule_values([row for _index, row in group], sent),
+                                open=start_open or parent in open_items)
+                    for index, row in group:
+                        difference = row[0]
+                        item = f"change:{index}"
+                        by_item[item] = row
+                        tree.insert(parent, "end", iid=item, text=difference.change, tags=row_tags(row, sent), values=(
+                            ORIGIN_LABELS.get(difference.origin, difference.origin), difference.database_value,
+                            difference.revit_value, use_text(row, sent), difference.note))
+                        added += 1
+                    added += 1
+                if state["position"] < len(state["batches"]):
+                    window.after(5, add_batch)
+                    return
+                if information and show_var.get() == SHOW_ALL and not search_var.get().strip():
+                    add_information()
+                sorter.refreshed()
+                state["loading"] = False
+                window.loading = False
+                update_summary()
+
+            if state["batches"]:
+                add_batch()
             else:
-                _, note, names = row
-                table.insert(item_id, None, ("For Information", note, "", "", names), tags=("information",))
+                if information and show_var.get() == SHOW_ALL and not search_var.get().strip():
+                    add_information()
+                sorter.refreshed()
+                update_summary()
 
-        def populate():
-            if not window.winfo_exists():
-                return
-            start = state["position"]
-            stop = min(start + self._review_render_batch_size, len(render_rows))
-            for index in range(start, stop):
-                add_row(render_rows[index], index)
-            state["position"] = stop
-            count_label.configure(text=f"Loading {stop} of {len(render_rows)} rows...")
-            if stop < len(render_rows):
-                window.after(5, populate)
-                return
+        def add_information():
+            # Grouped by what they say: one project can have many schedules that aren't linked.
+            by_note = {}
+            for difference in information:
+                name = difference.schedule_name
+                by_note.setdefault(difference.note, []).append(
+                    f"{name}: {difference.parameter}" if difference.parameter else name)
+            tree.insert("", "end", iid="info", text=f"For Information ({len(information)})",
+                        tags=("information_heading",), values=("", "", "", "", ""), open=True)
+            for index, (note, names) in enumerate(by_note.items()):
+                tree.insert("info", "end", iid=f"info:{index}", text=note, tags=("information",),
+                            values=("", "", "", "", ", ".join(names)))
 
-            table.sorter.refreshed([f"review-{index}" for index in range(len(render_rows))])
-            state["loading"] = False
-            state["bulk"] = False
-            window.loading = False
-            controls_state = "normal" if checks else "disabled"
-            select_all_button.configure(state=controls_state)
-            deselect_all_button.configure(state=controls_state)
-            count_label.configure(text=f"0 of {len(checks)} Selected")
-            update_count()
+        def redraw_rows():
+            """New choices, same rows: update the text and colours in place."""
+            sent = plan().send_guids
+            for item, row in by_item.items():
+                if tree.exists(item):
+                    tree.set(item, "use", use_text(row, sent))
+                    tree.item(item, tags=row_tags(row, sent))
+            groups = {}
+            for row in by_item.values():
+                groups.setdefault(row[0].schedule_guid or row[0].schedule_name, []).append(row)
+            for key, group in groups.items():
+                parent = f"schedule:{key}"
+                if tree.exists(parent):
+                    tree.item(parent, values=schedule_values(group, sent))
+            update_summary()
 
-        state["loading"] = bool(render_rows)
-        populate()
-        window.checks = checks  # for tests
-        window.information = by_note  # for tests
-        window.diff_tree = tree  # for tests
-        window.loading = state["loading"]  # for tests
+        def update_summary():
+            current = plan()
+            waiting = sum(needs_choice(difference, choice) and difference.schedule_guid not in current.send_guids
+                          for difference, choice in rows)
+            parts = [f"Into DDM: {len(current.take)} change{'s' if len(current.take) != 1 else ''}",
+                     f"To Revit: {len(current.send)} schedule{'s' if len(current.send) != 1 else ''}"]
+            if waiting:
+                parts.append(f"{waiting} to choose (left as they are)")
+            summary_label.configure(text=". ".join(parts) + ".")
+            if current.send:
+                text = "Apply and Send to Revit" if current.take else "Save and Send to Revit"
+            else:
+                text = "Apply"
+            apply_button.configure(text=text, state="normal" if current.take or current.send else "disabled")
+
+        def selected_rows():
+            chosen = []
+            for item in tree.selection():
+                if item in by_item:
+                    chosen.append(by_item[item])
+                elif item.startswith("schedule:"):
+                    chosen += [by_item[child] for child in tree.get_children(item) if child in by_item]
+            unique = []
+            for row in chosen:
+                if all(row is not other for other in unique):
+                    unique.append(row)
+            return unique
+
+        def set_rows(chosen_rows, choice):
+            for row in chosen_rows:
+                difference = row[0]
+                if choice == USE_DDM and not can_send(difference):
+                    continue
+                if choice == USE_REVIT and difference.exclusive_group:
+                    # Revit's notes lists are exclusive: one variant wins.
+                    for other in rows:
+                        if other is not row and other[0].exclusive_group == difference.exclusive_group \
+                                and other[1] == USE_REVIT:
+                            other[1] = LEAVE
+                row[1] = choice
+            if show_var.get() == SHOW_ALL and not search_var.get().strip():
+                redraw_rows()
+            else:
+                refresh()
+
+        def set_selected(choice):
+            set_rows(selected_rows(), choice)
+
+        def set_choice(differences_to_set, choice):
+            """For tests: set the choice for these differences."""
+            set_rows([row for row in rows if any(row[0] is difference for difference in differences_to_set)], choice)
+
+        def cycle(event):
+            item = tree.identify_row(event.y)
+            if item in by_item:
+                row = by_item[item]
+                order = [USE_REVIT, USE_DDM, LEAVE] if can_send(row[0]) else [USE_REVIT, LEAVE]
+                current = row[1] if row[1] in order else LEAVE
+                set_rows([row], order[(order.index(current) + 1) % len(order)])
+                return "break"
+            return None
+
+        def reset():
+            for row in rows:
+                row[1] = default_choice(row[0])
+            refresh()
+
+        def selection_changed(_event=None):
+            enabled = bool(selected_rows())
+            for button in choice_buttons.values():
+                button.configure(state="normal" if enabled else "disabled")
+
+        def apply():
+            current = plan()
+            applied, problems, send = take_revit_choices(self.catalog, current)
+            messages = [f"Took from Revit: {message}" for message in applied]
+            messages += [f"Couldn't take from Revit: {message}" for message in problems]
+            if applied:
+                self.validate_all()
+            if send:
+                if self.save_checkpoint():
+                    write_apply_request(
+                        get_revit_apply_path(self.checkpoint_path), data.get("project", ""), send,
+                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"), getpass.getuser())
+                    messages.append(
+                        f"Saved, and sent {len(send)} schedule(s) to {data.get('project', 'Revit')}: "
+                        + ", ".join(name for _guid, name in send)
+                        + ". Revit asks before it changes them.")
+                else:
+                    messages.append("Nothing was sent to Revit: the database couldn't be saved.")
+            close()
+            if messages:
+                self._show_messages(messages)
+
+        tree.bind("<<TreeviewSelect>>", selection_changed)
+        tree.bind("<Double-1>", cycle)
+        tree.bind("<MouseWheel>", lambda event: tree.yview_scroll(-int(event.delta / 120), "units"))
+        show_box.bind("<<ComboboxSelected>>", lambda _event: refresh())
+        search_var.trace_add("write", lambda *_args: refresh())
+
+        refresh()
+        # For tests.
+        window.rows, window.diff_tree, window.show_var, window.search_var = rows, tree, show_var, search_var
+        window.apply_button, window.summary_label = apply_button, summary_label
+        window.set_choice, window.select_rows = set_choice, lambda: selected_rows()
+        window.loading = state["loading"]
         if not in_tab:
             window.lift()
         return window
-
-    def _after_revit_changes(self, applied, problems):
-        messages = [f"Took from Revit: {message}" for message in applied]
-        messages += [f"Couldn't take from Revit: {message}" for message in problems]
-        if messages:
-            self._show_messages(messages)
-        if applied:
-            # Refreshes the main tables, and leaves the changes unsaved.
-            self.validate_all()
 
     # --- opened from Revit: review straight away ----------------------------------
 
@@ -241,5 +407,5 @@ class RevitSyncWindows:
             root.deiconify()
             root.lift()
             root.focus_force()
-        self.open_sync_from_revit("changes")
+        self.open_sync_from_revit("changes", show=FOCUS_SHOWS.get(data.get("review_focus"), SHOW_ALL))
         return True

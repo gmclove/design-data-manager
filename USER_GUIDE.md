@@ -209,8 +209,8 @@ This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 **In DDM:** **Sync From Revit...** on the toolbar opens one window with three tabs. Send to DDM opens it on
 Changes:
 
-- **Changes:** what changed in Revit on the database's schedules, from the latest send. Accept the changes
-  to take, then Save.
+- **Changes (Sync with Revit):** every difference in the database's schedules between the latest send and the
+  database, in both directions (below).
 - **New Schedules:** the projects' own schedules, to import as database schedules (below).
 - **Column Widths:** each parameter's typical width in those schedules, to take as its Default Column Width
   (below).
@@ -275,19 +275,35 @@ module, the .NET SDK or the Macro Manager:
   **Sync From Revit**.
   The app has to have been opened once, so Revit knows where it is.
 - **Send to DDM:** sends this project's schedules to the app and opens it on **Sync From Revit** (Changes
-  tab): the changes made in Revit since the last sync, to accept into the database. It asks whether to send
-  the project's other schedules too (slow; see **Sync From Revit**).
+  tab, Sync with Revit). It asks whether to send the project's other schedules too (slow; see **Sync From Revit**).
+- **Import from DDM:** the other direction. It sends the database's schedules (the quick send, no question) and
+  opens the same table showing **To Revit**: what the database would change here. Choose, then **Send to Revit**.
 
 **Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
 taken back from Revit). So every change knows which side made it:
 
-- **Changed in Revit:** listed in Sync From Revit's Changes tab; click `[ ]` in the Accept column (or focus a row and
-  press **Space**) to select changes, then **Accept Selected** and Save.
-- **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
+**Sync with Revit** (Sync From Revit's Changes tab) lists each change by schedule, like the Linker tab: click a
+schedule's arrow for its changes. **Changed In** says which side made it (Revit, DDM, Both, or Not synced yet)
+and **Use** which side to keep:
+
+- **Revit's** (the default for changes made in Revit): taken into the database.
+- **DDM's** (the default for changes made in the database): the schedule is sent to Revit. Revit rebuilds a
+  whole schedule from the database, so its rows left alone show *DDM's (schedule sent)*.
+- **Leave:** neither. Changes made on both sides, or never synced, start as *Choose* (highlighted): until you
+  pick, they're left.
+
+Select rows (or whole schedules) and click **Use Revit's**, **Use DDM's** or **Leave**, or double-click a row to
+step through them. **Show** narrows the table to what needs a choice, what goes into DDM or what goes to Revit;
+**Reset** puts the defaults back. **Apply** takes Revit's into the database (then Save). If any schedule goes to
+Revit, it's **Apply and Send to Revit**: it also saves, and Revit asks *Apply N schedules sent from the Design
+Data Manager?* (**Apply** as one undo step, **Discard**, or **Close** to ask again later). A schedule where a
+Revit change couldn't be taken isn't sent, so Revit keeps it.
+
+- **Changed in the database, without the table:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
   **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
   or switched to. Nothing changes in the model without a click. The question comes to the front over the
   app; if checking goes wrong, it says so instead of leaving Revit stuck.
-- **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's).
+- **Changed on both sides:** the table says so; choose Revit's or DDM's. In the save question,
   Apply leaves those schedules alone; **Apply Anyway** updates them too, replacing Revit's changes.
 - **Not yet synced:** a database schedule that's in the project but was never synced there (built by an older
   macro, or by hand under the same name) is compared with the database. If it differs, it's listed under

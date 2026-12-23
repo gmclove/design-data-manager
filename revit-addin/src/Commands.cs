@@ -154,48 +154,92 @@ namespace DesignDataManager.Revit
     {
         private const string Title = "Send to DDM";
 
-        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        /// <summary>
+        /// The open project, where to send and the database's schedules; null (after saying why) if one is missing.
+        /// </summary>
+        internal static (Document Doc, string SyncPath, DdmScheduleRoutine Routine)? Prepare(UIApplication application, string title)
         {
-            UIApplication application = commandData.Application;
             Document? doc = application.ActiveUIDocument?.Document;
             if (doc == null || doc.IsFamilyDocument)
             {
-                TaskDialog.Show(Title, "Open a project first.");
-                return Result.Cancelled;
+                TaskDialog.Show(title, "Open a project first.");
+                return null;
             }
             string? syncPath = AddinSettings.RevitSyncPath();
             if (syncPath == null)
             {
-                TaskDialog.Show(Title, "Revit doesn't know where the database is yet. Save it in the Design Data Manager first.");
-                return Result.Cancelled;
+                TaskDialog.Show(title, "Revit doesn't know where the database is yet. Save it in the Design Data Manager first.");
+                return null;
             }
             string? dataPath = AddinSettings.FindScheduleData(application.MainWindowHandle);
             if (dataPath == null)
             {
-                return Result.Cancelled;
+                return null;
             }
-            DdmScheduleData data;
             try
             {
-                data = DdmScheduleData.Load(dataPath);
+                DdmScheduleData data = DdmScheduleData.Load(dataPath);
+                return (doc, syncPath, new DdmScheduleRoutine(data.Schedules, data.Notes));
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {
-                TaskDialog.Show(Title, $"Couldn't read the schedules file, so nothing was sent:\n{ex.Message}");
-                return Result.Failed;
+                TaskDialog.Show(title, $"Couldn't read the schedules file, so nothing was sent:\n{ex.Message}");
+                return null;
             }
-            // review: the app opens Sync From Revit on it.
-            if (!new DdmScheduleRoutine(data.Schedules, data.Notes).AskAndSendSchedules(doc, syncPath, review: true))
-            {
-                return Result.Cancelled;
-            }
+        }
+
+        /// <summary>Open the app (it notices the send and opens Sync with Revit).</summary>
+        internal static Result Open(string title)
+        {
             string? launchError = OpenAppCommand.StartApp(out Result launchFailure);
             if (launchError != null)
             {
-                TaskDialog.Show(Title, launchError);
+                TaskDialog.Show(title, launchError);
                 return launchFailure;
             }
             return Result.Succeeded;
+        }
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            var prepared = Prepare(commandData.Application, Title);
+            if (prepared == null)
+            {
+                return Result.Cancelled;
+            }
+            (Document doc, string syncPath, DdmScheduleRoutine routine) = prepared.Value;
+            // review: the app opens Sync From Revit on it.
+            if (!routine.AskAndSendSchedules(doc, syncPath, review: true))
+            {
+                return Result.Cancelled;
+            }
+            return Open(Title);
+        }
+    }
+
+    /// <summary>
+    /// Import from DDM (user, 2026-12-22): the converse of Send to DDM. Sends the database's schedules as they are
+    /// here (no question: the quick send), and the app's Sync with Revit table opens on what goes to Revit. Its
+    /// Send to Revit saves and asks Revit to apply the schedules chosen; the add-in asks before changing them.
+    /// </summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ImportFromAppCommand : IExternalCommand
+    {
+        private const string Title = "Import from DDM";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            var prepared = SendToAppCommand.Prepare(commandData.Application, Title);
+            if (prepared == null)
+            {
+                return Result.Cancelled;
+            }
+            (Document doc, string syncPath, DdmScheduleRoutine routine) = prepared.Value;
+            if (!routine.SendSchedules(doc, syncPath, review: true, focus: "to_revit"))
+            {
+                return Result.Failed;
+            }
+            return SendToAppCommand.Open(Title);
         }
     }
 }

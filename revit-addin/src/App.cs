@@ -61,6 +61,16 @@ namespace DesignDataManager.Revit
                     + "and the project's other schedules too (for New Schedules and Column Widths; slow, about 10 seconds "
                     + "a schedule in a big model). Revit can't be used while it sends. Changes nothing in Revit.",
             });
+            panel.AddItem(new PushButtonData(
+                "DdmImportFromApp", "Import\nfrom DDM", assembly, typeof(ImportFromAppCommand).FullName)
+            {
+                Image = RibbonIcons.SyncLinked(16),
+                LargeImage = RibbonIcons.SyncLinked(32),
+                ToolTip = "See what the Design Data Manager would change in this project's schedules, and choose what to apply.",
+                LongDescription = "Sends the database's schedules as they are here (usually a minute or two), then opens "
+                    + "Sync with Revit in the Design Data Manager on the changes going to Revit. Its Send to Revit saves, and "
+                    + "Revit asks before applying the schedules chosen, as one undo step.",
+            });
             _sync = new SyncWatcher();
             _sync.Start(application);
             if (LinkerEnabled)

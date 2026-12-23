@@ -9,7 +9,24 @@ from config import app_paths
 from ddm_gui import DDMGUI
 from revit_schedule_macro_generator import schedule_specs
 from revit_sync import Difference
+from sync_choices import LEAVE, USE_REVIT
 from test_ddm_gui import descendants, find_button, make_test_gui
+
+
+def _sent_columns(spec):
+    return [
+        {"parameter": item["parameter"], "heading": item["header"], "width_feet": item["width_feet"], "hidden": item["hidden"],
+         # Built as the database says, so number columns have the format it sends (digit grouping on).
+         **({"format_options": item["format_options"]} if "format_options" in item else {})}
+        for item in spec["columns"]
+    ]
+
+
+def _table_rows(tree):
+    """``{schedule: [(change, values)]}`` as the table shows them."""
+    return {tree.item(parent, "text"): [(tree.item(child, "text"), tree.item(child, "values"))
+                                         for child in tree.get_children(parent)]
+            for parent in tree.get_children()}
 
 
 def test_note_conflict_options_are_exclusive_and_accept_one_shared_list(tmp_path):
@@ -20,25 +37,10 @@ def test_note_conflict_options_are_exclusive_and_accept_one_shared_list(tmp_path
         gui.checkpoint_path = tmp_path / "database.ddm.json"
         schedule = gui.catalog.schedules[0]
         spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
-        columns = [
-            {
-                "parameter": item["parameter"],
-                "heading": item["header"],
-                "width_feet": item["width_feet"],
-                "hidden": item["hidden"],
-            }
-            for item in spec["columns"]
-        ]
+        columns = _sent_columns(spec)
         sent = [
-            {
-                "guid": schedule.guid,
-                "role": role,
-                "name": name,
-                "itemize": spec["itemize"],
-                "columns": columns,
-                "unavailable": [],
-                "comments": comments,
-            }
+            {"guid": schedule.guid, "role": role, "name": name, "itemize": spec["itemize"], "columns": columns,
+             "unavailable": [], "comments": comments}
             for role, name, comments in (
                 ("Model", f"3D - {schedule.name}", ["Model note"]),
                 ("Working", f"{schedule.name} - Working", ["Working note"]),
@@ -52,27 +54,22 @@ def test_note_conflict_options_are_exclusive_and_accept_one_shared_list(tmp_path
         }), encoding="utf-8")
 
         window = gui.open_sync_from_revit("changes").tabs["changes"]
-        notes = [(difference, selected) for difference, selected in window.checks if difference.kind == "comments"]
-        assert [difference.parameter for difference, _selected in notes] == ["Model", "Working"]
-        find_button(window, "Select All").invoke()
-        assert not any(selected.get() for _difference, selected in notes)
-        notes[0][1].set(True)
-        notes[1][1].set(True)
-        assert [selected.get() for _difference, selected in notes] == [False, True]
-
-        accept = next(
-            widget for widget in descendants(window)
-            if isinstance(widget, ttk.Button) and widget.cget("text").startswith("Accept Selected")
-        )
-        accept.invoke()
+        notes = [row for row in window.rows if row[0].kind == "comments"]
+        assert [row[0].parameter for row in notes] == ["Model", "Working"]
+        # Never synced: nothing is chosen to start with.
+        assert [row[1] for row in notes] == [LEAVE, LEAVE]
+        assert str(window.apply_button.cget("state")) == "disabled"
+        window.set_choice([notes[0][0]], USE_REVIT)
+        window.set_choice([notes[1][0]], USE_REVIT)
+        # Revit's notes lists are exclusive: the last one chosen wins.
+        assert [row[1] for row in notes] == [LEAVE, USE_REVIT]
+        window.apply_button.invoke()
         assert [comment["text"] for comment in schedule.active_comments()] == ["Working note"]
     finally:
         root.destroy()
 
 
-def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_checked_ones(tmp_path, monkeypatch):
-    infos = []
-    monkeypatch.setattr(gui_module.messagebox, "showinfo", lambda *args, **kwargs: infos.append(args))
+def test_sync_table_shows_both_sides_by_schedule_and_takes_only_revit_choices(tmp_path, monkeypatch):
     root = tk.Tk()
     root.withdraw()
     try:
@@ -87,12 +84,7 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
 
         schedule = gui.catalog.schedules[0]
         spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
-        columns = [
-            {"parameter": item["parameter"], "heading": item["header"], "width_feet": item["width_feet"], "hidden": item["hidden"],
-             # Built as the database says, so number columns have the format it sends (digit grouping on).
-             **({"format_options": item["format_options"]} if "format_options" in item else {})}
-            for item in spec["columns"]
-        ]
+        columns = _sent_columns(spec)
         sent = {
             "guid": schedule.guid, "role": "Finished", "name": spec["name"], "itemize": spec["itemize"],
             "columns": columns, "unavailable": [],
@@ -101,74 +93,99 @@ def test_review_revit_changes_shows_values_side_by_side_and_accepts_only_the_che
         data = {"version": 1, "project": "Test", "sent_at": "now", "schedules": [sent],
                 "other_schedules": [{"name": "Other", "columns": []}]}
         path.write_text(json.dumps(data), encoding="utf-8")
-        # Sent exactly as the database has it: nothing to accept. The project's other schedules are on the
-        # New Schedules tab, not listed again here (2026-12-21).
+        # Sent exactly as the database has it: nothing to choose.
         sync = gui.open_sync_from_revit("changes")
         assert any("match the database" in widget.cget("text") for widget in sync.tabs["changes"].winfo_children()
                    if isinstance(widget, ttk.Label))
         sync.destroy()
 
+        # Since the last sync, Revit changed a header and the database changed Itemize.
+        data["synced"] = {schedule.guid: spec}
         columns[0]["heading"] = "From Revit"
-        sent["itemize"] = not spec["itemize"]
         path.write_text(json.dumps(data), encoding="utf-8")
+        schedule.itemize = not spec["itemize"]
         window = gui.open_sync_from_revit("changes").tabs["changes"]
         root.update()
-        checks = {difference.kind: var for difference, var in window.checks}
-        assert set(checks) == {"heading", "itemize"}
-        # The values show side by side in the virtualized table.
         tree = window.diff_tree
         headings = {tree.heading(column)["text"] for column in tree["columns"]}
-        shown = {value for item in tree.get_children() for value in tree.item(item, "values")}
-        assert {"Database Value", "Revit Value"} <= headings
-        assert {"From Revit", spec["columns"][0]["header"]} <= shown
+        assert {"Changed In", "DDM Value", "Revit Value", "Use"} <= headings
+        shown = _table_rows(tree)[schedule.name]
+        by_change = {change: values for change, values in shown}
+        heading = by_change[f"Header: {columns[0]['parameter']}"]
+        assert (heading[0], heading[2], heading[3]) == ("Revit", "From Revit", "Revit's")
+        assert (by_change["Itemize Every Instance"][0], by_change["Itemize Every Instance"][3]) == ("DDM", "DDM's")
+        assert window.apply_button.cget("text") == "Apply and Send to Revit"
+        assert window.summary_label.cget("text") == "Into DDM: 1 change. To Revit: 1 schedule."
 
-        # Nothing is selected to start with, so there's nothing to accept.
-        accept = next(
-            widget for widget in descendants(window)
-            if isinstance(widget, ttk.Button) and widget.cget("text").startswith("Accept Selected")
-        )
-        assert accept.cget("text") == "Accept Selected (0)"
-        assert str(accept.cget("state")) == "disabled"
-        find_button(window, "Select All").invoke()
-        assert accept.cget("text") == "Accept Selected (2)"
-        assert all(var.get() for var in checks.values())
-        find_button(window, "Deselect All").invoke()
-        assert accept.cget("text") == "Accept Selected (0)"
-        assert not any(var.get() for var in checks.values())
+        # Show To Revit: only what goes to Revit.
+        window.show_var.set("To Revit")
+        window.search_var.set("")  # refills
+        assert [change for change, _values in _table_rows(tree)[schedule.name]] == ["Itemize Every Instance"]
+        window.show_var.set("All")
+        window.search_var.set(" ")
+        window.search_var.set("")
 
-        checks["heading"].set(True)
-        assert accept.cget("text") == "Accept Selected (1)"
-        accept.invoke()
-
+        # Leave the database's Itemize: only Revit's header is taken, and nothing is sent or saved.
+        itemize = next(row[0] for row in window.rows if row[0].kind == "itemize")
+        window.set_choice([itemize], LEAVE)
+        assert window.apply_button.cget("text") == "Apply"
+        saved = []
+        monkeypatch.setattr(gui, "save_checkpoint", lambda: saved.append(True) or True)
+        window.apply_button.invoke()
         assert schedule.header_text_overrides[columns[0]["parameter"]] == "From Revit"
-        assert schedule.itemize == spec["itemize"]
-        assert gui.has_unsaved_changes()
+        assert schedule.itemize == (not spec["itemize"])
+        assert gui.has_unsaved_changes() and not saved
+        assert not app_paths.get_revit_apply_path(gui.checkpoint_path).exists()
     finally:
         root.destroy()
 
 
-def test_large_review_populates_in_batches_without_per_cell_widgets():
+def test_sending_to_revit_saves_and_asks_revit_for_the_schedules_chosen(tmp_path, monkeypatch):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        saved = []
+        monkeypatch.setattr(gui, "save_checkpoint", lambda: saved.append(True) or True)
+        monkeypatch.setattr(gui, "_show_messages", lambda lines: saved.append(list(lines)))
+        differences = [
+            Difference("AHU", "itemize", database_value="Yes", revit_value="No", schedule_guid="g-ahu", origin="database"),
+            Difference("AHU", "heading", "DDM_A", "A", "B", schedule_guid="g-ahu", origin=""),
+            Difference("PUMP", "itemize", database_value="Yes", revit_value="No", schedule_guid="g-pump", origin="both"),
+        ]
+        window = gui._build_revit_changes_window({"project": "Tower", "sent_at": "now"}, differences, show="To Revit")
+        tree = window.diff_tree
+        # Opened from Import from DDM: what goes to Revit. A row left alone in a sent schedule gets DDM's too.
+        assert window.show_var.get() == "To Revit"
+        assert {name: [values[3] for _change, values in rows] for name, rows in _table_rows(tree).items()} == {
+            "AHU": ["DDM's", "DDM's (schedule sent)"]}
+        assert window.summary_label.cget("text") == "Into DDM: 0 changes. To Revit: 1 schedule. 1 to choose (left as they are)."
+        window.apply_button.invoke()
+        assert saved[0] is True
+        request = json.loads(app_paths.get_revit_apply_path(gui.checkpoint_path).read_text(encoding="utf-8"))
+        assert request["project"] == "Tower" and request["schedules"] == [{"guid": "g-ahu", "name": "AHU"}]
+        assert "Revit asks before it changes them" in saved[1][-1]
+    finally:
+        root.destroy()
+
+
+def test_large_table_populates_in_batches():
     root = tk.Tk()
     root.withdraw()
     try:
         gui = make_test_gui()
         gui.root = root
         differences = [
-            Difference(
-                schedule_name=f"Schedule {index}",
-                kind="itemize",
-                database_value="Yes",
-                revit_value="No",
-            )
+            Difference(schedule_name=f"Schedule {index}", kind="itemize", database_value="Yes", revit_value="No",
+                       schedule_guid=f"g{index}")
             for index in range(600)
         ]
-        window = gui._build_revit_changes_window(
-            {"project": "Large project", "sent_at": "now"}, differences,
-        )
+        window = gui._build_revit_changes_window({"project": "Large project", "sent_at": "now"}, differences)
         assert window.owner is root and window.resizable() == (True, True)
         assert window.loading
         assert 0 < len(window.diff_tree.get_children()) < len(differences)
-        assert len(window.winfo_children()) < 10
 
         responsive = []
         root.after(0, lambda: responsive.append(True))
@@ -183,15 +200,11 @@ def test_large_review_populates_in_batches_without_per_cell_widgets():
         root.mainloop()
         assert responsive
         assert not window.loading
-        assert len(window.checks) == len(differences)
+        assert len(window.rows) == len(differences)
         assert len(window.diff_tree.get_children()) == len(differences)
-        window.diff_tree.header_sort.click("schedule")
-        window.diff_tree.header_sort.click("schedule")
-        assert window.diff_tree.set(window.diff_tree.get_children()[0], "schedule") == "Schedule 599"
         window.destroy()
     finally:
         root.destroy()
-
 
 
 def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypatch):
@@ -200,7 +213,7 @@ def test_revit_asking_for_a_review_opens_it_once_per_snapshot(tmp_path, monkeypa
     gui = make_test_gui()
     gui.checkpoint_path = tmp_path / "database.ddm.json"
     opened = []
-    monkeypatch.setattr(gui, "open_sync_from_revit", lambda tab="changes": opened.append(tab == "changes"))
+    monkeypatch.setattr(gui, "open_sync_from_revit", lambda tab="changes", show="All": opened.append(tab == "changes"))
     root_calls = []
 
     class Root:

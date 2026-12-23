@@ -2,6 +2,21 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-22: Sync with Revit: one two-way table, and Import from DDM
+- User: an Import from DDM button beside Send to DDM, and a better window for accepting changes both ways, like
+  the Linker table. Chose one table in DDM over a Revit dialog.
+- **`revit_sync`:** changes only the database made are rows of their own (`DATABASE_CHANGED`) instead of one
+  information row; `ORIGIN_LABELS`.
+- **`sync_choices`:** per row Revit's / DDM's / Leave (`default_choice`: the side that changed it); `sync_plan`
+  (a schedule with any DDM's row is sent whole); `take_revit_choices` (a schedule whose Revit change fails isn't
+  sent); `write_apply_request` (`<database>.revit-apply.json`).
+- **Changes tab (`ddm_revit_sync`):** a tree by schedule with Changed In, DDM Value, Revit Value, Use; Show and
+  Search; Use Revit's / DDM's / Leave on the selection, double-click to step; Apply (and Send to Revit: saves and
+  writes the request). Opens on To Revit when the snapshot says `review_focus: "to_revit"`.
+- **Add-in:** Import from DDM button (`ImportFromAppCommand`: quick send with `review_focus`, then open the app);
+  `SendToAppCommand.Prepare` shared. `SyncWatcher.AskAboutRequest`: on the save, a request for this project
+  asks Apply (one TransactionGroup) / Discard / Close, instead of the usual question.
+
 ## 2026-12-22: Design Data Manager button asks whether to send first
 - User: a dialog before opening DDM that offers a send. In a project (once the database is saved), the button asks:
   **Open without sending** (default), database schedules, or database and other schedules, then opens the app.

@@ -756,7 +756,7 @@ namespace DesignDataManager.Schedules
         /// kept. Returns whether the file was written.
         /// </summary>
         public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false,
-            bool includeOthers = false)
+            bool includeOthers = false, string focus = "")
         {
             if (doc == null)
             {
@@ -867,6 +867,8 @@ namespace DesignDataManager.Schedules
                     sent_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss"),
                     sent_by = Environment.UserName,
                     review,
+                    // What the app's Sync with Revit table shows first: "to_revit" from Import from DDM.
+                    review_focus = focus,
                     schedules = found,
                     other_schedules = otherSchedules,
                     // When the other schedules were described (null: never sent from this project).

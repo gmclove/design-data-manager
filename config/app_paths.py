@@ -86,6 +86,12 @@ def get_revit_sync_path(database_path):
     return get_database_output_paths(database_path)["macro"].with_suffix(".revit-sync.json")
 
 
+def get_revit_apply_path(database_path):
+    """Where Sync with Revit writes which schedules Revit should take the database's version of (Send to
+    Revit); the add-in asks first, applies them when it sees the save and removes the file."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".revit-apply.json")
+
+
 def get_linker_table_path(database_path):
     """Where the add-in's Linker Table button writes a project's Linker elements for this database
     (next to the review snapshot). Not a Save output."""

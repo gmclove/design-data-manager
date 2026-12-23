@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 
 namespace DesignDataManager.Revit
 {
@@ -171,6 +172,11 @@ namespace DesignDataManager.Revit
                 families.Clear();  // an older or unreadable file: schedules only
             }
             _pending = false;
+            // Sent from the app's Sync with Revit table: the user already chose these schedules there.
+            if (AskAboutRequest(application, doc, routine, check))
+            {
+                return;
+            }
             if (check.ToApply.Count == 0 && check.ChangedInBoth.Count == 0 && families.Count == 0)
             {
                 return;
@@ -248,6 +254,106 @@ namespace DesignDataManager.Revit
                     // Close (or the window's X): later.
                     _pending = true;
                     break;
+            }
+        }
+
+        /// <summary>
+        /// The schedules the app's Sync with Revit table sent to this project (its Send to Revit, user 2026-12-22):
+        /// ask once, then apply the database's version of each as one undo step and remove the request. Returns
+        /// whether there was a request for this project (so the usual question isn't asked as well).
+        /// </summary>
+        private bool AskAboutRequest(UIApplication application, Document doc, DdmScheduleRoutine routine, DdmSavedCheck check)
+        {
+            string? path = AddinSettings.RevitApplyPath();
+            if (path == null || !File.Exists(path))
+            {
+                return false;
+            }
+            string project, sentBy;
+            var guids = new HashSet<string>();
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(File.ReadAllText(path));
+                JsonElement root = json.RootElement;
+                if (!root.TryGetProperty("version", out JsonElement version) || version.GetInt32() != 1)
+                {
+                    TaskDialog.Show(Title, "Schedules were sent from a different version of the Design Data Manager; "
+                        + "update the add-in or the app so they match.");
+                    return false;
+                }
+                project = root.TryGetProperty("project", out JsonElement name) ? name.GetString() ?? "" : "";
+                sentBy = root.TryGetProperty("sent_by", out JsonElement by) ? by.GetString() ?? "" : "";
+                foreach (JsonElement item in root.GetProperty("schedules").EnumerateArray())
+                {
+                    guids.Add(item.GetProperty("guid").GetString() ?? "");
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
+            {
+                return false;  // mid-write or unreadable: the usual question instead
+            }
+            if (project.Length > 0 && project != doc.Title)
+            {
+                return false;  // for another project: asked when that one is active
+            }
+            List<DdmSchedule> chosen = check.ToApply.Concat(check.ChangedInBoth)
+                .Where(spec => guids.Contains(spec.Guid)).ToList();
+            if (chosen.Count == 0)
+            {
+                // Already as the database has them.
+                TryDelete(path);
+                return true;
+            }
+            List<DdmSchedule> alsoInRevit = chosen.Where(check.ChangedInBoth.Contains).ToList();
+            var dialog = new TaskDialog(Title)
+            {
+                MainInstruction = $"Apply {chosen.Count} schedule(s) sent from the Design Data Manager?",
+                MainContent = (sentBy.Length > 0 ? $"Sent by {sentBy} from Sync with Revit:\n" : "Sent from Sync with Revit:\n")
+                    + ShortList(chosen)
+                    + (alsoInRevit.Count > 0
+                        ? "\n\nAlso changed in Revit since the last sync; Revit's changes to them are replaced:\n" + ShortList(alsoInRevit)
+                        : ""),
+                CommonButtons = TaskDialogCommonButtons.Close,
+                FooterText = "Close: ask again when a project is next opened or switched to.",
+            };
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Apply",
+                "Update these schedules to the database's version now, as one undo step.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Discard",
+                "Leave them as they are and forget this request.");
+            Foreground.Bring(application.MainWindowHandle);
+            switch (dialog.Show())
+            {
+                case TaskDialogResult.CommandLink1:
+                    string summary;
+                    using (var group = new TransactionGroup(doc, "Sync with Revit"))
+                    {
+                        group.Start();
+                        summary = routine.ApplySaved(doc, chosen);
+                        group.Assimilate();
+                    }
+                    TryDelete(path);
+                    TaskDialog.Show(Title, summary);
+                    break;
+                case TaskDialogResult.CommandLink2:
+                    TryDelete(path);
+                    break;
+                default:
+                    _pending = true;
+                    break;
+            }
+            return true;
+        }
+
+        private static void TryDelete(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // Asked again next time; Discard then removes it.
             }
         }
 

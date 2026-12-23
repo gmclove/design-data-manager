@@ -93,8 +93,8 @@ class Difference:
     schedule_guid: Optional[str] = None
     # What to apply: the new value, in the catalog's terms.
     value: Any = field(default=None, repr=False)
-    # Which side changed it since the project's last sync: REVIT_CHANGED or BOTH_CHANGED; blank
-    # when the project has no last sync for the schedule (a plain comparison).
+    # Which side changed it since the project's last sync: REVIT_CHANGED, DATABASE_CHANGED or BOTH_CHANGED;
+    # blank when the project has no last sync for the schedule (a plain comparison).
     origin: str = ""
     actor: Optional[str] = None
     timestamp: Optional[str] = None
@@ -421,8 +421,10 @@ def _schedule_differences(catalog, spec, finished):
 
 # Which side changed a difference since the last sync.
 REVIT_CHANGED = "revit"
+DATABASE_CHANGED = "database"
 BOTH_CHANGED = "both"
-BOTH_CHANGED_NOTE = "Changed in Revit and in the database since the last sync: accept to take Revit's, or leave it to keep the database's."
+BOTH_CHANGED_NOTE = "Changed in Revit and in the database since the last sync: choose which to keep."
+ORIGIN_LABELS = {REVIT_CHANGED: "Revit", DATABASE_CHANGED: "DDM", BOTH_CHANGED: "Both", "": "Not synced yet"}
 
 
 def schedule_differences(catalog, data):
@@ -430,9 +432,8 @@ def schedule_differences(catalog, data):
 
     When the project remembers what was last synced for a schedule (``data["synced"]``: schedule
     GUID to the spec last applied or accepted), each difference says which side changed it:
-    changed in Revit only (``REVIT_CHANGED``), or on both sides (``BOTH_CHANGED``, with a note).
-    Differences only the database made are left out, since the add-in applies them to Revit when
-    the database is saved; one information row per schedule counts them.
+    changed in Revit only (``REVIT_CHANGED``), in the database only (``DATABASE_CHANGED``: Revit gets
+    it when the schedule is sent to Revit), or on both sides (``BOTH_CHANGED``, with a note).
     """
     specs, _notes = schedule_specs(catalog)
     differences = _differences(catalog, specs, data)
@@ -442,29 +443,19 @@ def schedule_differences(catalog, data):
     baseline_specs = [synced[spec["guid"]] for spec in specs if spec["guid"] in synced]
     since_sync = {difference.key: difference for difference in _differences(catalog, baseline_specs, data, notes=False)}
 
-    result, database_only = [], {}
     for difference in differences:
         if difference.schedule_guid not in synced or not difference.can_apply:
-            result.append(difference)
             continue
         before = since_sync.get(difference.key)
         if before is None:
             # Revit still has what was last synced: only the database changed this.
-            database_only.setdefault(difference.schedule_guid, []).append(difference)
-            continue
-        if before.database_value == difference.database_value:
+            difference.origin = DATABASE_CHANGED
+        elif before.database_value == difference.database_value:
             difference.origin = REVIT_CHANGED
         else:
             difference.origin = BOTH_CHANGED
             difference.note = " ".join(part for part in (BOTH_CHANGED_NOTE, difference.note) if part)
-        result.append(difference)
-    for guid, changes in database_only.items():
-        result.append(Difference(
-            changes[0].schedule_name, INFORMATION, can_apply=False, schedule_guid=guid,
-            note=f"Changed in the database since the last sync ({len(changes)}): Revit gets "
-                 f"{'it' if len(changes) == 1 else 'them'} when you save and apply in Revit.",
-        ))
-    return result
+    return differences
 
 
 def _differences(catalog, specs, data, notes=True):

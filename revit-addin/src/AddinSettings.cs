@@ -108,6 +108,23 @@ namespace DesignDataManager.Revit
             return folder == null ? null : Path.Combine(folder, "database.revit-sync.json");
         }
 
+        /// <summary>
+        /// Where the app's Sync with Revit table asks for schedules to take the database's version of (its Send to
+        /// Revit): next to the review snapshot. The shape is write_apply_request in sync_choices.py.
+        /// </summary>
+        public static string? RevitApplyPath()
+        {
+            string? sync = RevitSyncPath();
+            const string suffix = ".revit-sync.json";
+            if (sync == null)
+            {
+                return null;
+            }
+            return sync.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                ? sync.Substring(0, sync.Length - suffix.Length) + ".revit-apply.json"
+                : Path.ChangeExtension(sync, ".revit-apply.json");
+        }
+
         /// <summary>Where Linker Table sends this project's Linker elements: next to the review snapshot.</summary>
         public static string? LinkerTablePath()
         {

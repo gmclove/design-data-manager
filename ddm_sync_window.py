@@ -5,7 +5,8 @@ project: the database's schedules as they are there, and, when chosen (slow), th
 send is ``<database>.revit-sync.json``, and each project keeps its own copy in the ``revit-sync`` folder. This
 window sorts them into three tabs:
 
-- **Changes:** edits made in Revit to the database's schedules, to accept or leave (the latest send).
+- **Changes:** Sync with Revit, every difference in the database's schedules in both directions, with which side
+  to keep (the latest send; ``ddm_revit_sync``).
 - **New Schedules:** the project's own schedules, to import as database schedules (every project's copy).
 - **Column Widths:** each parameter's typical width across those schedules (every project's copy).
 """
@@ -38,8 +39,9 @@ class SyncFromRevitWindows:
             owned(window, parent)
         return window, window.destroy, False
 
-    def open_sync_from_revit(self, tab="changes"):
-        """The Sync From Revit window, on ``tab`` ("changes", "new" or "widths")."""
+    def open_sync_from_revit(self, tab="changes", show="All"):
+        """The Sync From Revit window, on ``tab`` ("changes", "new" or "widths"). ``show`` is what the Changes
+        table shows first (``ddm_revit_sync.SHOW_OPTIONS``)."""
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(SYNC_TITLE)
@@ -106,7 +108,7 @@ class SyncFromRevitWindows:
             if differences is not None and not differences:
                 message(frame, f"The database's schedules in {latest.get('project', 'the project')} match the database.")
             elif differences:
-                self._build_revit_changes_window(latest, differences, container=frame)
+                self._build_revit_changes_window(latest, differences, container=frame, show=show)
 
         # New Schedules and Column Widths: every project's copy.
         for key, text, build in (

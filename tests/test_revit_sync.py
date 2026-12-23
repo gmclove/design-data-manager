@@ -482,7 +482,7 @@ def synced_file(catalog, sent):
 
 
 def test_with_a_last_sync_each_difference_says_which_side_changed_it():
-    from revit_sync import BOTH_CHANGED, REVIT_CHANGED
+    from revit_sync import BOTH_CHANGED, DATABASE_CHANGED, REVIT_CHANGED
 
     catalog = make_catalog()
     sent = sent_from(catalog)
@@ -501,11 +501,9 @@ def test_with_a_last_sync_each_difference_says_which_side_changed_it():
     assert by_kind[(HEADING, "DDM_Airflow")].origin == REVIT_CHANGED
     width = by_kind[(WIDTH, "DDM_Capacity")]
     assert width.origin == BOTH_CHANGED and width.note.startswith("Changed in Revit and in the database")
-    # Only the database hid it: not for review, but counted.
-    assert (HIDDEN, "DDM_Airflow") not in by_kind
-    info = [d for d in differences if d.kind == INFORMATION]
-    assert [d.note for d in info] == [
-        "Changed in the database since the last sync (1): Revit gets it when you save and apply in Revit."]
+    # Only the database hid it: a row of its own, marked as the database's change.
+    assert by_kind[(HIDDEN, "DDM_Airflow")].origin == DATABASE_CHANGED
+    assert not [d for d in differences if d.kind == INFORMATION]
 
 
 def test_sorting_changed_in_revit_can_be_accepted():
@@ -556,7 +554,7 @@ def test_an_older_add_in_or_last_sync_without_sorting_means_not_sorted():
     data = synced_file(catalog, sent)
     catalog.schedules[0].set_sorting([{"parameter": "DDM_Airflow"}])
     differences = schedule_differences(catalog, data)
-    assert [d.kind for d in differences] == [INFORMATION]  # only the database changed it
+    assert [(d.kind, d.origin) for d in differences] == [(SORTING, "database")]  # only the database changed it
 
 
 def test_without_a_last_sync_it_is_a_plain_comparison():
@@ -674,3 +672,33 @@ def test_an_older_add_in_sending_filters_as_words_is_not_compared():
     sent = sent_from(catalog)
     sent["filters"] = ["Level Equal L1"]  # before 2026-12-22, with no filter_by_sheet
     assert schedule_differences(catalog, file_with(sent)) == []
+
+
+def test_sync_choices_plan_sends_whole_schedules_and_keeps_revit_takes():
+    from revit_sync import BOTH_CHANGED, DATABASE_CHANGED, REVIT_CHANGED, Difference
+    from sync_choices import LEAVE, USE_DDM, USE_REVIT, default_choice, needs_choice, sync_plan, take_revit_choices
+
+    revit = Difference("AHU", HEADING, "DDM_Airflow", "A", "B", schedule_guid="g1", origin=REVIT_CHANGED)
+    database = Difference("AHU", ITEMIZE, database_value="Yes", revit_value="No", schedule_guid="g1",
+                          origin=DATABASE_CHANGED)
+    both = Difference("PUMP", ITEMIZE, schedule_guid="g2", origin=BOTH_CHANGED)
+    never = Difference("FAN", ITEMIZE, schedule_guid="g3")
+    information = Difference("X", INFORMATION, can_apply=False)
+    assert [default_choice(d) for d in (revit, database, both, never, information)] == [
+        USE_REVIT, USE_DDM, LEAVE, LEAVE, LEAVE]
+    assert [needs_choice(d, LEAVE) for d in (revit, database, both, never, information)] == [
+        False, False, True, True, False]
+
+    plan = sync_plan([(revit, USE_REVIT), (database, USE_DDM), (both, LEAVE), (never, USE_DDM)])
+    assert plan.take == [revit]
+    assert plan.send == [("g1", "AHU"), ("g3", "FAN")]
+    plan = sync_plan([(revit, LEAVE), (database, USE_DDM)])
+    assert plan.also_sent == [revit]
+
+    # A schedule whose Revit change couldn't be taken isn't sent, so Revit keeps it.
+    catalog = make_catalog()
+    missing = Difference("Gone", HEADING, "DDM_Airflow", "A", "B", schedule_guid="gone", origin=REVIT_CHANGED)
+    applied, problems, send = take_revit_choices(
+        catalog, sync_plan([(missing, USE_REVIT), (Difference("Gone", ITEMIZE, schedule_guid="gone"), USE_DDM)]))
+    assert applied == [] and send == []
+    assert problems[-1] == "Gone: not sent to Revit, since a change couldn't be taken from Revit."
