@@ -66,10 +66,11 @@ def test_preview_changes_nothing_until_applied_and_only_accepted_schedules_chang
 
 	accept(preview, 'Fan')
 	section = app.catalog.get_section('Electrical')
-	assert columns(app, 'Fan') == ['Tag', 'Volts', 'Hertz'], 'only the columns it already had'
+	assert columns(app, 'Fan') == ['Tag', 'Volts', 'Phase', 'Hertz'], 'a section comes whole'
+	assert 'Phase' in app.catalog.get_schedule('Fan').hidden_field_names, "what it didn't have starts hidden"
 	assert columns(app, 'Pump') == ['Tag', 'Volts']
 	assert app.catalog.schedules_using(section) == [app.catalog.get_schedule('Fan')]
-	assert app.catalog.get_schedule('Fan').section_uses[0]['excluded'] == ['Phase']
+	assert app.catalog.get_schedule('Fan').section_uses[0]['excluded'] == []
 	assert not window.winfo_exists()
 
 
@@ -78,6 +79,7 @@ def test_adding_every_column_when_asked(app):
 	window.only_existing_var.set(False)
 	accept(window.preview(), 'Pump')
 	assert columns(app, 'Pump') == ['Tag'] + ELECTRICAL
+	assert not app.catalog.get_schedule('Pump').hidden_field_names, 'unticked: shown, as the section has them'
 
 
 def test_a_schedule_with_none_of_the_columns_gets_them_all(app):
@@ -656,8 +658,34 @@ def test_a_builder_move_inside_a_section_offers_to_reorder_the_section(app, monk
 	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
 	bar.move(-1)
 	assert asked and changed == [(['Hertz'],)]
-	assert section.members == ['Volts', 'Hertz', 'Phase']
-	assert columns(app, 'Pump')[-3:] == ['Volts', 'Hertz', 'Phase']
+	# Fan hides Phase (it didn't have it), so Hertz moves past the next column Fan shows: Volts.
+	assert 'Phase' in fan.hidden_field_names
+	assert section.members == ['Hertz', 'Volts', 'Phase']
+	assert columns(app, 'Pump')[-3:] == ['Hertz', 'Volts', 'Phase']
+
+
+def test_removing_a_section_column_in_the_builder_hides_it_or_takes_it_out_of_the_section(app, monkeypatch):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	monkeypatch.setattr(gui_module.messagebox, 'askyesno', lambda *a, **k: True)
+	from types import SimpleNamespace
+	answers = iter(['hide', 'section'])
+
+	def fake_wait(self, window=None):
+		target = window or self
+		target.choose(next(answers))
+
+	monkeypatch.setattr(tk.Misc, 'wait_window', fake_wait)
+	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Volts'], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	bar.remove_parameters()
+	assert 'Volts' in columns(app, 'Fan') and 'Volts' in fan.hidden_field_names
+	assert 'Volts' not in pump.hidden_field_names
+	bar.remove_parameters()
+	assert 'Volts' not in section.members
+	assert 'Volts' not in columns(app, 'Pump')
 
 
 def test_a_builder_move_takes_the_whole_section_past_the_next_section(app, monkeypatch):

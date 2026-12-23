@@ -719,6 +719,15 @@ class ScheduleBuilderWindows:
                     parent=bar,
                 )
                 return
+            # A section comes whole (user, 2026-12-23): its columns are hidden here, or taken out of the section.
+            in_sections = [name for name in names if self.catalog.section_of_column(schedule, name) is not None]
+            if in_sections:
+                if not self._remove_section_columns(bar.winfo_toplevel(), schedule, in_sections):
+                    return
+                names = [name for name in names if name not in in_sections]
+                if not names:
+                    on_change(in_sections)
+                    return
             if not messagebox.askyesno(
                 "Remove Parameters",
                 "Remove these columns from the schedule? Their column settings and Schedule Default "
@@ -843,8 +852,8 @@ class ScheduleBuilderWindows:
                 lines.append(f"Caption: {section.caption}")
             if inside:
                 lines.append("Includes: " + ", ".join(inside))
-            if use and use["excluded"]:
-                lines.append(f"Left out here: {len(use['excluded'])}")
+            hidden = [name for name in names if name in schedule.hidden_field_names]
+            lines.append(f"Hidden here: {len(hidden)} of {len(names)}")
             lines.append("Click to select it; right-click for more.")
             # A section keeps its colour wherever it moves: picked by its place in the database's list.
             colour = next(index for index, item in enumerate(self.catalog.sections) if item.guid == section.guid)
@@ -854,23 +863,24 @@ class ScheduleBuilderWindows:
         return bands
 
     def _section_band_menu(self, form, schedule, band, x_root, y_root, refresh, reopen):
-        """Right-click on a section band: open the section, see the columns left out, or stop using it."""
+        """Right-click on a section band: open the section, show or hide its columns here, or stop using it."""
         section = self.catalog.get_section_by_guid(band["guid"])
         if section is None:
             return None
-        use = schedule._section_use(section.guid) or {"excluded": []}
-        excluded = list(use["excluded"])
+        names = list(band["parameter_names"])
+        hidden = [name for name in names if name in schedule.hidden_field_names]
+
+        def set_hidden(value):
+            for name in names:
+                schedule.set_field_hidden(name, value)
+            self.validate_all()
+            refresh()
 
         def open_section():
             window = self.open_section_window(section, on_saved=lambda _section: reopen())
             owned(window, form)
             return window
 
-        def show_left_out():
-            messagebox.showinfo(
-                "Columns Left Out", f"'{schedule.name}' leaves out these columns of section '{section.name}':\n\n"
-                + "\n".join(excluded) + "\n\nAdd one back with Add Parameter...: it goes in the section's place.",
-                parent=form)
 
         def stop_using(remove):
             what = ("Remove section '{0}' and its {1} columns from '{2}'?" if remove else
@@ -884,7 +894,8 @@ class ScheduleBuilderWindows:
 
         menu = context_menu(form, [
             (f"Open Section '{section.name}'...", open_section),
-            (f"Columns Left Out ({len(excluded)})...", show_left_out if excluded else None),
+            (f"Show All {len(names)} Columns Here", (lambda: set_hidden(False)) if hidden else None),
+            ("Hide All Its Columns Here", (lambda: set_hidden(True)) if len(hidden) < len(names) else None),
             ("Stop Using Section (Keep Columns)...", lambda: stop_using(False)),
             ("Remove Section From Schedule...", lambda: stop_using(True)),
         ])
@@ -921,8 +932,9 @@ class ScheduleBuilderWindows:
                     result = {}
 
                     def change():
-                        result["moved"] = self.catalog.move_in_section(
-                            inner, names, step, shown={param.name for param in schedule.params})
+                        # Past the next column this schedule shows (hidden ones are skipped).
+                        result["moved"] = self.catalog.move_in_section(inner, names, step, shown={
+                            param.name for param in schedule.params if param.name not in schedule.hidden_field_names})
 
                     return names if self._section_edit(parent, "Move Section Columns", change) and result.get(
                         "moved") else None
@@ -935,6 +947,51 @@ class ScheduleBuilderWindows:
             return None
         self.validate_all()
         return list(dict.fromkeys(list(names) + whole))
+
+    def _remove_section_columns(self, parent, schedule, names):
+        """Remove Parameter on a section's columns: **Hide in This Schedule**, or **Remove From Section**
+        (every schedule using it). ``True`` when done, ``False`` when cancelled or refused."""
+        owners = {}
+        for name in names:
+            owners.setdefault(self.catalog.section_of_column(schedule, name), []).append(name)
+        listed = "\n".join(f"  {name} (section '{section.name}')" for section, items in owners.items() for name in items)
+        using = sorted({other.name for section in owners for other in self.catalog.schedules_using(section)})
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title("Remove Section Columns")
+        ttk.Label(dialog, wraplength=540, justify="left", text=(
+            f"These columns come from sections, and a section comes whole:\n\n{listed}\n\n"
+            f"Hide them in '{schedule.name}' only, or remove them from the section, which takes them off all "
+            f"{len(using)} schedule(s) using it?")).pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(buttons, text=f"Remove From Section ({len(using)} Schedules)",
+                   command=lambda: choose("section")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Hide in This Schedule", command=lambda: choose("hide"),
+                   style="Action.TButton").pack(side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        dialog.choose = choose  # for tests
+        grab(dialog)
+        dialog.wait_window()
+        if answer["value"] == "hide":
+            for name in names:
+                schedule.set_field_hidden(name, True)
+            self.validate_all()
+            return True
+        if answer["value"] == "section":
+            def change():
+                for section, items in owners.items():
+                    members = [member for member in section.members if member not in items]
+                    self.catalog.update_section(section, members=members)
+            return self._section_edit(parent, "Remove Section Columns", change)
+        return False
 
     def _ask_move_in_section(self, parent, section, inner, names):
         """Part of a section is selected: "whole" (move the section), "inside" (move the columns in

@@ -121,10 +121,20 @@ Standing rules that every design has to meet. Check new work against them.
 - **The starting sections went in a separate file, not the live database** (my call, a change from the
   approved plan): format 4 would stop any copy of the app without this work opening the database.
 
+- **A section comes whole** (user, 2026-12-23; branch `complete-sections`). A schedule using a section has
+  all of its columns and hides the ones it doesn't want; nothing is left out (`use['excluded']` stays empty,
+  kept so older apps read the file). Recommended choices taken: columns brought back from older databases
+  come back hidden (`Catalog.complete_section_blocks`, on load); columns a schedule gains from a section it
+  partly has start hidden (`plan_section(gained_hidden=True)`; a schedule new to the section takes the
+  section's hidden columns); Remove Parameter on a section column asks Hide in This Schedule or Remove From
+  Section. A section column removed by any other route (Revit sync, `remove_columns`) comes back hidden with
+  its settings; removing all of a section's columns at once ends the use. Moves inside a section from a
+  schedule pass the next column that schedule shows. This replaces "One section per standard, and a schedule
+  can leave columns out" and "Preview adds only columns a schedule already has" above.
 - **Who owns what: sections and schedules** (user, 2026-12-23; also in the app's Override Rules). The section owns
   its columns, their order, its caption and header groups, its column headers, and which new columns start
-  hidden. The schedule owns where the section sits, the columns it leaves out, its own headers, widths, hidden
-  columns, unit formats and captions. Revit changes stay in the schedule (a removed column is left out; a header,
+  hidden. The schedule owns where the section sits, which section columns it shows or hides, its own headers,
+  widths, unit formats and captions. Revit changes stay in the schedule (a removed column is hidden; a header,
   width, hidden setting or caption becomes the schedule's own; a column added inside a section goes after it),
   except an order change inside a section: keeping Revit's changes the section for every schedule using it.
 - **A section moves as one** (user, 2026-12-23). Move Left/Right with any of a section's columns selected moves the

@@ -1649,7 +1649,9 @@ class Schedule(object):
 		self.section_caption_overrides = {
 			guid: dict(captions) for guid, captions in (section_caption_overrides or {}).items() if captions
 		}
-		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
+		# Sections this schedule links to: [{'section_guid', 'excluded'}]. A section comes whole (user,
+		# 2026-12-23): 'excluded' stays empty and is kept only so older files and apps still read it; a
+		# schedule hides the section columns it doesn't want (Catalog.complete_section_blocks).
 		self.section_uses = [
 			{'section_guid': use['section_guid'], 'excluded': list(use.get('excluded', []))}
 			for use in section_uses or []
@@ -2160,9 +2162,24 @@ class Schedule(object):
 			if issue:
 				raise ValueError("{} Move all of its columns together, or change the order in the section.".format(issue))
 
+	def _complete_section_block(self, section, order):
+		"""``order`` with every column of ``section`` (user, 2026-12-23: a section comes whole), the
+		missing ones put back in the section's order next to those it has. Returns ``(order, added)``;
+		the caller hides the added ones."""
+		names = section.parameter_names
+		missing = [name for name in names if name not in order and self.catalog.get_column(name) is not None]
+		if not missing:
+			return order, []
+		present = [name for name in order if name in names]
+		others = [name for name in order if name not in names]
+		position = sum(1 for name in order[:order.index(present[0])] if name not in names) if present else len(others)
+		block = [name for name in names if name in present or name in missing]
+		return others[:position] + block + others[position:], missing
+
 	def _sync_section_uses(self):
-		"""After the columns change: a section column no longer here is excluded, and a section
-		with none left is no longer used. Keeps each section's header group on its columns."""
+		"""After the columns change: a section with none of its columns left is no longer used; one
+		missing only some gets them back, hidden (a section comes whole, user 2026-12-23). Keeps each
+		section's header group on its columns."""
 		order = [param.name for param in self.params]
 		for use in list(self.section_uses):
 			section = self.catalog.get_section_by_guid(use['section_guid']) if self.catalog is not None else None
@@ -2174,7 +2191,14 @@ class Schedule(object):
 				self.section_uses.remove(use)
 				self.header_groups = [group for group in self.header_groups if group not in groups]
 				continue
-			use['excluded'] = [name for name in section.parameter_names if name not in order]
+			use['excluded'] = []
+			if self.field_names is not None:
+				completed, added = self._complete_section_block(section, order)
+				if added:
+					self.field_names = completed
+					self.hidden_field_names |= set(added)
+					self.refresh_params()
+					order = [param.name for param in self.params]
 			if section is not None:
 				self._prune_section_captions(section)
 			bands = [
@@ -2192,7 +2216,8 @@ class Schedule(object):
 				for caption, shown, names in bands:
 					self.add_header_group(shown, names, section_guid=section.guid, section_caption=caption)
 
-	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None):
+	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None,
+					 gained_hidden=True):
 		"""Work out what applying ``section`` would do here, changing nothing.
 
 		``excluded`` lists the section's columns this schedule leaves out; by default, what it
@@ -2210,14 +2235,8 @@ class Schedule(object):
 		use = self._section_use(section.guid)
 		included = section.included_guids()
 		absorbs = [other for other, _use in self._used_sections() if other.guid in included]
-		if excluded is None:
-			left_out = set(use['excluded'] if use else ())
-			for _other, other_use in self._used_sections():
-				if other_use['section_guid'] in included:
-					left_out |= set(other_use['excluded'])
-		else:
-			left_out = set(excluded)
-		block = [name for name in section.parameter_names if name not in left_out]
+		# A section comes whole (user, 2026-12-23): ``excluded`` is no longer used.
+		block = list(section.parameter_names)
 		if not block:
 			raise ValueError("Schedule '{}' would have no columns from section '{}'.".format(self.name, section.name))
 		for name in block:
@@ -2292,10 +2311,12 @@ class Schedule(object):
 				})
 
 		# A section doesn't decide what its schedules show (user, 2026-12-10): a column the schedule
-		# already has keeps its shown/hidden state, and the section's hidden columns are only the
-		# default for columns the schedule gains from it.
+		# already has keeps its shown/hidden state. Columns it gains start hidden when it already has
+		# some of the section (adopting a section, or a column added to it: user, 2026-12-23), so
+		# nothing new shows on sheets; a schedule new to the section takes the section's hidden columns.
 		gained = block_names - set(current)
-		hidden = (self.hidden_field_names - set(removed)) | (section.hidden_parameter_names & gained)
+		has_some = gained_hidden and bool(block_names & set(current))
+		hidden = (self.hidden_field_names - set(removed)) | (gained if has_some else section.hidden_parameter_names & gained)
 		kept = [name for name in current if name in order]
 		new_kept = [name for name in order if name in current]
 		local_headers = []
@@ -2317,7 +2338,7 @@ class Schedule(object):
 			before=[name for name in current if name in block_names or name in removed],
 			header_groups=groups,
 			hidden=hidden,
-			excluded=[name for name in section.parameter_names if name not in block_names],
+			excluded=[],
 			added=[name for name in block if name not in current],
 			removed=removed,
 			moved=[
@@ -2405,9 +2426,10 @@ class Schedule(object):
 		if self._section_use(section.guid) is None:
 			return
 		current = {param.name for param in self.params}
-		self.remove_columns([name for name in section.parameter_names if name in current])
-		# Removing its last column ends the use; this covers a use with no columns left to remove.
+		names = [name for name in section.parameter_names if name in current]
+		# Stop using it first: removing some of a used section's columns would bring them back.
 		self.detach_section(section)
+		self.remove_columns(names)
 
 	def move_columns(self, param_names, step):
 		"""Move columns one place left (``step`` -1) or right (+1), keeping them in order.
@@ -2536,6 +2558,9 @@ class Schedule(object):
 		if self.field_names is None:
 			# Columns from the families: fix the rest so the removed ones stay out.
 			self.field_names = [param.name for param in self.params]
+		names = set(param_names)
+		# All at once: removing a whole section's columns one by one would bring the rest back.
+		self.field_names = [name for name in self.field_names if name not in names]
 		for name in param_names:
 			self._param_removed(name)
 		self.validate()
@@ -3233,6 +3258,8 @@ class Schedule(object):
 	def _param_removed(self, param_name):
 		if self.field_names is not None:
 			self.set_field_names([name for name in self.field_names if name != param_name])
+			if param_name in self.field_names:
+				return  # a section's column: it came back, hidden (a section comes whole), with its settings
 		for family_name in list(self.family_overrides):
 			self.family_overrides[family_name].pop(param_name, None)
 			if not self.family_overrides[family_name]:
@@ -3545,6 +3572,30 @@ class Catalog(object):
 				own = dict(own, caption=caption)
 			groups.append(dict(own, parameter_names=list(own['parameter_names'])))
 		self.update_section(section, header_groups=groups)
+
+	def complete_section_blocks(self):
+		"""Give every schedule all of each section it uses (user, 2026-12-23: a section comes whole).
+		Columns an older database left out come back hidden. Returns ``[(schedule name, section name,
+		[columns brought back])]``."""
+		brought = []
+		for schedule in self.schedules:
+			for section, use in schedule._used_sections():
+				had = set(use.get('excluded') or ())
+				use['excluded'] = []
+				if schedule.field_names is None:
+					continue
+				order = [param.name for param in schedule.params]
+				completed, added = schedule._complete_section_block(section, order)
+				if added:
+					schedule.field_names = completed
+					schedule.hidden_field_names |= set(added)
+					schedule.refresh_params()
+					# The section's header groups cover the columns brought back.
+					schedule._sync_section_uses()
+					brought.append((schedule.name, section.name, added))
+				elif had:
+					brought.append((schedule.name, section.name, []))
+		return brought
 
 	def schedules_using(self, section):
 		"""The schedules that use ``section``, directly or through a section that includes it."""
@@ -4085,6 +4136,7 @@ class Catalog(object):
 			catalog._check_section_definition(section)
 		for schedule_data in data.get('schedules', []):
 			Schedule.from_dict(schedule_data, catalog=catalog)
+		catalog.complete_section_blocks()
 		# An older file may hold a schedule format its column's type can't use; Revit would refuse it.
 		for schedule in catalog.schedules:
 			for param in schedule.params:

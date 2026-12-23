@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-23: A section comes whole (branch `complete-sections`)
+- User: connect sections to schedules as a complete block with all parameters; schedules hide or show them.
+- A schedule always has every column of each section it uses (`Schedule._complete_section_block`,
+  `_sync_section_uses`, `plan_section` ignores `excluded`). Opening a database brings left-out columns back
+  hidden (`Catalog.complete_section_blocks`): in the live database, 429 columns on 118 schedules, and it fixes
+  `_Arch - Rooms`'s Revit Admin order. Columns gained from a section a schedule partly has start hidden; the
+  section window's checkbox is now **Hide Columns a Schedule Doesn't Have Yet**.
+- Schedule Builder: **Remove Parameter** on a section column asks **Hide in This Schedule** or **Remove From
+  Section**; the band menu has **Show All Columns Here** / **Hide All Its Columns Here** instead of Columns
+  Left Out; the hover says how many are hidden. Sync with Revit: a section column removed in Revit is hidden.
+
 ## 2026-12-23: Sections in the Schedule Builder: shown, moved as one, and exchange rules
 - User: show which parts of a schedule are sections and move each left and right as one; better data exchange
   rules. Choices taken as recommended: a band row plus tinted headers, jump a whole neighbour per move, Revit's

@@ -100,15 +100,10 @@ class SectionWindows:
             for schedule in self.catalog.schedules:
                 if schedule.name in using or schedule.name not in picked:
                     continue
-                current = {param.name for param in schedule.params}
-                excluded = []
-                if only_existing and current & names:
-                    # A combined column counts as had when the schedule has all its parts.
-                    excluded = [
-                        name for name in proposed.parameter_names if not self.catalog.column_present(name, current)
-                    ]
+                # A section comes whole (user, 2026-12-23); ticked, the columns a schedule doesn't have yet
+                # start hidden, so nothing new shows on its sheets.
                 try:
-                    rows.append(SectionRow(schedule, schedule.plan_section(proposed, excluded=excluded), "add"))
+                    rows.append(SectionRow(schedule, schedule.plan_section(proposed, gained_hidden=only_existing), "add"))
                 except ValueError as exc:
                     problems.append(str(exc))
         return rows, unchanged, problems
@@ -693,7 +688,7 @@ class SectionWindows:
         right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
         only_existing_var = tk.BooleanVar(window, value=True)
         ttk.Checkbutton(
-            right, variable=only_existing_var, text="Only Add Columns a Schedule Already Has",
+            right, variable=only_existing_var, text="Hide Columns a Schedule Doesn't Have Yet",
         ).pack(anchor="w", padx=6, pady=(6, 2))
         picks = ttk.Frame(right)
         picks.pack(fill="x", padx=6, pady=(0, 2))
