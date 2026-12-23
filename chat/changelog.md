@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-23: Families tab Parameters column and Family Parameters window
+- User: "lets add a parameters column as well that leads to a window that allows you to add and delete parameters"
+- **Parameters column** (count, then names) after Description; clicking it opens **Family Parameters**
+  (`_open_family_params_window`): the family's parameters and the database's others side by side, each searchable,
+  with Add / Remove and Save (asks before removing). The **Remove Parameters From Family...** button is now
+  **Family Parameters...** and opens the same window.
+
 ## 2026-12-23: Add Family button
 - User: "can i get an add family button on the DDM GUI?"
 - **Families tab, Add Family...** (`_open_add_family_window` in `ddm_gui.py`): Revit Category, Client, Country,

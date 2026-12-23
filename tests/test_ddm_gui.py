@@ -2141,6 +2141,37 @@ def test_add_family_builds_its_name_copies_parameters_and_refuses_a_taken_name(m
         root.destroy()
 
 
+def test_family_parameters_column_and_window_add_and_remove_on_save(monkeypatch):
+    gui = make_test_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    asked = []
+    monkeypatch.setattr(gui_module.messagebox, "askyesno", lambda title, message, **_kw: asked.append(message) or True)
+    try:
+        fam = next(fam for fam in gui.catalog.families if fam.custom_params)
+        assert "parameters" in gui._get_table_columns("families")
+        before = [p.name for p in fam.custom_params]
+        assert gui._family_params_text(fam).startswith(f"{len(before)}: {before[0]}")
+
+        window = gui._open_family_params_window(fam)
+        other = window.lists["out"]["shown"][0]
+        assert other not in before and not any(name.startswith("IPS_GROUP_") for name in window.lists["out"]["shown"])
+        window.add([other])
+        window.remove([before[0]])
+        assert [p.name for p in fam.custom_params] == before  # nothing changes before Save
+
+        window.lists["in"]["search"].set(other)
+        assert window.lists["in"]["shown"] == [other]
+
+        assert window.save()
+        assert before[0] in asked[0]
+        names = [p.name for p in fam.custom_params]
+        assert other in names and before[0] not in names
+    finally:
+        root.destroy()
+
+
 def test_family_renames_skip_blank_and_clashing_names():
     gui = naming_gui()
     first, second, blank = gui.catalog.families[:3]

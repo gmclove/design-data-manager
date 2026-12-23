@@ -819,8 +819,14 @@ The Formula Builder:
   the Family Name Builder's format until you type over it. **Parameters From** (optional) gives it
   another family's parameters. Then add it to schedules in the Schedule Builder.
 - **Families tab, Delete Families...:** deletes the selected families and takes them off their
-  schedules. **Remove Parameters From Family...** picks parameters to take out of the selected
-  family; they stay in the database, and the family's Default Values for them go.
+  schedules.
+- **Families tab, Parameters column:** each family's parameters (how many, then their names, so
+  Search finds families by parameter). Click the cell, or select a family and click **Family
+  Parameters...**, for the Family Parameters window: the family's parameters on the left, the
+  database's other parameters on the right, each with a Search box. Select and click **Add** or
+  **Remove** (or double-click one); green are to be added, red to be removed. Nothing changes until
+  **Save**, which asks before removing. Removed parameters stay in the database, and the family's
+  Default Values for them go.
 - **Schedules tab, Delete Schedules...:** the macro stops making them; schedules it already made
   stay in Revit until deleted there.
 - Changing a parameter's **Data Type** asks first. Revit ties a shared parameter's GUID to its data type,
