@@ -787,7 +787,8 @@ class ScheduleBuilderWindows:
 
         def refresh_sections():
             used = [section.name for section, _use in schedule._used_sections()]
-            sections_label.configure(text="Sections: " + ", ".join(used) if used else "")
+            # The Section row names them; here, just how many (user, 2026-12-23: the list ran off the window).
+            sections_label.configure(text=f"Sections: {len(used)} (named in the Section row)" if used else "")
 
         refresh_sections()
         bar.refresh_sections = refresh_sections
@@ -845,8 +846,11 @@ class ScheduleBuilderWindows:
             if use and use["excluded"]:
                 lines.append(f"Left out here: {len(use['excluded'])}")
             lines.append("Click to select it; right-click for more.")
+            # A section keeps its colour wherever it moves: picked by its place in the database's list.
+            colour = next(index for index, item in enumerate(self.catalog.sections) if item.guid == section.guid)
             bands.append({"name": section.name + (f"  (+{len(inside)} inside)" if inside else ""),
-                          "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid})
+                          "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid,
+                          "colour": colour})
         return bands
 
     def _section_band_menu(self, form, schedule, band, x_root, y_root, refresh, reopen):

@@ -135,7 +135,7 @@ class OverrideTable(tk.Canvas):
     With ``wrap_body`` body text wraps to each cell's width and row heights grow as needed; a row
     with ``"wrap": False`` (the formula rows) stays one line high, its text cut short with an ellipsis.
 
-    With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?}]``) a Section row above the header
+    With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?, "colour"?}]``) a Section row above the header
     groups shows each schedule section over its columns, in its own colour, and tints their headers
     (user, 2026-12-23). Clicking a band selects its columns and calls ``on_section_click(band)``;
     right-clicking one calls ``on_section_menu(band, x_root, y_root)``. Hovering shows ``tooltip``.
@@ -368,7 +368,7 @@ class OverrideTable(tk.Canvas):
         for number, band in enumerate(self.section_bands):
             found = [indices[name] for name in band["parameter_names"] if name in indices]
             if found:
-                self.section_layout.append((min(found), max(found), number % len(SECTION_COLOURS), band))
+                self.section_layout.append((min(found), max(found), band.get("colour", number) % len(SECTION_COLOURS), band))
 
     def section_of_index(self, index):
         """The section band over column ``index``, ``(start, end, colour, band)``, or ``None``."""
