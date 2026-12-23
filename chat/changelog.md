@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-23: Add Family button
+- User: "can i get an add family button on the DDM GUI?"
+- **Families tab, Add Family...** (`_open_add_family_window` in `ddm_gui.py`): Revit Category, Client, Country,
+  Category 1 and 2 (with Add New...), Description, and an optional Parameters From family. The Name follows the
+  Family Name Builder's format until typed over; a taken name is refused. The new family is selected in the table.
+
 ## 2026-12-23: One Sync button and one Sync with Revit window
 - User: use "sync" and one window with the choices; no separate send and import buttons or views.
 - **Revit:** Send to DDM and Import from DDM are one **Sync with DDM** button (`SyncWithAppCommand`); the

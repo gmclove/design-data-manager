@@ -2109,6 +2109,38 @@ def test_family_name_builder_builds_renames_and_saves_the_shared_format(monkeypa
         root.destroy()
 
 
+def test_add_family_builds_its_name_copies_parameters_and_refuses_a_taken_name(monkeypatch):
+    gui = naming_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    errors = []
+    monkeypatch.setattr(gui_module.messagebox, "showerror", lambda title, message, **_kw: errors.append(message))
+    try:
+        source = next(fam for fam in gui.catalog.families if fam.custom_params)
+        window = gui._open_add_family_window()
+        for attribute, value in (("client", "IPS"), ("country", "United States"), ("category", "Detail Item"),
+                                 ("category_1", "Control"), ("category_2", "Device"), ("description", "Horn")):
+            window.variables[attribute].set(value)
+        assert window.name_var.get() == "IPS-US_CTRL_Device_Horn_2D"
+        window.copy_var.set(source.name)
+
+        # A name typed over stays when the fields change.
+        window.name_var.set(source.name)
+        window.variables["description"].set("Strobe")
+        assert window.name_var.get() == source.name
+        assert window.add() is None and "already exists" in errors[0]
+
+        window.name_var.set("Horn Strobe")
+        fam = window.add()
+        assert gui.catalog.get_family("Horn Strobe") is fam
+        assert (fam.client, fam.category, fam.description) == ("IPS", "Detail Item", "Strobe")
+        assert [p.name for p in fam.custom_params] == [p.name for p in source.custom_params]
+        assert "Horn Strobe" in set(gui.families_df["name"])
+    finally:
+        root.destroy()
+
+
 def test_family_renames_skip_blank_and_clashing_names():
     gui = naming_gui()
     first, second, blank = gui.catalog.families[:3]

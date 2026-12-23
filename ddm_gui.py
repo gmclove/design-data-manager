@@ -1026,7 +1026,9 @@ class DDMGUI(
             ttk.Button(bar, text="Column Widths From Revit...", command=lambda: self.open_sync_from_revit("widths")).pack(
                 side="right", padx=(0, 6))
         elif table_name == "families":
-            ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(side="right")
+            ttk.Button(bar, text="Add Family...", command=self._open_add_family_window).pack(side="right")
+            ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(
+                side="right", padx=(0, 6))
             ttk.Button(bar, text="Remove Parameters From Family...",
                        command=self._remove_params_from_selected_family).pack(side="right", padx=(0, 6))
         elif table_name == "sections":
@@ -2874,6 +2876,124 @@ class DDMGUI(
         if messagebox.askyesno("Delete Families", message, icon=messagebox.WARNING, default=messagebox.NO,
                                parent=getattr(self, "root", None)):
             self._delete_families(names)
+
+    # The Add Family window's fields, in order: (attribute, label).
+    _add_family_fields = (
+        ("category", "Revit Category"), ("client", "Client"), ("country", "Country"),
+        ("category_1", "Category 1"), ("category_2", "Category 2"), ("description", "Description"),
+    )
+
+    def _open_add_family_window(self):
+        """Add Family... (user, 2026-12-23): a new family in the database.
+
+        Its name is built from the fields with the Family Name Builder's format until it's typed over.
+        Parameters can be copied from another family; otherwise it starts with none.
+        """
+        window = tk.Toplevel(self.root)
+        window.title("Add Family")
+        owned(window, self.root)
+        grab(window)
+        window.geometry("560x420")
+        ttk.Label(window, text="Add Family", style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 6))
+
+        fields = ttk.Frame(window)
+        fields.pack(fill="x", padx=12)
+        fields.columnconfigure(1, weight=1)
+        variables = {}
+        boxes = {}
+        for row, (attribute, label) in enumerate(self._add_family_fields):
+            ttk.Label(fields, text=f"{label}:").grid(row=row, column=0, sticky="w", pady=3)
+            variables[attribute] = tk.StringVar(window)
+            if attribute == "description":
+                box = ttk.Entry(fields, textvariable=variables[attribute])
+            else:
+                box = SearchableCombobox(fields, textvariable=variables[attribute],
+                                         values=[""] + list(self._dropdown_values(attribute)), state="readonly")
+            box.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=3)
+            boxes[attribute] = box
+
+        family_names = [fam.name for fam in self.catalog.families]
+        copy_row = len(self._add_family_fields)
+        ttk.Label(fields, text="Parameters From:").grid(row=copy_row, column=0, sticky="w", pady=3)
+        copy_var = tk.StringVar(window)
+        SearchableCombobox(fields, textvariable=copy_var, values=[""] + family_names, state="readonly").grid(
+            row=copy_row, column=1, sticky="ew", padx=(8, 0), pady=3)
+        ttk.Label(fields, text="Optional: the new family gets that family's parameters.", foreground="#6b7280").grid(
+            row=copy_row + 1, column=1, sticky="w", padx=(8, 0))
+
+        name_box = ttk.Frame(window)
+        name_box.pack(fill="x", padx=12, pady=(12, 2))
+        ttk.Label(name_box, text="Name:", style="Section.TLabel").pack(side="left")
+        name_var = tk.StringVar(window)
+        ttk.Entry(name_box, textvariable=name_var, font=("Segoe UI", 11)).pack(
+            side="left", fill="x", expand=True, padx=(8, 0))
+        ttk.Label(window, text="Built from the fields above with the Family Name Builder's format. Type to use "
+                               "another name.", foreground="#6b7280", wraplength=530, justify="left").pack(
+            anchor="w", padx=12)
+
+        built = {"name": ""}
+
+        def values():
+            return {attribute: cell_text(variables[attribute].get()) or None for attribute, _ in self._add_family_fields}
+
+        def refresh_name(*_args):
+            for kind in CODE_KINDS:
+                if variables[kind].get() == ADD_NEW:
+                    added = self._ask_new_code_entry(kind, parent=window)
+                    choices = [""] + list(self._dropdown_values(kind))
+                    boxes[kind].configure(values=choices)
+                    boxes[kind]._all = choices
+                    variables[kind].set(added or "")
+                    return
+            terms = values()
+            terms.update({f"{kind}_code": self.catalog.code(kind, terms[kind]) for kind in CODED_KINDS})
+            new_built = self.catalog.build_family_name(SimpleNamespace(**terms))
+            # The name follows the fields until it's typed over.
+            if name_var.get() == built["name"]:
+                name_var.set(new_built)
+            built["name"] = new_built
+
+        for variable in variables.values():
+            variable.trace_add("write", refresh_name)
+
+        def add():
+            name = cell_text(name_var.get())
+            if not name:
+                messagebox.showerror("Name Needed", "Give the family a name.", parent=window)
+                return None
+            source = self.catalog.get_family(copy_var.get()) if copy_var.get() else None
+            param_names = [param.name for param in source.custom_params] if source is not None else []
+            try:
+                fam = self.catalog.add_family(name, param_names, **values())
+            except ValueError as exc:
+                messagebox.showerror("Can't Add Family", str(exc), parent=window)
+                return None
+            window.destroy()
+            self._show_new_family(fam, source)
+            return fam
+
+        buttons = ttk.Frame(window)
+        buttons.pack(fill="x", side="bottom", padx=12, pady=10)
+        ttk.Button(buttons, text="Add Family", command=add, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right", padx=(0, 6))
+        window.bind("<Escape>", lambda _event: window.destroy())
+        boxes["category"].focus_set()
+        # For tests.
+        window.variables, window.copy_var, window.name_var, window.add = variables, copy_var, name_var, add
+        return window
+
+    def _show_new_family(self, fam, source=None):
+        """Bring a just-added family into view: it could be hidden by the search."""
+        search_var = getattr(self, "_search_vars", {}).get("families")
+        if search_var is not None:
+            search_var.set("")
+        self.validate_all()
+        copied = f", with {len(fam.custom_params)} parameter(s) from '{source.name}'" if source is not None else ""
+        self._append_message(f"Added family '{fam.name}'{copied}. Add it to schedules in the Schedule Builder.")
+        row_id = str(self.catalog.families.index(fam))
+        if self.family_tree is not None and self.family_tree.exists(row_id):
+            self.family_tree.selection_set(row_id)
+            self.family_tree.see(row_id)
 
     def _delete_families(self, names):
         for name in names:

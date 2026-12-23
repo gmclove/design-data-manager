@@ -814,6 +814,10 @@ The Formula Builder:
   question lists the families, schedules, sections and combined parameters that lose them, and the
   formulas that use them (which then show an error). Revit keeps the shared parameter where it's
   already loaded.
+- **Families tab, Add Family...:** adds a family to the database. Pick its Revit Category, Client,
+  Country, Category 1 and 2 (or Add New...) and type a Description; the Name is built from them with
+  the Family Name Builder's format until you type over it. **Parameters From** (optional) gives it
+  another family's parameters. Then add it to schedules in the Schedule Builder.
 - **Families tab, Delete Families...:** deletes the selected families and takes them off their
   schedules. **Remove Parameters From Family...** picks parameters to take out of the selected
   family; they stay in the database, and the family's Default Values for them go.
