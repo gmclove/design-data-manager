@@ -2,6 +2,15 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Nested sections shown like the group levels
+- User: a graphic display of nested sections in the Schedule Builder and the section window, similar to the
+  group levels. `OverrideTable` draws one Section row per level (`section_bands[*]["level"]`, `section_levels`,
+  labelled Section Level N like Group Level N); headers take the innermost section's tint; band names stay in
+  view while scrolling (`_place_section_names`). Bands come from `_nested_section_bands` in both windows: in the
+  Builder each section a schedule uses with the ones inside it; in the section window the section itself on top.
+  Inner bands' menus can't stop or remove the section (the schedule links to the outermost only).
+- Merged `complete-sections` into dev and pushed (471c372).
+
 ## 2026-12-23: A section comes whole (branch `complete-sections`)
 - User: connect sections to schedules as a complete block with all parameters; schedules hide or show them.
 - A schedule always has every column of each section it uses (`Schedule._complete_section_block`,

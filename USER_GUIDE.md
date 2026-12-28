@@ -693,8 +693,13 @@ add a parameter to the Revit project.
 - **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column. **Remove
   Parameter** on a section's column asks: **Hide in This Schedule**, or **Remove From Section**, which takes it
   off every schedule using the section.
-  - **Section row:** above the header groups, a coloured band over each section's columns names it, and the
-    column headers under it are tinted the same colour. Columns of the schedule's own stay white. Hover over
+  - **Section rows:** above the header groups, a coloured band over each section's columns names it, and the
+    column headers under it are tinted the same colour. Sections inside a section sit on the rows below it, one
+    row per level, like the Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
+    top, `Electrical Data` under its columns. A header takes the innermost section's colour, and a band's name
+    stays in view while you scroll. The section window shows the same rows: the section itself on top, the
+    sections inside it below. Clicking a band selects its columns; only the top band (the section the schedule
+    uses) can be stopped or removed from the schedule. Columns of the schedule's own stay white. Hover over
     a band to see the section's caption, the sections inside it and how many of its columns are hidden here.
   - **Click a band** to select the whole section. **Right-click** it for **Open Section...**, **Show All
     Columns Here**, **Hide All Its Columns Here**, **Stop Using Section (Keep Columns)...** (the columns stay as

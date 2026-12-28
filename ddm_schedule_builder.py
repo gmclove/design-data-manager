@@ -840,26 +840,58 @@ class ScheduleBuilderWindows:
 
     # --- sections shown in the Schedule Builder (user, 2026-12-23) -----------------
 
+    def _section_colour(self, section):
+        """A section keeps its colour wherever it moves or shows: picked by its place in the database's list."""
+        return next((index for index, item in enumerate(self.catalog.sections) if item.guid == section.guid), 0)
+
+    def _nested_section_bands(self, section, present, level=0, hidden=(), top=True, name=None, members=None):
+        """Bands for ``section`` and, a level down each, the sections inside it (user, 2026-12-28: nested
+        sections shown like the group levels). ``present``: the columns the table has. ``members`` stands in
+        for the section's own (an unsaved draft in the section window); ``name`` for its name."""
+        names = [item for item in (section.parameter_names if members is None else self._members_names(members))
+                 if item in present]
+        if not names:
+            return []
+        inner = [self.catalog.get_section_by_guid(member["section"])
+                 for member in (section.members if members is None else members) if isinstance(member, dict)]
+        inner = [item for item in inner if item is not None]
+        title = name or section.name
+        lines = [f"Section: {title} ({len(names)} columns)"]
+        if level:
+            lines.append(f"Inside the section above it (level {level + 1}).")
+        if section.caption and members is None:
+            lines.append(f"Caption: {section.caption}")
+        if inner:
+            lines.append("Includes: " + ", ".join(item.name for item in inner))
+        if hidden is not None:
+            shown_hidden = [item for item in names if item in hidden]
+            if shown_hidden:
+                lines.append(f"Hidden here: {len(shown_hidden)} of {len(names)}")
+        lines.append("Click to select it; right-click for more." if top else "Click to select its columns.")
+        bands = [{"name": title, "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid,
+                  "colour": self._section_colour(section), "level": level, "top": top}]
+        for item in inner:
+            bands += self._nested_section_bands(item, present, level + 1, hidden, top=False)
+        return bands
+
+    def _members_names(self, members):
+        names = []
+        for member in members:
+            if isinstance(member, dict):
+                inner = self.catalog.get_section_by_guid(member["section"])
+                names += inner.parameter_names if inner is not None else []
+            else:
+                names.append(member)
+        return names
+
     def _schedule_section_bands(self, schedule):
-        """The Schedule Builder's Section row: one band per section the schedule uses, over its columns.
-        Hovering names the sections inside it and the columns this schedule leaves out."""
+        """The Schedule Builder's Section rows: one band per section the schedule uses, over its columns, and
+        the sections inside each on the rows below. Hovering names a section's caption, the sections inside it
+        and how many of its columns are hidden here."""
+        present = {param.name for param in schedule.params}
         bands = []
-        for section, names in schedule.section_blocks():
-            use = schedule._section_use(section.guid)
-            inside = [inner.name for inner in self.catalog.sections if inner.guid in section.included_guids()]
-            lines = [f"Section: {section.name} ({len(names)} columns)"]
-            if section.caption:
-                lines.append(f"Caption: {section.caption}")
-            if inside:
-                lines.append("Includes: " + ", ".join(inside))
-            hidden = [name for name in names if name in schedule.hidden_field_names]
-            lines.append(f"Hidden here: {len(hidden)} of {len(names)}")
-            lines.append("Click to select it; right-click for more.")
-            # A section keeps its colour wherever it moves: picked by its place in the database's list.
-            colour = next(index for index, item in enumerate(self.catalog.sections) if item.guid == section.guid)
-            bands.append({"name": section.name + (f"  (+{len(inside)} inside)" if inside else ""),
-                          "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid,
-                          "colour": colour})
+        for section, _names in schedule.section_blocks():
+            bands += self._nested_section_bands(section, present, hidden=schedule.hidden_field_names)
         return bands
 
     def _section_band_menu(self, form, schedule, band, x_root, y_root, refresh, reopen):
@@ -892,12 +924,14 @@ class ScheduleBuilderWindows:
             self.validate_all()
             refresh()
 
+        linked = band.get("top", True)
         menu = context_menu(form, [
             (f"Open Section '{section.name}'...", open_section),
             (f"Show All {len(names)} Columns Here", (lambda: set_hidden(False)) if hidden else None),
             ("Hide All Its Columns Here", (lambda: set_hidden(True)) if len(hidden) < len(names) else None),
-            ("Stop Using Section (Keep Columns)...", lambda: stop_using(False)),
-            ("Remove Section From Schedule...", lambda: stop_using(True)),
+            # The schedule links to the outermost section only: change a section inside it there.
+            ("Stop Using Section (Keep Columns)...", (lambda: stop_using(False)) if linked else None),
+            ("Remove Section From Schedule...", (lambda: stop_using(True)) if linked else None),
         ])
         form.section_menu = menu  # for tests
         menu.tk_popup(x_root, y_root)

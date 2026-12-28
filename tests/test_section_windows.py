@@ -732,6 +732,35 @@ def test_section_bands_show_each_section_over_its_columns(app):
 	assert table.get_selected_parameter_names() == band['parameter_names']
 
 
+def test_nested_sections_show_one_row_per_level_in_the_builder_and_the_section_window(app):
+	"""User, 2026-12-28: sections inside sections, shown like the Group Level rows."""
+	electrical = app.catalog.add_section('Electrical', ['Volts', 'Phase'], caption='ELEC DATA')
+	motor = app.catalog.add_section('Motor', ['Hertz', {'section': electrical.guid}])
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(motor)
+	popup, table = open_builder_table(app, 'Fan')
+	bands = {band['name']: band for band in table.section_bands}
+	assert (bands['Motor']['level'], bands['Electrical']['level']) == (0, 1)
+	assert bands['Motor']['top'] and not bands['Electrical']['top']
+	assert bands['Electrical']['parameter_names'] == ['Volts', 'Phase']
+	assert table.section_levels == 2 and table.section_row_height == 2 * table.section_lane_height
+	# The header takes the innermost section's tint; a click on the lower row picks the inner section.
+	index = table.parameter_names.index('Volts')
+	assert table.section_of_index(index)[3]['name'] == 'Electrical'
+	assert table.section_of_index(index, 0)[3]['name'] == 'Motor'
+
+	window = app.open_section_window(motor)
+	app.root.update()
+	from ddm_override_table import OverrideTable
+	stack, found = [window], None
+	while stack and found is None:
+		widget = stack.pop()
+		found = widget if isinstance(widget, OverrideTable) else None
+		stack.extend(widget.winfo_children())
+	assert [(band['name'], band['level']) for band in found.section_bands] == [('Motor', 0), ('Electrical', 1)]
+	window.destroy()
+
+
 def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):
 	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
 	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')

@@ -1,6 +1,7 @@
 """The Schedule Sections tab's windows: define a section, pick its schedules and preview what changes."""
 import copy
 import tkinter as tk
+from types import SimpleNamespace
 from tkinter import messagebox, ttk
 
 import pandas as pd
@@ -482,6 +483,11 @@ class SectionWindows:
                 on_hidden_toggle=toggle_hidden_column,
                 grid_column_widths=[column_width(name) for name in names],
                 header_label="Section",
+                # This section over all its columns, and the sections inside it on the rows below (user, 2026-12-28).
+                section_bands=self._nested_section_bands(
+                    SimpleNamespace(guid=section.guid if section else "draft", caption=None),
+                    set(names), hidden=None, top=False, name=name_var.get().strip() or "This Section",
+                    members=list(members)),
             )
             table.selected_indices = {index for index, name in enumerate(names) if name in set(selection)}
             table._draw_grid()
