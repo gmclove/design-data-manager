@@ -403,21 +403,26 @@ namespace DesignDataManager.Revit
             switch (dialog.Show())
             {
                 case TaskDialogResult.CommandLink1:
+                {
                     string summary = "";
                     if (chosen.Count > 0)
                     {
-                        using var group = new TransactionGroup(doc, "Sync with Revit");
-                        group.Start();
-                        summary = routine.ApplySaved(doc, chosen);
-                        group.Assimilate();
+                        using (var group = new TransactionGroup(doc, "Sync with Revit"))
+                        {
+                            group.Start();
+                            summary = routine.ApplySaved(doc, chosen);
+                            group.Assimilate();
+                        }
                     }
+                    // Families after the schedules, outside any transaction: each is edited and loaded back on its own.
                     if (familyRequests.Count > 0)
                     {
                         summary = (summary.Length > 0 ? summary + "\n\n" : "") + UpdateFamilies(doc, familyRequests);
                     }
                     TryDelete(path);
-                    TaskDialog.Show(Title, summary);
+                    TaskDialog.Show(Title, summary.Length > 0 ? summary : "Nothing needed updating.");
                     break;
+                }
                 case TaskDialogResult.CommandLink2:
                     TryDelete(path);
                     break;
@@ -435,7 +440,16 @@ namespace DesignDataManager.Revit
         private static string UpdateFamilies(Document doc, Dictionary<string, HashSet<string>> requests)
         {
             string? dataPath = AddinSettings.ScheduleDataPath();
-            DdmFamilyData? data = dataPath == null ? null : DdmFamilyData.Load(dataPath);
+            DdmFamilyData? data;
+            try
+            {
+                data = dataPath == null ? null : DdmFamilyData.Load(dataPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is KeyNotFoundException || ex is InvalidOperationException)
+            {
+                return "Families weren't updated: the database's family data couldn't be read (" + ex.Message + ").";
+            }
             if (data == null)
             {
                 return "Families weren't updated: the database's family data isn't there. Save in the Design Data Manager first.";
@@ -580,12 +594,17 @@ namespace DesignDataManager.Revit
                 {
                     root = JsonNode.Parse(File.ReadAllText(output)) as JsonObject;
                 }
+                if (root != null && (root["project"]?.GetValue<string>() != doc.Title || root["families"] is not JsonObject))
+                {
+                    root = null;  // for another project: start again
+                }
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is InvalidOperationException || ex is FormatException)
             {
                 root = null;
             }
-            if (root == null || root["project"]?.GetValue<string>() != doc.Title || root["families"] is not JsonObject)
+            if (root == null)
             {
                 root = new JsonObject { ["version"] = 1, ["project"] = doc.Title, ["families"] = new JsonObject() };
             }
@@ -672,6 +691,7 @@ namespace DesignDataManager.Revit
         {
             _settle?.Dispose();
             _dataWatcher?.Dispose();
+            _readWatcher?.Dispose();
             _settingsWatcher?.Dispose();
         }
     }

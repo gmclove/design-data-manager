@@ -133,7 +133,9 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
 - [x] Remove parameters, families and schedules from the GUI (Delete buttons on the main tabs, 2026-11-09).
 - [ ] Add families from the GUI (schedules: Duplicate Schedule...).
 - [ ] Family sync (branch `family-sync`, 2026-12-14): build the add-in on Windows and test Apply in a copy of a
-      project. Future (user): move placed instances from "Name - OLD date" to the new family automatically,
+      project. One family at a time from Sync with Revit's Families tab (branch `family-sync-tab`, 2026-12-28):
+      build, then in a copy of a project try Read From Revit, Keep Revit's on a row, and Save and Update Revit
+      (in place). Later: family database ID so families follow renames; last sync per family. Future (user): move placed instances from "Name - OLD date" to the new family automatically,
       and swap parameters whose GUID changed, copying their values.
 - [x] Override Formula and Group Under (family and parameter level) in the override tables.
 - [x] Team database on a new machine (user, 2026-11-20): **Database Location...** (bottom bar) sets `database_folder`

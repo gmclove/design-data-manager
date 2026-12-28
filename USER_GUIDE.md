@@ -264,6 +264,34 @@ stays as it was. Building the imported schedule makes its own three schedules; i
 same name as the old Revit schedule but a different category, the build leaves the old one alone and says
 so, so rename or delete the old one once the new one is right.
 
+### Families tab (one family at a time)
+
+Sync with Revit has two tabs: **Schedules** (Changes, New Schedules and Column Widths, as above) and
+**Families** (2026-12-28). Families sync one at a time, both ways:
+
+1. Pick a family on the left (Search narrows the list) and click **Read From Revit**. With Revit open and the
+   add-in loaded, Revit opens that family in the background in the active project, reads its parameters and
+   closes it unchanged. The tab picks up the answer within a few seconds; **Read From Revit** shows when.
+   A family the project doesn't have says **Not in the project**.
+2. The right side lists how Revit's family differs from the database's: parameters **Not in Revit's Family**
+   or **Only in Revit's Family**, and **Instance or Type**, **Group Under**, **Formula** and **Value**
+   differences. Values are compared as Revit shows them, units included.
+3. Choose each row (nothing is chosen for you): **Keep DDM's**, **Keep Revit's** or **Leave** (or
+   double-click to cycle; **Select All** first to choose them all).
+   - **Revit's** goes into the database as the family's own setting (its Family Default Value, Formula,
+     Group Under or Instance or Type). A parameter only in Revit is added to the database's family, if the
+     database has that parameter; one missing in Revit is taken out of the database's family.
+   - **DDM's** updates Revit's family to the database. A parameter only in Revit is removed from it.
+   - **Leave**: once any row is DDM's the family is updated to the database as a whole, so a left row takes
+     the database's value too, except a parameter only in Revit, which stays.
+4. **Apply** takes Revit's rows into the database. With any DDM's row it's **Save and Update Revit**: it also
+   saves and asks Revit to update the family. Revit asks first (**Update**, **Discard**, or Close to ask
+   later), then edits the family and loads it back over itself, so placed instances stay. It reads the family
+   again afterwards, so the tab shows the result.
+
+The older **Replace Families...** choice after a save (rename the old family "OLD" and load a clean copy) is
+still there, for every changed family at once.
+
 ## Revit Add-in
 
 The add-in puts a **Design Data** tab on Revit's ribbon, so schedules are built without a macro

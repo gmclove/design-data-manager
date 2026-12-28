@@ -2,6 +2,25 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Families tab in Sync with Revit (branch `family-sync-tab`)
+- User: tabs for schedules and families; sync a single family at a time. George's choices (as recommended): DDM
+  asks Revit for one family and Revit reads it; Revit updates that family in place, keeping instances; Keep
+  Revit's writes the family's settings into DDM as the family's own overrides.
+- Sync with Revit has **Schedules** (Changes, New Schedules, Column Widths) and **Families** tabs
+  (`ddm_sync_window`, `ddm_family_sync.FamilySyncWindows`).
+- Python (`family_sync.py`): `family_differences` compares Revit's read family with `family_parameter_data`'s
+  entry (by GUID when shared, else name): missing / only in Revit / Instance or Type / Group Under / Formula /
+  Value. `take_revit` applies Revit's rows as family overrides (or adds/removes the parameter);
+  `update_request` gives the apply request's families with the Revit-only parameters to remove.
+  `write_read_request` writes `<database>.family-read.json`; the add-in answers in
+  `<database>.revit-families.json`. `sync_choices.write_apply_request` takes `families` and adds to a request
+  still waiting for the same project.
+- Add-in: `SyncWatcher` watches the read request (`ReadFamilies` → `FamilySync.Read`, merged into the families
+  file per project). `AskAboutRequest` also lists the request's families; Update runs `UpdateFamilies` →
+  `FamilySync.UpdateInPlace` (EditFamily, `Update` removing only the chosen extras, `LoadFamily` over itself with
+  parameter values, record, read again). `AddinSettings.FamilyReadRequestPath` / `RevitFamiliesPath`.
+- Not compiled or run in Revit yet.
+
 ## 2026-12-28: Add Parameter window scrolls; buttons always in view
 - User: the window's fixed size no longer fit its contents. The Add Parameter / Copy Parameter / rename window
   (`_open_param_name_builder`) now keeps its buttons pinned at the bottom and scrolls everything else
