@@ -1765,13 +1765,19 @@ class DDMGUI(
         window.title("Parameter Name Builder")
         owned(window, self.root)
         grab(window)
-        window.geometry("720x590" if param is None else "720x400")
+        window.geometry("740x640" if param is None else "740x420")
+        # The buttons stay at the bottom, always in view; everything else scrolls (user, 2026-12-28: the window's
+        # contents had outgrown it).
+        buttons = ttk.Frame(window)
+        buttons.pack(fill="x", side="bottom", padx=12, pady=10)
+        ttk.Separator(window, orient="horizontal").pack(fill="x", side="bottom")
+        body = self._scrolling_body(window)
 
         heading = (f"Copy of Parameter: {copy_from.name}" if copy_from is not None
                    else "New Parameter" if param is None else f"Parameter: {param.name}")
-        ttk.Label(window, text=heading, style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 2))
+        ttk.Label(body, text=heading, style="Section.TLabel").pack(anchor="w", padx=12, pady=(10, 2))
         ttk.Label(
-            window,
+            body,
             text="Each used term adds Prefix + Value + Suffix. A blank value is left out with its prefix and "
                  "suffix, and the first term in the name has no prefix. The order, prefixes and suffixes are "
                  "shared by every parameter.",
@@ -1806,7 +1812,7 @@ class DDMGUI(
                 return SearchableCombobox(parent, textvariable=term_vars[term], values=self.catalog.param_term_values(term))
             return ttk.Entry(parent, textvariable=term_vars[term])
 
-        terms_frame = ttk.Frame(window)
+        terms_frame = ttk.Frame(body)
         terms_frame.pack(fill="x", padx=12)
         move = self._build_name_terms_table(
             terms_frame, parts, labels, "Value (This Parameter)", value_field, rebuild_name,
@@ -1823,13 +1829,25 @@ class DDMGUI(
         name_var.trace_add("write", check_length)
         check_length()
 
-        name_box = ttk.Frame(window)
+        name_box = ttk.Frame(body)
         name_box.pack(fill="x", padx=12, pady=(12, 4))
         ttk.Label(name_box, text="New Name:", style="Section.TLabel").pack(side="left")
         ttk.Entry(name_box, textvariable=name_var, font=("Segoe UI", 11)).pack(side="left", fill="x", expand=True, padx=(8, 0))
-        ttk.Label(window, text="Edit the New Name before renaming to use something else for this parameter.",
-                  foreground="#6b7280").pack(anchor="w", padx=12)
-        ttk.Label(window, textvariable=long_name, foreground="#b45309").pack(anchor="w", padx=12)
+        edit_note = ttk.Label(body, text="Edit the New Name before renaming to use something else for this parameter.",
+                              foreground="#6b7280")
+        edit_note.pack(anchor="w", padx=12)
+        # Shown only while the name is too long: an empty line here left a gap (user, 2026-12-28).
+        long_label = ttk.Label(body, textvariable=long_name, foreground="#b45309")
+
+        def show_long(*_args):
+            if long_name.get():
+                if not long_label.winfo_ismapped():
+                    long_label.pack(anchor="w", padx=12, after=edit_note)
+            else:
+                long_label.pack_forget()
+
+        long_name.trace_add("write", show_long)
+        show_long()
         if param is not None:
             note = None
             if not param.has_name_terms:
@@ -1839,13 +1857,13 @@ class DDMGUI(
             elif first_name != param.name:
                 note = "The Format Builds A Different Name; Renaming Asks About The GUID."
             if note:
-                ttk.Label(window, text=note, foreground="#6b7280").pack(anchor="w", padx=12)
+                ttk.Label(body, text=note, foreground="#6b7280").pack(anchor="w", padx=12)
 
         new_fields = {}
         if param is None:
-            self._build_new_param_defaults(window, new_fields, name_var, copy_from)
+            self._build_new_param_defaults(body, new_fields, name_var, copy_from)
             if copy_from is not None:
-                ttk.Label(window, text="Change a term or the New Name: the copy needs a name of its own.",
+                ttk.Label(body, text="Change a term or the New Name: the copy needs a name of its own.",
                           foreground="#6b7280").pack(anchor="w", padx=12)
 
         def save():
@@ -1872,8 +1890,6 @@ class DDMGUI(
                 self._append_message(f"Renamed parameter '{old_name}' to '{new_name}'.")
             window.destroy()
 
-        buttons = ttk.Frame(window)
-        buttons.pack(fill="x", side="bottom", padx=12, pady=10)
         ttk.Button(buttons, text="Add Parameter" if param is None else "Rename This Parameter", command=save,
                    style="Action.TButton").pack(side="right")
         ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="left")
@@ -1881,7 +1897,37 @@ class DDMGUI(
         window.parts, window.move = parts, move
         window.term_vars, window.name_var, window.long_name, window.new_fields = term_vars, name_var, long_name, new_fields
         window.save = save
+        window.body, window.buttons = body, buttons
         return window
+
+    @staticmethod
+    def _scrolling_body(window):
+        """A frame filling the rest of ``window`` that scrolls up and down when its contents don't fit."""
+        holder = ttk.Frame(window)
+        holder.pack(fill="both", expand=True)
+        canvas = tk.Canvas(holder, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        body = ttk.Frame(canvas)
+        body_id = canvas.create_window((0, 0), window=body, anchor="nw")
+
+        def fit(_event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            # The scroll bar shows only when there's more than fits.
+            if body.winfo_reqheight() > canvas.winfo_height() > 1:
+                if not scrollbar.winfo_ismapped():
+                    scrollbar.pack(side="right", fill="y", before=canvas)
+            elif scrollbar.winfo_ismapped():
+                scrollbar.pack_forget()
+                canvas.yview_moveto(0)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.bind("<Configure>", lambda event: (canvas.itemconfigure(body_id, width=event.width), fit()))
+        body.bind("<Configure>", fit)
+        # The app-wide mouse-wheel handler scrolls it when the pointer is over it (ddm_clipboard).
+        canvas._ddm_scrollable = True
+        body.canvas = canvas
+        return body
 
     def _build_new_param_defaults(self, window, new_fields, name_var, source=None):
         """The Add Parameter window's defaults (user, 2026-12-14): every Parameters tab default, so a
@@ -1926,7 +1972,7 @@ class DDMGUI(
         def build_formula():
             self.open_formula_builder(
                 widgets["formula"].get(), set_formula, param_name=cell_text(name_var.get()) or None,
-                context="Parameter Default Formula for the new parameter.", parent=window,
+                context="Parameter Default Formula for the new parameter.", parent=window.winfo_toplevel(),
             )
 
         ttk.Button(details, text="Formula Builder...", command=build_formula).grid(
@@ -1962,7 +2008,7 @@ class DDMGUI(
                 new_fields["unit_format"]["options"] = options
                 show_format()
 
-            self._open_unit_format_editor(window, draft, draft.unit_format, "Parameter Unit Format", save)
+            self._open_unit_format_editor(window.winfo_toplevel(), draft, draft.unit_format, "Parameter Unit Format", save)
 
         format_button.configure(command=edit_format)
         if source is not None:
