@@ -118,7 +118,7 @@ class OverrideTable(tk.Canvas):
 
     Columns are parameters. Two label columns on the left name each section
     (Schedule, Parameter, a family) and each row. With ``show_header`` the top
-    rows are the schedule's header groups (Group Level N ... 1) and column headers.
+    rows are the schedule's header groups (Header Group Level N ... 1) and column headers.
     With ``hidden_names`` (a set) a Hidden Column row of checkboxes follows the
     column headers; clicking one calls ``on_hidden_toggle(parameter_name)``.
     With ``width_cells`` (one cell per column) a Column Width row follows that;
@@ -138,7 +138,7 @@ class OverrideTable(tk.Canvas):
     With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?, "colour"?, "level"?}]``) Section rows above
     the header groups show each schedule section over its columns, in its own colour, and tint their headers
     (user, 2026-12-23). ``level`` 0 is the outermost section; sections inside it sit on the rows below, one row
-    per level, as the Group Level rows do (user, 2026-12-28). Headers take the innermost section's tint. Clicking a band selects its columns and calls ``on_section_click(band)``;
+    per level, as the Header Group Level rows do (user, 2026-12-28). Headers take the innermost section's tint. Clicking a band selects its columns and calls ``on_section_click(band)``;
     right-clicking one calls ``on_section_menu(band, x_root, y_root)``. Hovering shows ``tooltip``.
 
     A section's first row with ``"family_action": text`` gets a button with that text under
@@ -339,7 +339,7 @@ class OverrideTable(tk.Canvas):
         self._draw_grid()
 
     def _layout_groups(self, groups):
-        """Which lane (Group Level row) each header group sits in (no drawing)."""
+        """Which lane (Header Group Level row) each header group sits in (no drawing)."""
         self.groups = [dict(group) for group in groups]
         parameter_indices = {name: index for index, name in enumerate(self.parameter_names)}
         candidates = []
@@ -944,7 +944,7 @@ class OverrideTable(tk.Canvas):
         for lane in range(lane_count):
             top = self.section_row_height + lane * self.group_row_height
             self._label_cell(self.section_width, top, self.label_width, self.group_row_height,
-                             f"Group Level {lane_count - lane}")
+                             f"Header Group Level {lane_count - lane}")
             for index in range(len(self.parameter_names)):
                 left = self.column_offsets[index]
                 self.create_rectangle(
@@ -989,7 +989,7 @@ class OverrideTable(tk.Canvas):
 
     def _draw_section_row(self):
         """The Section rows: a coloured band over each section's columns, named; sections inside another
-        on the rows below it, one per level (labelled like the Group Level rows: the top row is the highest)."""
+        on the rows below it, one per level (labelled like the Header Group Level rows: the top row is the highest)."""
         self._section_names = []
         height = self.section_lane_height
         levels = self.section_levels

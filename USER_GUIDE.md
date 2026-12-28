@@ -655,7 +655,7 @@ add a parameter to the Revit project.
   hidden state when it links a section; the section's hidden columns are only the default for columns the
   schedule gains from it.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
-  like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
+  like the Schedule Builder: Header Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
   the most of its columns are listed first. Long text wraps and rows grow to fit, except formulas, as in
   every table window.
@@ -698,7 +698,7 @@ add a parameter to the Revit project.
   off every schedule using the section.
   - **Section rows:** above the header groups, a coloured band over each section's columns names it, and the
     column headers under it are tinted the same colour. Sections inside a section sit on the rows below it, one
-    row per level, like the Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
+    row per level, like the Header Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
     top, `Electrical Data` under its columns. A header takes the innermost section's colour, and a band's name
     stays in view while you scroll. The section window shows the same rows: the section itself on top, the
     sections inside it below. Clicking a band selects its columns; only the top band (the section the schedule

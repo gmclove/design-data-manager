@@ -2,6 +2,10 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Header Group Level rows
+- User: the "Group Level N" row labels in the Schedule Builder and section window are now "Header Group Level N",
+  next to the "Section Level N" rows.
+
 ## 2026-12-28: Remove a parameter from a family in the Schedule Builder
 - User: a remove button in the Schedule Builder, not just Add Parameter to Family; option (a), all three:
   - each family's first row is **In This Family**: **Remove** where the family has the column's parameter, the

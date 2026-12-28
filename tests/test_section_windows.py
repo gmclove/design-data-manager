@@ -733,7 +733,7 @@ def test_section_bands_show_each_section_over_its_columns(app):
 
 
 def test_nested_sections_show_one_row_per_level_in_the_builder_and_the_section_window(app):
-	"""User, 2026-12-28: sections inside sections, shown like the Group Level rows."""
+	"""User, 2026-12-28: sections inside sections, shown like the Header Group Level rows."""
 	electrical = app.catalog.add_section('Electrical', ['Volts', 'Phase'], caption='ELEC DATA')
 	motor = app.catalog.add_section('Motor', ['Hertz', {'section': electrical.guid}])
 	fan = app.catalog.get_schedule('Fan')
