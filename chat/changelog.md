@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Duplicate buttons on the Families and Parameters tabs
+- User: a duplicate button on the Families and Parameters tabs. **Duplicate Family...** (`ask_duplicate_family`,
+  `Catalog.duplicate_family`, `family_copy_name`) copies the selected family right after it, with its overrides,
+  and optionally onto its schedules with their Schedule Default Values. On the Parameters tab the existing
+  **Copy Parameter...** (the Add Parameter window filled in from the selected one) is renamed **Duplicate
+  Parameter...**, matching Duplicate Schedule....
+
 ## 2026-12-28: Add Parameter window scrolls; buttons always in view
 - User: the window's fixed size no longer fit its contents. The Add Parameter / Copy Parameter / rename window
   (`_open_param_name_builder`) now keeps its buttons pinned at the bottom and scrolls everything else

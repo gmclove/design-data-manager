@@ -8,6 +8,7 @@ against their own contents only.
 """
 
 import contextlib
+import copy
 import difflib
 import getpass
 import json
@@ -3908,6 +3909,41 @@ class Catalog(object):
 			candidate = '{} Copy {}'.format(name, number)
 			number += 1
 		return candidate
+
+	def family_copy_name(self, name):
+		"""A free name for a copy of family ``name``: ``name Copy``, then ``name Copy 2``, ..."""
+		candidate = '{} Copy'.format(name)
+		number = 2
+		while self.get_family(candidate) is not None:
+			candidate = '{} Copy {}'.format(name, number)
+			number += 1
+		return candidate
+
+	def duplicate_family(self, name, new_name, on_schedules=False):
+		"""Copy family ``name`` as ``new_name``, right after it in the list, and return the copy (user,
+		2026-12-28). The copy has the family's codes, categories, description, Linker role, parameters and its
+		own overrides (Default Values, Formulas, Group Under, Instance or Type). With ``on_schedules`` it also
+		joins the schedules the family is on, with the same Schedule Default Values there."""
+		fam = self.get_family(name)
+		if fam is None:
+			raise ValueError('Family not found: {}'.format(name))
+		new_name = _clean_name(new_name, 'Family')
+		self._check_family_name_free(new_name)
+		params = [param if param.catalog is not None else copy.deepcopy(param) for param in fam.custom_params]
+		copied = Fam(
+			name=new_name, client=fam.client, country=fam.country, description=fam.description,
+			category=fam.category, params=params, overrides=copy.deepcopy(fam.overrides), catalog=self,
+			category_1=fam.category_1, category_2=fam.category_2, linker_role=fam.linker_role,
+		)
+		self.families.remove(copied)
+		self.families.insert(self.families.index(fam) + 1, copied)
+		if on_schedules:
+			for schedule in self.schedules:
+				if fam in schedule.fams:
+					schedule.add_family(copied)
+					if name in schedule.family_overrides:
+						schedule.family_overrides[new_name] = copy.deepcopy(schedule.family_overrides[name])
+		return copied
 
 	def duplicate_schedule(self, name, new_name):
 		"""Copy schedule ``name`` as ``new_name``, right after it in the list, and return the copy.

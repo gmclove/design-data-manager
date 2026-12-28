@@ -2172,6 +2172,49 @@ def test_family_parameters_column_and_window_add_and_remove_on_save(monkeypatch)
         root.destroy()
 
 
+def test_duplicate_family_copies_everything_and_can_join_its_schedules(monkeypatch):
+    """User, 2026-12-28: Duplicate Family... on the Families tab."""
+    gui = make_test_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    warnings = []
+    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warnings.append(title))
+    try:
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        name = fam.custom_params[0].name
+        fam.override_param(name, value="42")
+        gui.family_tree = _FakeTree()
+        assert gui._duplicate_selected_family() is None and warnings == ["Select a Family"]
+        gui.family_tree = None
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy"
+        copied = dialog.duplicate()
+        names = [f.name for f in gui.catalog.families]
+        assert names.index(copied.name) == names.index(fam.name) + 1, "right after the original"
+        assert [p.name for p in copied.custom_params] == [p.name for p in fam.custom_params]
+        assert (copied.client, copied.category, copied.description) == (fam.client, fam.category, fam.description)
+        assert copied.overrides[name]["value"] == "42"
+        copied.override_param(name, value="7")
+        assert fam.overrides[name]["value"] == "42", "its own copy of the overrides"
+        assert copied not in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy 2"
+        dialog.schedules_var.set(True)
+        second = dialog.duplicate()
+        assert second in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        dialog.name_var.set(fam.name)
+        assert dialog.duplicate() is None and warnings[-1] == "Cannot Duplicate Family"
+        dialog.destroy()
+    finally:
+        root.destroy()
+
+
 def test_family_renames_skip_blank_and_clashing_names():
     gui = naming_gui()
     first, second, blank = gui.catalog.families[:3]

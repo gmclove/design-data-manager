@@ -1035,9 +1035,9 @@ class DDMGUI(
         count.pack(side="left", padx=(12, 0))
         if table_name == "params":
             ttk.Button(bar, text="Add Parameter...", command=self._open_param_name_builder).pack(side="right")
-            # Copy Parameter...: the Add Parameter window, filled in from the selected parameter
+            # Duplicate Parameter... (was Copy Parameter..., renamed 2026-12-28): the Add Parameter window, filled in from the selected parameter
             # (user, 2026-12-14). Grayed out unless one parameter is selected.
-            self._copy_param_button = ttk.Button(bar, text="Copy Parameter...", command=self._copy_selected_param)
+            self._copy_param_button = ttk.Button(bar, text="Duplicate Parameter...", command=self._copy_selected_param)
             self._copy_param_button.pack(side="right", padx=(0, 6))
             self._copy_param_button.state(["disabled"])
             ttk.Button(bar, text="Delete Parameters...", command=self._delete_selected_params).pack(
@@ -1046,6 +1046,9 @@ class DDMGUI(
                 side="right", padx=(0, 6))
         elif table_name == "families":
             ttk.Button(bar, text="Add Family...", command=self._open_add_family_window).pack(side="right")
+            # Duplicate Family... (user, 2026-12-28), as Duplicate Schedule... does on the Schedules tab.
+            ttk.Button(bar, text="Duplicate Family...", command=self._duplicate_selected_family).pack(
+                side="right", padx=(0, 6))
             ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(
                 side="right", padx=(0, 6))
             ttk.Button(bar, text="Family Parameters...",
@@ -3054,14 +3057,75 @@ class DDMGUI(
         window.variables, window.copy_var, window.name_var, window.add = variables, copy_var, name_var, add
         return window
 
-    def _show_new_family(self, fam, source=None):
+    def _duplicate_selected_family(self):
+        """Duplicate Family...: copy the family selected on the Families tab."""
+        selection = self.family_tree.selection() if self.family_tree is not None else ()
+        if len(selection) != 1:
+            messagebox.showwarning(
+                "Select a Family", "Select one family on the Families tab to duplicate.",
+                parent=getattr(self, "root", None),
+            )
+            return None
+        return self.ask_duplicate_family(self.catalog.families[int(selection[0])].name)
+
+    def ask_duplicate_family(self, family_name: str):
+        """The Duplicate Family box: name the copy, and choose whether it joins the family's schedules."""
+        parent = getattr(self, "root", None)
+        dialog = tk.Toplevel(parent)
+        dialog.title("Duplicate Family")
+        if parent is not None:
+            owned(dialog, parent)
+        grab(dialog)
+        dialog.geometry("460x200")
+        fam = self.catalog.get_family(family_name)
+        schedules = [schedule.name for schedule in self.catalog.schedules if fam in schedule.fams]
+        ttk.Label(dialog, text=f"Copy of: {family_name}").pack(anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(dialog, text="It gets the family's codes, categories, parameters and its own Default Values, "
+                               "Formulas and Group Under.", wraplength=430, justify="left",
+                  foreground="#6b7280").pack(anchor="w", padx=10)
+        ttk.Label(dialog, text="New Family Name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(6, 4))
+        name_var = tk.StringVar(dialog, value=self.catalog.family_copy_name(family_name))
+        entry = ttk.Entry(dialog, textvariable=name_var)
+        entry.pack(fill="x", padx=10, pady=2)
+        entry.focus_set()
+        entry.select_range(0, "end")
+        schedules_var = tk.BooleanVar(dialog, value=False)
+        check = ttk.Checkbutton(dialog, variable=schedules_var,
+                                text=f"Also Add It to the Schedules This Family Is On ({len(schedules)})")
+        check.pack(anchor="w", padx=10, pady=(6, 0))
+        if not schedules:
+            check.state(["disabled"])
+
+        def duplicate():
+            try:
+                copied = self.catalog.duplicate_family(family_name, name_var.get(), on_schedules=schedules_var.get())
+            except ValueError as exc:
+                messagebox.showwarning("Cannot Duplicate Family", str(exc), parent=dialog)
+                return None
+            dialog.destroy()
+            on = (f", on its {len(schedules)} schedule(s)" if schedules_var.get() and schedules
+                  else ". Add it to schedules in the Schedule Builder")
+            self._show_new_family(copied, message=f"Duplicated family '{family_name}' as '{copied.name}'{on}.")
+            return copied
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", side="bottom", padx=10, pady=(4, 8))
+        ttk.Button(buttons, text="Duplicate", command=duplicate, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(0, 6))
+        entry.bind("<Return>", lambda _event: duplicate())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        # For tests.
+        dialog.name_var, dialog.schedules_var, dialog.duplicate = name_var, schedules_var, duplicate
+        return dialog
+
+    def _show_new_family(self, fam, source=None, message=None):
         """Bring a just-added family into view: it could be hidden by the search."""
         search_var = getattr(self, "_search_vars", {}).get("families")
         if search_var is not None:
             search_var.set("")
         self.validate_all()
         copied = f", with {len(fam.custom_params)} parameter(s) from '{source.name}'" if source is not None else ""
-        self._append_message(f"Added family '{fam.name}'{copied}. Add it to schedules in the Schedule Builder.")
+        self._append_message(message or f"Added family '{fam.name}'{copied}. Add it to schedules in the Schedule Builder.")
         row_id = str(self.catalog.families.index(fam))
         if self.family_tree is not None and self.family_tree.exists(row_id):
             self.family_tree.selection_set(row_id)

@@ -843,6 +843,10 @@ The Formula Builder:
   question lists the families, schedules, sections and combined parameters that lose them, and the
   formulas that use them (which then show an error). Revit keeps the shared parameter where it's
   already loaded.
+- **Families tab, Duplicate Family...:** copies the selected family. Name the copy (it starts as "Name Copy");
+  it gets the family's codes, categories, description, Linker role, parameters and its own Default Values,
+  Formulas, Group Under and Instance or Type, and goes right after the original. Tick **Also Add It to the
+  Schedules This Family Is On** to put it on those schedules too, with the same Schedule Default Values.
 - **Families tab, Add Family...:** adds a family to the database. Pick its Revit Category, Client,
   Country, Category 1 and 2 (or Add New...) and type a Description; the Name is built from them with
   the Family Name Builder's format until you type over it. **Parameters From** (optional) gives it
@@ -903,7 +907,7 @@ new one. Names over 30 characters get the workbook's long name warning.
   Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
   only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
   sets the value. A formula with a mistake is refused before the parameter is added.
-- **Copy Parameter...**, next to Add Parameter... on the Parameters tab, opens the same window filled in from
+- **Duplicate Parameter...** (called Copy Parameter... before 2026-12-28), next to Add Parameter... on the Parameters tab, opens the same window filled in from
   the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
   name of its own), adjust anything else, and click Add Parameter. The copy gets its own GUID. The button is
   grayed out unless exactly one parameter is selected.
