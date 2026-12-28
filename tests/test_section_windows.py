@@ -761,6 +761,23 @@ def test_nested_sections_show_one_row_per_level_in_the_builder_and_the_section_w
 	window.destroy()
 
 
+def test_create_new_in_the_builders_add_parameters_makes_a_parameter_and_adds_it(app, monkeypatch):
+	"""User, 2026-12-28: Create New... in the Schedule Builder's Add Parameters opens Add Parameter."""
+	monkeypatch.setattr(gui_module.messagebox, 'askyesnocancel', lambda *a, **k: True)
+	from types import SimpleNamespace
+	fan = app.catalog.get_schedule('Fan')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Tag'], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	picker = bar.add_parameters()
+	buttons = [w for w in picker.winfo_children()[-1].winfo_children() if w.winfo_class() == 'TButton']
+	assert 'Create New...' in [str(w.cget('text')) for w in buttons]
+	window = picker.create_new()
+	window.name_var.set('Brand_New_Thing')
+	window.save()
+	assert app.catalog.get_param('Brand_New_Thing') is not None
+	assert columns(app, 'Fan')[:2] == ['Tag', 'Brand_New_Thing'], 'added after the selected column'
+
+
 def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):
 	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
 	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')

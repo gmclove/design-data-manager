@@ -1743,14 +1743,15 @@ class DDMGUI(
             return None
         return self._open_param_name_builder(copy_from=self.catalog.params[int(selection[0])])
 
-    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None):
+    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None, on_added=None):
         """The Parameter Name Builder: build a parameter's name from its terms, as the Family Name Builder does.
 
         Each term can be used or not, and has a prefix and suffix; a blank term is left out with
         them, and the first term in a name has no prefix. The order, prefixes and suffixes are one
         format shared by every parameter, saved when a parameter is saved here. With ``row_index``
         it renames that parameter; without it, it adds a new one. A parameter without recorded
-        terms keeps its name until a term, the format or the New Name is changed.
+        terms keeps its name until a term, the format or the New Name is changed. ``on_added(param)`` runs
+        after a new parameter is added (the Schedule Builder's Create New...: it goes on the schedule too).
         """
         param = None
         if row_index is not None:
@@ -1854,6 +1855,8 @@ class DDMGUI(
                     added = self._add_param_from_builder(new_name, current_terms(), new_fields, parts)
                     window.destroy()
                     self._show_new_param(added)
+                    if on_added is not None:
+                        on_added(added)
                     return
                 old_name = param.name
                 self._rename_param(param, new_name)

@@ -706,10 +706,20 @@ class ScheduleBuilderWindows:
                 f"Added to the right of {after}." if after
                 else "Added at the right end (select a column first to add to its right)."
             )
-            return self._pick_names(
+
+            def create_new():
+                # Create New... (user, 2026-12-28): the Add Parameter window; the new parameter joins the schedule.
+                window = self._open_param_name_builder(on_added=lambda param: add([param.name]))
+                if window is not None:
+                    owned(window, bar.winfo_toplevel())
+                return window
+
+            picker = self._pick_names(
                 bar.winfo_toplevel(), f"Add Parameters to {schedule.name}", choices, add, hint,
-                disabled_names=columns,
+                disabled_names=columns, other_buttons=[("Create New...", create_new)],
             )
+            picker.create_new = create_new  # for tests
+            return picker
 
         def remove_parameters():
             names = selected("parameter")
