@@ -323,12 +323,32 @@ class SectionWindows:
             return self._edit_table_cell(table, build_rows, None, row_index, column_index,
                                          on_columns_changed=lambda _field: render_columns())
 
+        def replace_member(old_name, new_name):
+            """Put ``new_name`` in ``old_name``'s place in the draft: its place, hidden state, header and groups."""
+            members[members.index(old_name)] = new_name
+            if old_name in hidden:
+                hidden.discard(old_name)
+                hidden.add(new_name)
+            if old_name in headers:
+                headers[new_name] = headers.pop(old_name)
+            for group in own_groups:
+                group["parameter_names"] = [
+                    new_name if name == old_name else name for name in group["parameter_names"]]
+
         def swap_member(old_name, row_index, column_index):
             """Clicking a column's Name: pick a parameter to put in its place in the section."""
             table = view["table"]
+            renamed_param = self.catalog.get_param(old_name)
+
+            def renamed(_field):
+                # The draft follows the rename (it was renamed in the database, the draft still had the old name).
+                new_name = renamed_param.name if renamed_param is not None else old_name
+                if new_name != old_name and old_name in members:
+                    replace_member(old_name, new_name)
+                render_columns([new_name])
+
             rename = lambda: self._edit_parameter_cell(  # noqa: E731
-                view["table"], build_rows, None, row_index, column_index,
-                lambda _field: render_columns(), rename=True)
+                view["table"], build_rows, None, row_index, column_index, renamed, rename=True)
             if old_name not in members:
                 messagebox.showinfo(
                     "Swap Parameter",
@@ -344,14 +364,8 @@ class SectionWindows:
 
             def swap(names):
                 new_name = names[0]
-                members[members.index(old_name)] = new_name
-                if old_name in hidden:
-                    hidden.discard(old_name)
-                    hidden.add(new_name)
-                headers.pop(old_name, None)
-                for group in own_groups:
-                    group["parameter_names"] = [
-                        new_name if name == old_name else name for name in group["parameter_names"]]
+                headers.pop(old_name, None)  # a section header was for the old parameter
+                replace_member(old_name, new_name)
                 render_columns([new_name])
 
             hint = (f"Puts the parameter you pick in place of {old_name}, keeping its place, header groups and "
@@ -359,7 +373,7 @@ class SectionWindows:
                     "schedules using the section.")
             return self._pick_names(
                 table.winfo_toplevel(), f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True,
-                action="Swap", other_buttons=[("Rename Parameter Instead...", rename)],
+                action="Swap", other_buttons=[("Edit Parameter Instead...", rename)],
                 disabled_names=set(resolved_names()),
             )
 

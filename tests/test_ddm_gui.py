@@ -1257,12 +1257,20 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     assert param.header_text == "WIDTH"
     monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
     # Clicking the Name offers a swap first (test_clicking_a_column_name_swaps_in_another_parameter);
-    # its Rename Parameter Instead... renames the parameter itself.
+    # its Edit Parameter Instead... opens the Parameter Name Builder for the parameter (user, 2026-12-28), and
+    # the columns are set again after the rename there.
+    opened = []
+
+    def name_builder(row_index, on_renamed=None):
+        opened.append(gui.catalog.params[row_index])
+        gui._rename_param(gui.catalog.params[row_index], "Breite")
+        on_renamed(gui.catalog.params[row_index])
+
+    monkeypatch.setattr(gui, "_open_param_name_builder", name_builder)
     table = fake_table(rows_builder(), ["Width"])
-    table.typed = "Breite"
     row = next(i for i, r in enumerate(table.rows) if r["label"] == "Name" and r.get("param_field"))
     gui._edit_parameter_cell(table, rows_builder, "S1", row, 0, lambda field: changed.append(field), rename=True)
-    assert table.edits[-1]["value"] == "Width"
+    assert opened == [param]
     assert gui.catalog.get_param("Breite") is param
     assert changed == ["header_text", "name"]
 
@@ -3975,14 +3983,17 @@ def test_schedule_builder_default_header_edit_redraws_in_place(tmp_path, monkeyp
             assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert param.header_text == "NEW HEADER" and param.grid_column_width == 2.25
         assert gui._builder_session()["pending"]
-        # A rename (clicking the Name opens Swap; Rename Parameter Instead... renames) sets the columns
+        # A rename (clicking the Name opens Swap; Edit Parameter Instead... renames) sets the columns
         # again, in the same window; the column stays selected.
         monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
         table.selected_indices = {0}
         row = next(i for i, r in enumerate(table.rows) if r.get("param_field") == "name")
-        monkeypatch.setattr(table, "start_cell_edit", lambda r, c, current, on_commit, **kw: on_commit("Renamed Col"))
         picker = table.on_cell_double_click(row, 0)
-        find_button(picker, "Rename Parameter Instead...").invoke()
+        find_button(picker, "Edit Parameter Instead...").invoke()
+        root.update()
+        builder = find_window(root, "Parameter Name Builder")
+        builder.name_var.set("Renamed Col")
+        builder.save()
         root.update()
         assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert table.parameter_names[0] == "Renamed Col" and table.get_selected_parameter_names() == ["Renamed Col"]

@@ -1749,7 +1749,8 @@ class DDMGUI(
             return None
         return self._open_param_name_builder(copy_from=self.catalog.params[int(selection[0])])
 
-    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None, on_added=None):
+    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None, on_added=None,
+                                 on_renamed=None):
         """The Parameter Name Builder: build a parameter's name from its terms, as the Family Name Builder does.
 
         Each term can be used or not, and has a prefix and suffix; a blank term is left out with
@@ -1757,7 +1758,8 @@ class DDMGUI(
         format shared by every parameter, saved when a parameter is saved here. With ``row_index``
         it renames that parameter; without it, it adds a new one. A parameter without recorded
         terms keeps its name until a term, the format or the New Name is changed. ``on_added(param)`` runs
-        after a new parameter is added (the Schedule Builder's Create New...: it goes on the schedule too).
+        after a new parameter is added (the Schedule Builder's Create New...: it goes on the schedule too), and
+        ``on_renamed(param)`` after a rename (Edit Parameter Instead...: the table redraws).
         """
         param = None
         if row_index is not None:
@@ -1895,6 +1897,8 @@ class DDMGUI(
             if new_name != old_name:
                 self._append_message(f"Renamed parameter '{old_name}' to '{new_name}'.")
             window.destroy()
+            if on_renamed is not None and new_name != old_name:
+                on_renamed(param)
 
         ttk.Button(buttons, text="Add Parameter" if param is None else "Rename This Parameter", command=save,
                    style="Action.TButton").pack(side="right")
@@ -2830,7 +2834,7 @@ class DDMGUI(
                              rename=False):
         """Edit a Parameter section cell in place: it sets the parameter for every family and schedule.
         In the Schedule Builder a Name cell first offers to swap the column for another parameter;
-        ``rename`` (its Rename Parameter Instead... button) renames the parameter itself."""
+        ``rename`` (its Edit Parameter Instead... button) renames the parameter itself."""
         row = table.rows[row_index]
         field = row["param_field"]
         if field == "name" and schedule_name is not None and not rename:
@@ -2840,6 +2844,15 @@ class DDMGUI(
                     table, rows_builder, schedule_name, row_index, column_index, on_columns_changed, rename=True),
             )
         param = self.catalog.get_param(table.parameter_names[column_index])
+        if field == "name" and rename and param is not None:
+            # Edit Parameter Instead... (user, 2026-12-28): the Parameter Name Builder, so the new name follows
+            # the naming scheme; the table redraws after the rename.
+            window = self._open_param_name_builder(
+                self.catalog.params.index(param),
+                on_renamed=lambda _param: on_columns_changed("name") if on_columns_changed is not None else None)
+            if window is not None:
+                owned(window, table.winfo_toplevel())
+            return window
         if field == "header_text":
             current = param._header_text or ""
         elif field == "name":

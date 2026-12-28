@@ -102,8 +102,9 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   - **What the column keeps:** its place, header group, hidden setting, column width and sort levels.
   - **What goes:** the old parameter's header override and its Schedule Default Values.
   - **Sections:** a column from a section is swapped in the section.
-  - **Renaming:** to rename the parameter itself everywhere, as the Name cell used to, click **Rename
-    Parameter Instead...** in that window.
+  - **Renaming:** to rename the parameter itself everywhere, click **Edit Parameter Instead...** in that
+    window. It opens the Parameter Name Builder for the parameter, so the new name follows the naming scheme;
+    **Rename This Parameter** there renames it and the table redraws.
 - **Add Parameter...** opens a searchable list of the parameters that aren't columns yet; pick
   one or several. They go to the right of the selected column (the rightmost one, if several
   are selected), or at the right end with none selected. **Create New...** in that list opens the
@@ -663,7 +664,8 @@ add a parameter to the Revit project.
   - **Parameter rows:** click a cell to edit the parameter itself, such as its Default Header, Default Column
     Width or formula. This changes it everywhere, at once.
   - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
-    groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
+    groups and hidden setting. **Edit Parameter Instead...** opens the Parameter Name Builder to rename
+    the parameter by the naming scheme.
   - **Header group name:** click it once to rename it.
   - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you
     click **Apply Changes...**, which shows what changes in each schedule first.

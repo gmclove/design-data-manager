@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder
+- User: the Rename Parameter Instead button (in the Swap window that clicking a column's Name opens, in the
+  Schedule Builder and the section window) should lead to the edit parameter window so the naming scheme is
+  followed, and be called Edit Parameter Instead.... It opens `_open_param_name_builder` for that parameter;
+  `on_renamed` redraws the table after the rename. Before, it renamed by typing in the cell.
+- Fix: a rename from the section window left its unsaved draft with the old name, so saving would have put the
+  old name back. The draft now takes the new name, with its hidden state, header and groups (`replace_member`).
+
 ## 2026-12-28: Header Group Level rows
 - User: the "Group Level N" row labels in the Schedule Builder and section window are now "Header Group Level N",
   next to the "Section Level N" rows.

@@ -855,7 +855,7 @@ class ScheduleBuilderWindows:
                 "hidden setting and width. Its header override and Schedule Default Values go.")
         return self._pick_names(
             parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
-            other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
+            other_buttons=[("Edit Parameter Instead...", rename)], disabled_names=columns,
         )
 
     # --- sections shown in the Schedule Builder (user, 2026-12-23) -----------------

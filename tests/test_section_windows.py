@@ -819,6 +819,31 @@ def all_widgets(root):
 	return found
 
 
+def test_edit_parameter_instead_renames_by_the_name_builder_and_the_draft_follows(app, monkeypatch):
+	"""User, 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder; the section window's draft
+	takes the new name (it kept the old one before), with its hidden state and header."""
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA', hidden_parameter_names=['Phase'],
+									  header_texts={'Phase': 'PH'})
+	window = app.open_section_window(section)
+	table = window.table()
+	picked = {}
+	monkeypatch.setattr(app, '_pick_names', lambda parent, title, choices, on_pick, *args, **kw: picked.update(
+		other=kw.get('other_buttons')))
+	name_row = next(index for index, row in enumerate(table.rows) if row.get('param_field') == 'name')
+	window.edit_cell(name_row, table.parameter_names.index('Phase'))
+	[(text, edit)] = picked['other']
+	assert text == 'Edit Parameter Instead...'
+	builder = edit()
+	assert builder.title() == 'Parameter Name Builder'
+	builder.name_var.set('Phases')
+	monkeypatch.setattr(app, '_confirm_param_rename', lambda old, new: True)
+	builder.save()
+	app.root.update()
+	assert app.catalog.get_param('Phases') is not None
+	assert window.names == ['Volts', 'Phases', 'Hertz']
+	assert window.hidden == {'Phases'} and window.headers == {'Phases': 'PH'}
+
+
 def test_the_section_window_edits_parameters_swaps_columns_and_renames_groups(app, monkeypatch):
 	section = app.catalog.add_section(
 		'Electrical', ELECTRICAL, caption='ELEC DATA', hidden_parameter_names=['Phase'],
