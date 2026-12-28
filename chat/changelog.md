@@ -2,6 +2,16 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Remove a parameter from a family in the Schedule Builder
+- User: a remove button in the Schedule Builder, not just Add Parameter to Family; option (a), all three:
+  - each family's first row is **In This Family**: **Remove** where the family has the column's parameter, the
+    Add Parameter to Family button where it doesn't, **Common** for IPS_GROUP_*;
+  - right-click a family's cell for Remove (or Add) (`OverrideTable(cell_menu=)`, `_family_cell_menu`);
+  - **Edit Parameters...** under the family's name opens the Family Parameters window
+    (`family_extra_actions`, `on_family_extra_action`; `_open_family_params_window(on_saved=)`).
+- `Catalog.remove_family_param` also clears the family's Schedule Default Values for it on every schedule (they
+  were left behind before); the Families tab's remove and Family Parameters window use it.
+
 ## 2026-12-28: Duplicate buttons on the Families and Parameters tabs
 - User: a duplicate button on the Families and Parameters tabs. **Duplicate Family...** (`ask_duplicate_family`,
   `Catalog.duplicate_family`, `family_copy_name`) copies the selected family right after it, with its overrides,

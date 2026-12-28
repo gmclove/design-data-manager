@@ -3910,6 +3910,23 @@ class Catalog(object):
 			number += 1
 		return candidate
 
+	def remove_family_param(self, family_name, param_name):
+		"""Take ``param_name`` out of family ``family_name`` (the parameter stays in the database), with the
+		family's own settings for it and its Schedule Default Values for it on every schedule (user,
+		2026-12-28). Raises ``ValueError`` for a common parameter."""
+		fam = self.get_family(family_name)
+		if fam is None:
+			raise ValueError('Family not found: {}'.format(family_name))
+		fam.remove_param(param_name)
+		for schedule in self.schedules:
+			overrides = schedule.family_overrides.get(family_name)
+			if overrides and param_name in overrides:
+				del overrides[param_name]
+				if not overrides:
+					del schedule.family_overrides[family_name]
+			if fam in schedule.fams:
+				schedule.refresh_params()
+
 	def family_copy_name(self, name):
 		"""A free name for a copy of family ``name``: ``name Copy``, then ``name Copy 2``, ..."""
 		candidate = '{} Copy'.format(name)

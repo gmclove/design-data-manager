@@ -97,6 +97,9 @@ from revit_shared_parameter_export import generate_shared_parameter_content
 ALL_FAMILIES = "All Families"
 # The schedule table section whose rows set every family at once.
 ALL_FAMILIES_SECTION = "Apply to All Families"
+# The Schedule Builder's buttons for a family's parameters (user, 2026-12-28).
+FAMILY_REMOVE_ACTION = "Remove"
+EDIT_FAMILY_PARAMETERS = "Edit Parameters..."
 # Shown in place of a Default Value that a formula sets; Revit doesn't take a value then.
 FORMULA_IN_USE = "Formula in Use"
 
@@ -2456,6 +2459,21 @@ class DDMGUI(
             own_overrides = schedule.family_overrides.get(fam.name, {})
 
         rows = []
+        if schedule is not None:
+            # In This Family (user, 2026-12-28): Remove where the family has the column's parameter, Add
+            # where it doesn't (joining the Add button below), Common for the IPS_GROUP_* ones.
+            cells = []
+            for name in parameter_names:
+                if self.catalog.get_combined_param(name) is not None or self.catalog.get_param(name) is None:
+                    cells.append(self._table_cell(None, "none"))
+                elif name not in resolved:
+                    cells.append(dict(self._table_cell(None, "none"), action="Add Parameter to Family"))
+                elif name in COMMON_PARAM_NAMES:
+                    cells.append(self._table_cell("Common", "inherited"))
+                else:
+                    cells.append(dict(self._table_cell(None, "set"), action=FAMILY_REMOVE_ACTION))
+            rows.append({"section": fam.name, "label": "In This Family", "cells": cells, "family": fam.name,
+                         "attribute": "in_family", "wrap": False})
         for attribute, _term, label in self._override_attributes:
             editable = (
                 schedule is None or attribute in Schedule.FAMILY_OVERRIDABLE_ATTRIBUTES
@@ -2493,8 +2511,10 @@ class DDMGUI(
                 "attribute": attribute,
                 "wrap": attribute != "formula",
             })
-        if schedule is not None and any(cell.get("action") for cell in rows[0]["cells"]):
-            rows[0]["family_action"] = "Add All Parameters"
+        if schedule is not None:
+            if any(cell.get("action") == "Add Parameter to Family" for cell in rows[0]["cells"]):
+                rows[0]["family_action"] = "Add All Parameters"
+            rows[0]["family_extra_actions"] = [EDIT_FAMILY_PARAMETERS]
         return rows
 
     def _add_all_parameters_to_family(self, table: "OverrideTable", rows_builder, family_name: str):
@@ -2650,6 +2670,60 @@ class DDMGUI(
     def _family_window_rows(self, fam) -> List[dict]:
         parameter_names = [param.name for param in fam.custom_params]
         return self._parameter_table_rows(parameter_names, [fam]) + self._family_table_rows(fam, parameter_names)
+
+    def _family_cell_action(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """A family cell's button in the Schedule Builder: Add Parameter to Family, or Remove."""
+        action = table.rows[row_index]["cells"][column_index].get("action")
+        if action == FAMILY_REMOVE_ACTION:
+            return self._remove_parameter_from_table(table, rows_builder, row_index, column_index)
+        return self._add_parameter_from_table(table, rows_builder, row_index, column_index)
+
+    def _remove_parameter_from_table(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """Remove (user, 2026-12-28): take the column's parameter out of the row's family, after asking. The
+        parameter stays in the database and the column stays on the schedules, empty for this family."""
+        family_name = table.rows[row_index]["family"]
+        param_name = table.parameter_names[column_index]
+        fam = self.catalog.get_family(family_name)
+        if fam is None or param_name not in {param.name for param in fam.params}:
+            return False
+        if param_name in COMMON_PARAM_NAMES:
+            messagebox.showinfo("Common Parameter", f"{param_name} is on every family and can't be removed.",
+                                parent=table.winfo_toplevel())
+            return False
+        using = [schedule.name for schedule in self.catalog.schedules
+                 if fam in schedule.fams and param_name in {param.name for param in schedule.params}]
+        message = (f"Remove {param_name} from family {family_name}?\n\nIt comes off this family everywhere, with the "
+                   "family's own Default Value, Formula, Group Under and Instance or Type for it, and its Schedule "
+                   "Default Values. The parameter stays in the database.")
+        if using:
+            message += f"\n\nThe column stays on these schedules, empty for this family:\n{self._listed(using, 8)}"
+        if not messagebox.askyesno("Remove Parameter From Family", message, parent=table.winfo_toplevel()):
+            return False
+        try:
+            self.catalog.remove_family_param(family_name, param_name)
+        except ValueError as exc:
+            messagebox.showerror("Cannot Remove Parameter", str(exc), parent=table.winfo_toplevel())
+            return False
+        self.validate_all()
+        self._append_message(f"Removed {param_name} from family {family_name}.")
+        table.set_rows(rows_builder())
+        return True
+
+    def _family_cell_menu(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """Right-click on a family's cell: Remove the column's parameter from the family, or Add it."""
+        row = table.rows[row_index]
+        family_name = row.get("family")
+        fam = self.catalog.get_family(family_name) if family_name and not row.get("all_families") else None
+        param_name = table.parameter_names[column_index]
+        if fam is None or self.catalog.get_param(param_name) is None:
+            return []
+        if param_name not in {param.name for param in fam.params}:
+            return [(f"Add {param_name} To {family_name}",
+                     lambda: self._add_parameter_from_table(table, rows_builder, row_index, column_index))]
+        if param_name in COMMON_PARAM_NAMES:
+            return []
+        return [(f"Remove {param_name} From {family_name}...",
+                 lambda: self._remove_parameter_from_table(table, rows_builder, row_index, column_index))]
 
     def _add_parameter_from_table(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
         """The "Add Parameter to Family" button: link the column's parameter to the row's family."""
@@ -3164,7 +3238,7 @@ class DDMGUI(
             message += f"\n\nThe columns stay on these schedules, empty for this family:\n{self._listed(using, 8)}"
         return message
 
-    def _open_family_params_window(self, fam):
+    def _open_family_params_window(self, fam, on_saved=None):
         """Family Parameters (user, 2026-12-23): add parameters to a family and remove them, then Save.
 
         Two searchable lists: the family's parameters, and the database's other parameters. Nothing
@@ -3270,11 +3344,13 @@ class DDMGUI(
                                                    self._family_params_remove_message(fam, removed), parent=window):
                 return False
             for name in removed:
-                fam.remove_param(name)
+                self.catalog.remove_family_param(fam.name, name)
             for name in added:
                 fam.add_param(self.catalog.get_param(name))
             window.destroy()
             self.validate_all()
+            if on_saved is not None:
+                on_saved()
             parts = ([f"added {', '.join(added)}"] if added else []) + ([f"removed {', '.join(removed)}"] if removed else [])
             self._append_message(f"Family {fam.name}: {'; '.join(parts)}.")
             return True
@@ -3292,9 +3368,8 @@ class DDMGUI(
         return window
 
     def _remove_family_params(self, family_name: str, names):
-        fam = self.catalog.get_family(family_name)
         for name in names:
-            fam.remove_param(name)
+            self.catalog.remove_family_param(family_name, name)
         self.validate_all()
         self.render_tables()
         self._append_message(f"Removed {len(names)} parameter(s) from family {family_name}: {', '.join(names)}.")

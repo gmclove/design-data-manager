@@ -963,6 +963,13 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 - **Shaded value cell:** doesn't apply, because the family doesn't have that parameter. In a
   schedule, an **Add Parameter to Family** button adds the missing parameter to the family, and
   **Add All Parameters** under the family's name adds every column it's missing at once.
+- **In This Family** (Schedule Builder, each family's first row): **Remove** where the family has the
+  column's parameter, **Add Parameter to Family** where it doesn't, and **Common** for the IPS_GROUP_*
+  parameters every family has. **Remove** asks first, then takes the parameter out of the family everywhere,
+  with the family's own Default Value, Formula, Group Under and Instance or Type for it and its Schedule
+  Default Values. The parameter stays in the database, and the column stays on the schedules, empty for this
+  family. Right-click a family's cell for the same Remove (or Add). **Edit Parameters...** under the family's
+  name opens the Family Parameters window, to add or remove several at once.
 - **Column Width (in)** (Schedule Builder, Schedule section): this column's width in this schedule
   only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used

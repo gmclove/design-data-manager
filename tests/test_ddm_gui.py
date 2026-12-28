@@ -1526,6 +1526,63 @@ def test_placeholder_entry_shows_gray_hint_until_typing_and_never_returns_it():
         root.destroy()
 
 
+def test_remove_button_takes_a_parameter_out_of_the_family_and_cleans_up(monkeypatch):
+    """User, 2026-12-28: Remove in each family's In This Family row, a right-click item, Edit Parameters...."""
+    root = tk.Tk()
+    root.withdraw()
+    asked = []
+    monkeypatch.setattr(gui_module.messagebox, "askyesno", lambda title, message, **_kw: asked.append(message) or True)
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        names = gui._get_schedule_parameter_names(schedule)
+        name = next(p.name for p in fam.custom_params if p.name in names)
+        fam.override_param(name, value="9")
+        schedule.family_overrides.setdefault(fam.name, {})[name] = {"value": "3"}
+        other = next((s for s in gui.catalog.schedules if s is not schedule), None)
+        if other is not None:
+            other.family_overrides.setdefault(fam.name, {})[name] = {"value": "4"}
+        rows_builder = lambda: gui._schedule_table_rows(schedule)  # noqa: E731
+        opened = []
+        table = OverrideTable(
+            root, names, rows=rows_builder(),
+            on_cell_action=lambda row, column: gui._family_cell_action(table, rows_builder, row, column),
+            on_family_extra_action=lambda family, text: opened.append((family, text)),
+            cell_menu=lambda row, column: gui._family_cell_menu(table, rows_builder, row, column),
+        )
+        column = names.index(name)
+        index = next(i for i, row in enumerate(table.rows) if row.get("family") == fam.name)
+        row = table.rows[index]
+        assert row["label"] == "In This Family" and row["cells"][column]["action"] == "Remove"
+        assert row["family_extra_actions"] == ["Edit Parameters..."]
+        common = [i for i, n in enumerate(names) if n.startswith("IPS_GROUP_")]
+        assert all(row["cells"][i].get("text") == "Common" and not row["cells"][i].get("action") for i in common)
+
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Remove {name} From {fam.name}..."
+
+        left, top, _width, _height = table.cell_bbox(index, column)
+        table._on_mouse_down(SimpleNamespace(x=left + 10, y=top + 5, state=0))
+        assert name not in {p.name for p in fam.params} and gui.catalog.get_param(name) is not None
+        assert name not in fam.overrides
+        assert name not in schedule.family_overrides.get(fam.name, {})
+        if other is not None:
+            assert name not in other.family_overrides.get(fam.name, {})
+        assert schedule.name in asked[0] and name in [p.name for p in schedule.params], "the column stays"
+        row = next(row for row in table.rows if row.get("family") == fam.name)
+        assert row["cells"][column]["action"] == "Add Parameter to Family"
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Add {name} To {fam.name}"
+
+        box = table._family_extra_boxes[(fam.name, "Edit Parameters...")]
+        table._on_mouse_down(SimpleNamespace(x=box[0] + 4, y=box[1] + 4, state=0))
+        assert opened == [(fam.name, "Edit Parameters...")]
+    finally:
+        root.destroy()
+
+
 def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
     root = tk.Tk()
     root.withdraw()
@@ -1551,8 +1608,12 @@ def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
         assert "ServiceClearance" in [param.name for param in gui.catalog.get_family("Family_K").params]
         assert cells(table.rows, "Default Value", "Family_K")[column] == ("", "inherited", True)
         assert not any(
-            cell.get("action") for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
+            cell.get("action") == "Add Parameter to Family"
+            for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
         )
+        # Its In This Family row now offers Remove there instead (user, 2026-12-28).
+        in_family = next(row for row in table.rows if row.get("family") == "Family_K")
+        assert in_family["label"] == "In This Family" and in_family["cells"][column]["action"] == "Remove"
         # Family_L still lacks ClearanceHeight, so its button stays.
         family_l_value = next(row for row in table.rows if row.get("family") == "Family_L")
         assert family_l_value["cells"][names.index("ClearanceHeight")]["action"] == "Add Parameter to Family"

@@ -1609,10 +1609,14 @@ class ScheduleBuilderWindows:
                 table, rows_builder, selected_name, row_index, column_index,
                 on_columns_changed=parameter_changed,
             ),
-            on_cell_action=lambda row_index, column_index: self._add_parameter_from_table(
+            on_cell_action=lambda row_index, column_index: self._family_cell_action(
                 table, rows_builder, row_index, column_index
             ),
             on_family_action=lambda family_name: self._add_all_parameters_to_family(table, rows_builder, family_name),
+            # Edit Parameters... (user, 2026-12-28): the Family Parameters window, then redraw.
+            on_family_extra_action=lambda family_name, _text: self._open_family_params_window(
+                self.catalog.get_family(family_name), on_saved=lambda: table.set_rows(rows_builder())),
+            cell_menu=lambda row_index, column_index: self._family_cell_menu(table, rows_builder, row_index, column_index),
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
