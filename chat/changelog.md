@@ -11,7 +11,8 @@ Newest first. One entry per piece of work; link commits where useful.
 ## 2026-12-28: Create New... in the Schedule Builder's Add Parameters
 - User: a Create New button in Schedule Builder > Add Parameters that opens the create parameter window. It opens
   the Parameter Name Builder (Add Parameter); the new parameter is added to the schedule after the selected column
-  (`_open_param_name_builder(on_added=...)`).
+  (`_open_param_name_builder(on_added=...)`). Add Families has one too: it opens Add Family, and the new family
+  is linked to the schedule (`_open_add_family_window(on_added=...)`).
 
 ## 2026-12-28: Nested sections shown like the group levels
 - User: a graphic display of nested sections in the Schedule Builder and the section window, similar to the

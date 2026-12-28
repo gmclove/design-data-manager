@@ -771,7 +771,17 @@ class ScheduleBuilderWindows:
                 self._link_schedule_families(schedule.name, names)
                 on_change()
 
-            return self._pick_names(bar.winfo_toplevel(), f"Add Families to {schedule.name}", choices, add)
+            def create_new():
+                # Create New... (user, 2026-12-28): the Add Family window; the new family joins the schedule.
+                window = self._open_add_family_window(on_added=lambda fam: add([fam.name]))
+                if window is not None:
+                    owned(window, bar.winfo_toplevel())
+                return window
+
+            picker = self._pick_names(bar.winfo_toplevel(), f"Add Families to {schedule.name}", choices, add,
+                                      other_buttons=[("Create New...", create_new)])
+            picker.create_new = create_new  # for tests
+            return picker
 
         def remove_families():
             names = selected("family")

@@ -108,7 +108,8 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   one or several. They go to the right of the selected column (the rightmost one, if several
   are selected), or at the right end with none selected. **Create New...** in that list opens the
   Add Parameter window: the parameter you make there is added to the database and to this schedule,
-  in the same place.
+  in the same place. **Add Family...** has a **Create New...** button too: it opens the Add Family window,
+  and the new family is added to the database and to this schedule.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
   so click again to keep moving. The view stays where it is until a moved column would go out of sight;
   then it scrolls along with it.

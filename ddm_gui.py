@@ -2952,8 +2952,9 @@ class DDMGUI(
         ("category_1", "Category 1"), ("category_2", "Category 2"), ("description", "Description"),
     )
 
-    def _open_add_family_window(self):
-        """Add Family... (user, 2026-12-23): a new family in the database.
+    def _open_add_family_window(self, on_added=None):
+        """Add Family... (user, 2026-12-23): a new family in the database. ``on_added(fam)`` runs after it's
+        added (the Schedule Builder's Create New...: the family joins the schedule too).
 
         Its name is built from the fields with the Family Name Builder's format until it's typed over.
         Parameters can be copied from another family; otherwise it starts with none.
@@ -3039,6 +3040,8 @@ class DDMGUI(
                 return None
             window.destroy()
             self._show_new_family(fam, source)
+            if on_added is not None:
+                on_added(fam)
             return fam
 
         buttons = ttk.Frame(window)

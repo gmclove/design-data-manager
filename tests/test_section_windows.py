@@ -778,6 +778,22 @@ def test_create_new_in_the_builders_add_parameters_makes_a_parameter_and_adds_it
 	assert columns(app, 'Fan')[:2] == ['Tag', 'Brand_New_Thing'], 'added after the selected column'
 
 
+def test_create_new_in_the_builders_add_families_makes_a_family_and_links_it(app):
+	"""User, 2026-12-28: Create New... in the Schedule Builder's Add Families opens Add Family."""
+	from types import SimpleNamespace
+	fan = app.catalog.get_schedule('Fan')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: [], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	picker = bar.add_families()
+	buttons = [w for w in picker.winfo_children()[-1].winfo_children() if w.winfo_class() == 'TButton']
+	assert 'Create New...' in [str(w.cget('text')) for w in buttons]
+	window = picker.create_new()
+	window.name_var.set('Brand New Fan')
+	fam = window.add()
+	assert fam is not None and app.catalog.get_family('Brand New Fan') is fam
+	assert fam in fan.fams
+
+
 def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):
 	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
 	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
