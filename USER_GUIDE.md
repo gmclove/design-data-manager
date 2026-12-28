@@ -102,8 +102,9 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   - **What the column keeps:** its place, header group, hidden setting, column width and sort levels.
   - **What goes:** the old parameter's header override and its Schedule Default Values.
   - **Sections:** a column from a section is swapped in the section.
-  - **Renaming:** to rename the parameter itself everywhere, as the Name cell used to, click **Rename
-    Parameter Instead...** in that window.
+  - **Renaming:** to rename the parameter itself everywhere, click **Edit Parameter Instead...** in that
+    window. It opens the Parameter Name Builder for the parameter, so the new name follows the naming scheme;
+    **Rename This Parameter** there renames it and the table redraws.
 - **Add Parameter...** opens a searchable list of the parameters that aren't columns yet; pick
   one or several. They go to the right of the selected column (the rightmost one, if several
   are selected), or at the right end with none selected. **Create New...** in that list opens the
@@ -683,7 +684,7 @@ add a parameter to the Revit project.
   hidden state when it links a section; the section's hidden columns are only the default for columns the
   schedule gains from it.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
-  like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
+  like the Schedule Builder: Header Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
   the most of its columns are listed first. Long text wraps and rows grow to fit, except formulas, as in
   every table window.
@@ -691,7 +692,8 @@ add a parameter to the Revit project.
   - **Parameter rows:** click a cell to edit the parameter itself, such as its Default Header, Default Column
     Width or formula. This changes it everywhere, at once.
   - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
-    groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
+    groups and hidden setting. **Edit Parameter Instead...** opens the Parameter Name Builder to rename
+    the parameter by the naming scheme.
   - **Header group name:** click it once to rename it.
   - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you
     click **Apply Changes...**, which shows what changes in each schedule first.
@@ -726,7 +728,7 @@ add a parameter to the Revit project.
   off every schedule using the section.
   - **Section rows:** above the header groups, a coloured band over each section's columns names it, and the
     column headers under it are tinted the same colour. Sections inside a section sit on the rows below it, one
-    row per level, like the Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
+    row per level, like the Header Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
     top, `Electrical Data` under its columns. A header takes the innermost section's colour, and a band's name
     stays in view while you scroll. The section window shows the same rows: the section itself on top, the
     sections inside it below. Clicking a band selects its columns; only the top band (the section the schedule
@@ -871,6 +873,10 @@ The Formula Builder:
   question lists the families, schedules, sections and combined parameters that lose them, and the
   formulas that use them (which then show an error). Revit keeps the shared parameter where it's
   already loaded.
+- **Families tab, Duplicate Family...:** copies the selected family. Name the copy (it starts as "Name Copy");
+  it gets the family's codes, categories, description, Linker role, parameters and its own Default Values,
+  Formulas, Group Under and Instance or Type, and goes right after the original. Tick **Also Add It to the
+  Schedules This Family Is On** to put it on those schedules too, with the same Schedule Default Values.
 - **Families tab, Add Family...:** adds a family to the database. Pick its Revit Category, Client,
   Country, Category 1 and 2 (or Add New...) and type a Description; the Name is built from them with
   the Family Name Builder's format until you type over it. **Parameters From** (optional) gives it
@@ -931,7 +937,7 @@ new one. Names over 30 characters get the workbook's long name warning.
   Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
   only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
   sets the value. A formula with a mistake is refused before the parameter is added.
-- **Copy Parameter...**, next to Add Parameter... on the Parameters tab, opens the same window filled in from
+- **Duplicate Parameter...** (called Copy Parameter... before 2026-12-28), next to Add Parameter... on the Parameters tab, opens the same window filled in from
   the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
   name of its own), adjust anything else, and click Add Parameter. The copy gets its own GUID. The button is
   grayed out unless exactly one parameter is selected.
@@ -987,6 +993,13 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 - **Shaded value cell:** doesn't apply, because the family doesn't have that parameter. In a
   schedule, an **Add Parameter to Family** button adds the missing parameter to the family, and
   **Add All Parameters** under the family's name adds every column it's missing at once.
+- **In This Family** (Schedule Builder, each family's first row): **Remove** where the family has the
+  column's parameter, **Add Parameter to Family** where it doesn't, and **Common** for the IPS_GROUP_*
+  parameters every family has. **Remove** asks first, then takes the parameter out of the family everywhere,
+  with the family's own Default Value, Formula, Group Under and Instance or Type for it and its Schedule
+  Default Values. The parameter stays in the database, and the column stays on the schedules, empty for this
+  family. Right-click a family's cell for the same Remove (or Add). **Edit Parameters...** under the family's
+  name opens the Family Parameters window, to add or remove several at once.
 - **Column Width (in)** (Schedule Builder, Schedule section): this column's width in this schedule
   only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used

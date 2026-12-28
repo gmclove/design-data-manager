@@ -168,7 +168,7 @@ Standing rules that every design has to meet. Check new work against them.
   family, so a schedule shows them read-only (`Schedule.FAMILY_OVERRIDABLE_ATTRIBUTES`).
   Formula and Group Under overrides offer only the Parameter checkbox (schedules can't hold them).
 - **Override windows are one table each** (`OverrideTable`), from the user's mockup: columns are
-  parameters; rows are the schedule's Group Level N..1 and Column Header (schedule window
+  parameters; rows are the schedule's Header Group Level N..1 and Column Header (schedule window
   only), a Parameter block (Name, Default Value, Formula, Group Under; read-only), then one block
   per family (Default Value, Formula, Group Under). Values set at that level are black,
   inherited ones gray, columns a family doesn't have are shaded. Double-click a value to

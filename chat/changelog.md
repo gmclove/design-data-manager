@@ -2,6 +2,34 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder
+- User: the Rename Parameter Instead button (in the Swap window that clicking a column's Name opens, in the
+  Schedule Builder and the section window) should lead to the edit parameter window so the naming scheme is
+  followed, and be called Edit Parameter Instead.... It opens `_open_param_name_builder` for that parameter;
+  `on_renamed` redraws the table after the rename. Before, it renamed by typing in the cell.
+- Fix: a rename from the section window left its unsaved draft with the old name, so saving would have put the
+  old name back. The draft now takes the new name, with its hidden state, header and groups (`replace_member`).
+
+## 2026-12-28: Header Group Level rows
+- User: the "Group Level N" row labels in the Schedule Builder and section window are now "Header Group Level N",
+  next to the "Section Level N" rows.
+
+## 2026-12-28: Remove a parameter from a family in the Schedule Builder
+- User: a remove button in the Schedule Builder, not just Add Parameter to Family; option (a), all three:
+  - each family's first row is **In This Family**: **Remove** where the family has the column's parameter, the
+    Add Parameter to Family button where it doesn't, **Common** for IPS_GROUP_*;
+  - right-click a family's cell for Remove (or Add) (`OverrideTable(cell_menu=)`, `_family_cell_menu`);
+  - **Edit Parameters...** under the family's name opens the Family Parameters window
+    (`family_extra_actions`, `on_family_extra_action`; `_open_family_params_window(on_saved=)`).
+- `Catalog.remove_family_param` also clears the family's Schedule Default Values for it on every schedule (they
+  were left behind before); the Families tab's remove and Family Parameters window use it.
+
+## 2026-12-28: Duplicate buttons on the Families and Parameters tabs
+- User: a duplicate button on the Families and Parameters tabs. **Duplicate Family...** (`ask_duplicate_family`,
+  `Catalog.duplicate_family`, `family_copy_name`) copies the selected family right after it, with its overrides,
+  and optionally onto its schedules with their Schedule Default Values. On the Parameters tab the existing
+  **Copy Parameter...** (the Add Parameter window filled in from the selected one) is renamed **Duplicate
+  Parameter...**, matching Duplicate Schedule....
 ## 2026-12-28: Families tab in Sync with Revit (branch `family-sync-tab`)
 - User: tabs for schedules and families; sync a single family at a time. George's choices (as recommended): DDM
   asks Revit for one family and Revit reads it; Revit updates that family in place, keeping instances; Keep

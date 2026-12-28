@@ -98,6 +98,9 @@ from revit_shared_parameter_export import generate_shared_parameter_content
 ALL_FAMILIES = "All Families"
 # The schedule table section whose rows set every family at once.
 ALL_FAMILIES_SECTION = "Apply to All Families"
+# The Schedule Builder's buttons for a family's parameters (user, 2026-12-28).
+FAMILY_REMOVE_ACTION = "Remove"
+EDIT_FAMILY_PARAMETERS = "Edit Parameters..."
 # Shown in place of a Default Value that a formula sets; Revit doesn't take a value then.
 FORMULA_IN_USE = "Formula in Use"
 
@@ -1036,9 +1039,9 @@ class DDMGUI(
         count.pack(side="left", padx=(12, 0))
         if table_name == "params":
             ttk.Button(bar, text="Add Parameter...", command=self._open_param_name_builder).pack(side="right")
-            # Copy Parameter...: the Add Parameter window, filled in from the selected parameter
+            # Duplicate Parameter... (was Copy Parameter..., renamed 2026-12-28): the Add Parameter window, filled in from the selected parameter
             # (user, 2026-12-14). Grayed out unless one parameter is selected.
-            self._copy_param_button = ttk.Button(bar, text="Copy Parameter...", command=self._copy_selected_param)
+            self._copy_param_button = ttk.Button(bar, text="Duplicate Parameter...", command=self._copy_selected_param)
             self._copy_param_button.pack(side="right", padx=(0, 6))
             self._copy_param_button.state(["disabled"])
             ttk.Button(bar, text="Delete Parameters...", command=self._delete_selected_params).pack(
@@ -1047,6 +1050,9 @@ class DDMGUI(
                 side="right", padx=(0, 6))
         elif table_name == "families":
             ttk.Button(bar, text="Add Family...", command=self._open_add_family_window).pack(side="right")
+            # Duplicate Family... (user, 2026-12-28), as Duplicate Schedule... does on the Schedules tab.
+            ttk.Button(bar, text="Duplicate Family...", command=self._duplicate_selected_family).pack(
+                side="right", padx=(0, 6))
             ttk.Button(bar, text="Delete Families...", command=self._delete_selected_families).pack(
                 side="right", padx=(0, 6))
             ttk.Button(bar, text="Family Parameters...",
@@ -1744,7 +1750,8 @@ class DDMGUI(
             return None
         return self._open_param_name_builder(copy_from=self.catalog.params[int(selection[0])])
 
-    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None, on_added=None):
+    def _open_param_name_builder(self, row_index: Optional[int] = None, copy_from=None, on_added=None,
+                                 on_renamed=None):
         """The Parameter Name Builder: build a parameter's name from its terms, as the Family Name Builder does.
 
         Each term can be used or not, and has a prefix and suffix; a blank term is left out with
@@ -1752,7 +1759,8 @@ class DDMGUI(
         format shared by every parameter, saved when a parameter is saved here. With ``row_index``
         it renames that parameter; without it, it adds a new one. A parameter without recorded
         terms keeps its name until a term, the format or the New Name is changed. ``on_added(param)`` runs
-        after a new parameter is added (the Schedule Builder's Create New...: it goes on the schedule too).
+        after a new parameter is added (the Schedule Builder's Create New...: it goes on the schedule too), and
+        ``on_renamed(param)`` after a rename (Edit Parameter Instead...: the table redraws).
         """
         param = None
         if row_index is not None:
@@ -1890,6 +1898,8 @@ class DDMGUI(
             if new_name != old_name:
                 self._append_message(f"Renamed parameter '{old_name}' to '{new_name}'.")
             window.destroy()
+            if on_renamed is not None and new_name != old_name:
+                on_renamed(param)
 
         ttk.Button(buttons, text="Add Parameter" if param is None else "Rename This Parameter", command=save,
                    style="Action.TButton").pack(side="right")
@@ -2454,6 +2464,21 @@ class DDMGUI(
             own_overrides = schedule.family_overrides.get(fam.name, {})
 
         rows = []
+        if schedule is not None:
+            # In This Family (user, 2026-12-28): Remove where the family has the column's parameter, Add
+            # where it doesn't (joining the Add button below), Common for the IPS_GROUP_* ones.
+            cells = []
+            for name in parameter_names:
+                if self.catalog.get_combined_param(name) is not None or self.catalog.get_param(name) is None:
+                    cells.append(self._table_cell(None, "none"))
+                elif name not in resolved:
+                    cells.append(dict(self._table_cell(None, "none"), action="Add Parameter to Family"))
+                elif name in COMMON_PARAM_NAMES:
+                    cells.append(self._table_cell("Common", "inherited"))
+                else:
+                    cells.append(dict(self._table_cell(None, "set"), action=FAMILY_REMOVE_ACTION))
+            rows.append({"section": fam.name, "label": "In This Family", "cells": cells, "family": fam.name,
+                         "attribute": "in_family", "wrap": False})
         for attribute, _term, label in self._override_attributes:
             editable = (
                 schedule is None or attribute in Schedule.FAMILY_OVERRIDABLE_ATTRIBUTES
@@ -2491,8 +2516,10 @@ class DDMGUI(
                 "attribute": attribute,
                 "wrap": attribute != "formula",
             })
-        if schedule is not None and any(cell.get("action") for cell in rows[0]["cells"]):
-            rows[0]["family_action"] = "Add All Parameters"
+        if schedule is not None:
+            if any(cell.get("action") == "Add Parameter to Family" for cell in rows[0]["cells"]):
+                rows[0]["family_action"] = "Add All Parameters"
+            rows[0]["family_extra_actions"] = [EDIT_FAMILY_PARAMETERS]
         return rows
 
     def _add_all_parameters_to_family(self, table: "OverrideTable", rows_builder, family_name: str):
@@ -2649,6 +2676,60 @@ class DDMGUI(
         parameter_names = [param.name for param in fam.custom_params]
         return self._parameter_table_rows(parameter_names, [fam]) + self._family_table_rows(fam, parameter_names)
 
+    def _family_cell_action(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """A family cell's button in the Schedule Builder: Add Parameter to Family, or Remove."""
+        action = table.rows[row_index]["cells"][column_index].get("action")
+        if action == FAMILY_REMOVE_ACTION:
+            return self._remove_parameter_from_table(table, rows_builder, row_index, column_index)
+        return self._add_parameter_from_table(table, rows_builder, row_index, column_index)
+
+    def _remove_parameter_from_table(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """Remove (user, 2026-12-28): take the column's parameter out of the row's family, after asking. The
+        parameter stays in the database and the column stays on the schedules, empty for this family."""
+        family_name = table.rows[row_index]["family"]
+        param_name = table.parameter_names[column_index]
+        fam = self.catalog.get_family(family_name)
+        if fam is None or param_name not in {param.name for param in fam.params}:
+            return False
+        if param_name in COMMON_PARAM_NAMES:
+            messagebox.showinfo("Common Parameter", f"{param_name} is on every family and can't be removed.",
+                                parent=table.winfo_toplevel())
+            return False
+        using = [schedule.name for schedule in self.catalog.schedules
+                 if fam in schedule.fams and param_name in {param.name for param in schedule.params}]
+        message = (f"Remove {param_name} from family {family_name}?\n\nIt comes off this family everywhere, with the "
+                   "family's own Default Value, Formula, Group Under and Instance or Type for it, and its Schedule "
+                   "Default Values. The parameter stays in the database.")
+        if using:
+            message += f"\n\nThe column stays on these schedules, empty for this family:\n{self._listed(using, 8)}"
+        if not messagebox.askyesno("Remove Parameter From Family", message, parent=table.winfo_toplevel()):
+            return False
+        try:
+            self.catalog.remove_family_param(family_name, param_name)
+        except ValueError as exc:
+            messagebox.showerror("Cannot Remove Parameter", str(exc), parent=table.winfo_toplevel())
+            return False
+        self.validate_all()
+        self._append_message(f"Removed {param_name} from family {family_name}.")
+        table.set_rows(rows_builder())
+        return True
+
+    def _family_cell_menu(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
+        """Right-click on a family's cell: Remove the column's parameter from the family, or Add it."""
+        row = table.rows[row_index]
+        family_name = row.get("family")
+        fam = self.catalog.get_family(family_name) if family_name and not row.get("all_families") else None
+        param_name = table.parameter_names[column_index]
+        if fam is None or self.catalog.get_param(param_name) is None:
+            return []
+        if param_name not in {param.name for param in fam.params}:
+            return [(f"Add {param_name} To {family_name}",
+                     lambda: self._add_parameter_from_table(table, rows_builder, row_index, column_index))]
+        if param_name in COMMON_PARAM_NAMES:
+            return []
+        return [(f"Remove {param_name} From {family_name}...",
+                 lambda: self._remove_parameter_from_table(table, rows_builder, row_index, column_index))]
+
     def _add_parameter_from_table(self, table: "OverrideTable", rows_builder, row_index: int, column_index: int):
         """The "Add Parameter to Family" button: link the column's parameter to the row's family."""
         fam = self.catalog.get_family(table.rows[row_index]["family"])
@@ -2754,7 +2835,7 @@ class DDMGUI(
                              rename=False):
         """Edit a Parameter section cell in place: it sets the parameter for every family and schedule.
         In the Schedule Builder a Name cell first offers to swap the column for another parameter;
-        ``rename`` (its Rename Parameter Instead... button) renames the parameter itself."""
+        ``rename`` (its Edit Parameter Instead... button) renames the parameter itself."""
         row = table.rows[row_index]
         field = row["param_field"]
         if field == "name" and schedule_name is not None and not rename:
@@ -2764,6 +2845,15 @@ class DDMGUI(
                     table, rows_builder, schedule_name, row_index, column_index, on_columns_changed, rename=True),
             )
         param = self.catalog.get_param(table.parameter_names[column_index])
+        if field == "name" and rename and param is not None:
+            # Edit Parameter Instead... (user, 2026-12-28): the Parameter Name Builder, so the new name follows
+            # the naming scheme; the table redraws after the rename.
+            window = self._open_param_name_builder(
+                self.catalog.params.index(param),
+                on_renamed=lambda _param: on_columns_changed("name") if on_columns_changed is not None else None)
+            if window is not None:
+                owned(window, table.winfo_toplevel())
+            return window
         if field == "header_text":
             current = param._header_text or ""
         elif field == "name":
@@ -3055,14 +3145,75 @@ class DDMGUI(
         window.variables, window.copy_var, window.name_var, window.add = variables, copy_var, name_var, add
         return window
 
-    def _show_new_family(self, fam, source=None):
+    def _duplicate_selected_family(self):
+        """Duplicate Family...: copy the family selected on the Families tab."""
+        selection = self.family_tree.selection() if self.family_tree is not None else ()
+        if len(selection) != 1:
+            messagebox.showwarning(
+                "Select a Family", "Select one family on the Families tab to duplicate.",
+                parent=getattr(self, "root", None),
+            )
+            return None
+        return self.ask_duplicate_family(self.catalog.families[int(selection[0])].name)
+
+    def ask_duplicate_family(self, family_name: str):
+        """The Duplicate Family box: name the copy, and choose whether it joins the family's schedules."""
+        parent = getattr(self, "root", None)
+        dialog = tk.Toplevel(parent)
+        dialog.title("Duplicate Family")
+        if parent is not None:
+            owned(dialog, parent)
+        grab(dialog)
+        dialog.geometry("460x200")
+        fam = self.catalog.get_family(family_name)
+        schedules = [schedule.name for schedule in self.catalog.schedules if fam in schedule.fams]
+        ttk.Label(dialog, text=f"Copy of: {family_name}").pack(anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(dialog, text="It gets the family's codes, categories, parameters and its own Default Values, "
+                               "Formulas and Group Under.", wraplength=430, justify="left",
+                  foreground="#6b7280").pack(anchor="w", padx=10)
+        ttk.Label(dialog, text="New Family Name:", style="Section.TLabel").pack(anchor="w", padx=10, pady=(6, 4))
+        name_var = tk.StringVar(dialog, value=self.catalog.family_copy_name(family_name))
+        entry = ttk.Entry(dialog, textvariable=name_var)
+        entry.pack(fill="x", padx=10, pady=2)
+        entry.focus_set()
+        entry.select_range(0, "end")
+        schedules_var = tk.BooleanVar(dialog, value=False)
+        check = ttk.Checkbutton(dialog, variable=schedules_var,
+                                text=f"Also Add It to the Schedules This Family Is On ({len(schedules)})")
+        check.pack(anchor="w", padx=10, pady=(6, 0))
+        if not schedules:
+            check.state(["disabled"])
+
+        def duplicate():
+            try:
+                copied = self.catalog.duplicate_family(family_name, name_var.get(), on_schedules=schedules_var.get())
+            except ValueError as exc:
+                messagebox.showwarning("Cannot Duplicate Family", str(exc), parent=dialog)
+                return None
+            dialog.destroy()
+            on = (f", on its {len(schedules)} schedule(s)" if schedules_var.get() and schedules
+                  else ". Add it to schedules in the Schedule Builder")
+            self._show_new_family(copied, message=f"Duplicated family '{family_name}' as '{copied.name}'{on}.")
+            return copied
+
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", side="bottom", padx=10, pady=(4, 8))
+        ttk.Button(buttons, text="Duplicate", command=duplicate, style="Action.TButton").pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right", padx=(0, 6))
+        entry.bind("<Return>", lambda _event: duplicate())
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        # For tests.
+        dialog.name_var, dialog.schedules_var, dialog.duplicate = name_var, schedules_var, duplicate
+        return dialog
+
+    def _show_new_family(self, fam, source=None, message=None):
         """Bring a just-added family into view: it could be hidden by the search."""
         search_var = getattr(self, "_search_vars", {}).get("families")
         if search_var is not None:
             search_var.set("")
         self.validate_all()
         copied = f", with {len(fam.custom_params)} parameter(s) from '{source.name}'" if source is not None else ""
-        self._append_message(f"Added family '{fam.name}'{copied}. Add it to schedules in the Schedule Builder.")
+        self._append_message(message or f"Added family '{fam.name}'{copied}. Add it to schedules in the Schedule Builder.")
         row_id = str(self.catalog.families.index(fam))
         if self.family_tree is not None and self.family_tree.exists(row_id):
             self.family_tree.selection_set(row_id)
@@ -3101,7 +3252,7 @@ class DDMGUI(
             message += f"\n\nThe columns stay on these schedules, empty for this family:\n{self._listed(using, 8)}"
         return message
 
-    def _open_family_params_window(self, fam):
+    def _open_family_params_window(self, fam, on_saved=None):
         """Family Parameters (user, 2026-12-23): add parameters to a family and remove them, then Save.
 
         Two searchable lists: the family's parameters, and the database's other parameters. Nothing
@@ -3207,11 +3358,13 @@ class DDMGUI(
                                                    self._family_params_remove_message(fam, removed), parent=window):
                 return False
             for name in removed:
-                fam.remove_param(name)
+                self.catalog.remove_family_param(fam.name, name)
             for name in added:
                 fam.add_param(self.catalog.get_param(name))
             window.destroy()
             self.validate_all()
+            if on_saved is not None:
+                on_saved()
             parts = ([f"added {', '.join(added)}"] if added else []) + ([f"removed {', '.join(removed)}"] if removed else [])
             self._append_message(f"Family {fam.name}: {'; '.join(parts)}.")
             return True
@@ -3229,9 +3382,8 @@ class DDMGUI(
         return window
 
     def _remove_family_params(self, family_name: str, names):
-        fam = self.catalog.get_family(family_name)
         for name in names:
-            fam.remove_param(name)
+            self.catalog.remove_family_param(family_name, name)
         self.validate_all()
         self.render_tables()
         self._append_message(f"Removed {len(names)} parameter(s) from family {family_name}: {', '.join(names)}.")

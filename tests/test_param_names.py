@@ -545,7 +545,7 @@ def test_copy_parameter_button_follows_the_parameters_tab_selection(tmp_path, mo
         gui = DDMGUI(root)
         root.update()
         button = gui._copy_param_button
-        assert button.cget("text") == "Copy Parameter..." and button.instate(["disabled"])
+        assert button.cget("text") == "Duplicate Parameter..." and button.instate(["disabled"])
         rows = gui.param_tree.get_children()
         gui.param_tree.selection_set(rows[0])
         root.update()

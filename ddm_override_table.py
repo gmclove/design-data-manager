@@ -118,7 +118,7 @@ class OverrideTable(tk.Canvas):
 
     Columns are parameters. Two label columns on the left name each section
     (Schedule, Parameter, a family) and each row. With ``show_header`` the top
-    rows are the schedule's header groups (Group Level N ... 1) and column headers.
+    rows are the schedule's header groups (Header Group Level N ... 1) and column headers.
     With ``hidden_names`` (a set) a Hidden Column row of checkboxes follows the
     column headers; clicking one calls ``on_hidden_toggle(parameter_name)``.
     With ``width_cells`` (one cell per column) a Column Width row follows that;
@@ -138,11 +138,13 @@ class OverrideTable(tk.Canvas):
     With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?, "colour"?, "level"?}]``) Section rows above
     the header groups show each schedule section over its columns, in its own colour, and tint their headers
     (user, 2026-12-23). ``level`` 0 is the outermost section; sections inside it sit on the rows below, one row
-    per level, as the Group Level rows do (user, 2026-12-28). Headers take the innermost section's tint. Clicking a band selects its columns and calls ``on_section_click(band)``;
+    per level, as the Header Group Level rows do (user, 2026-12-28). Headers take the innermost section's tint. Clicking a band selects its columns and calls ``on_section_click(band)``;
     right-clicking one calls ``on_section_menu(band, x_root, y_root)``. Hovering shows ``tooltip``.
 
     A section's first row with ``"family_action": text`` gets a button with that text under
-    the section label; clicking it calls ``on_family_action(family)``.
+    the section label; clicking it calls ``on_family_action(family)``. ``"family_extra_actions": [text]`` stacks
+    more buttons above it; clicking one calls ``on_family_extra_action(family, text)``. ``cell_menu(row_index,
+    column_index)`` adds ``(label, command)`` items to a body cell's right-click menu.
 
     The two label columns and the header rows (group levels, column headers, Hidden Column,
     Column Width) are frozen: they stay in place while the table scrolls. Drawn items in them
@@ -171,7 +173,7 @@ class OverrideTable(tk.Canvas):
                  edit_on_click=False, on_family_action=None, width_cells=None, on_width_click=None,
                  header_label="Schedule", on_group_click=None, wrap_body=False, format_rows=None,
                  on_format_click=None, on_header_click=None, section_bands=None, on_section_click=None,
-                 on_section_menu=None):
+                 on_section_menu=None, on_family_extra_action=None, cell_menu=None):
         super().__init__(master, background="#ffffff", highlightthickness=0)
         # Called with a header group (its dict) when its caption is clicked.
         self.on_group_click = on_group_click
@@ -197,6 +199,10 @@ class OverrideTable(tk.Canvas):
         self.on_cell_action = on_cell_action
         self.edit_on_click = edit_on_click
         self.on_family_action = on_family_action
+        self.on_family_extra_action = on_family_extra_action
+        self.cell_menu = cell_menu
+        # The extra buttons under a family's name: {(family, text): (left, top, right, bottom)}.
+        self._family_extra_boxes = {}
         # Each family's button under its name: {family: (left, top, right, bottom)}.
         self._family_action_boxes = {}
         self.hidden_names = None if hidden_names is None else set(hidden_names)
@@ -333,7 +339,7 @@ class OverrideTable(tk.Canvas):
         self._draw_grid()
 
     def _layout_groups(self, groups):
-        """Which lane (Group Level row) each header group sits in (no drawing)."""
+        """Which lane (Header Group Level row) each header group sits in (no drawing)."""
         self.groups = [dict(group) for group in groups]
         parameter_indices = {name: index for index, name in enumerate(self.parameter_names)}
         candidates = []
@@ -743,6 +749,11 @@ class OverrideTable(tk.Canvas):
         # Keys go to the table, for Ctrl+C and Ctrl+V; an editor opened below takes them instead.
         self.focus_set()
         self.current_cell = self._cell_at(event)
+        extra = self._family_extra_action_at(event)
+        if extra is not None:
+            if self.on_family_extra_action is not None:
+                self.on_family_extra_action(*extra)
+            return
         family_action = self._family_action_at(event)
         if family_action is not None:
             if self.on_family_action is not None:
@@ -933,7 +944,7 @@ class OverrideTable(tk.Canvas):
         for lane in range(lane_count):
             top = self.section_row_height + lane * self.group_row_height
             self._label_cell(self.section_width, top, self.label_width, self.group_row_height,
-                             f"Group Level {lane_count - lane}")
+                             f"Header Group Level {lane_count - lane}")
             for index in range(len(self.parameter_names)):
                 left = self.column_offsets[index]
                 self.create_rectangle(
@@ -978,7 +989,7 @@ class OverrideTable(tk.Canvas):
 
     def _draw_section_row(self):
         """The Section rows: a coloured band over each section's columns, named; sections inside another
-        on the rows below it, one per level (labelled like the Group Level rows: the top row is the highest)."""
+        on the rows below it, one per level (labelled like the Header Group Level rows: the top row is the highest)."""
         self._section_names = []
         height = self.section_lane_height
         levels = self.section_levels
@@ -1077,6 +1088,7 @@ class OverrideTable(tk.Canvas):
     def _draw_body(self, right):
         section_start = 0
         self._family_action_boxes = {}
+        self._family_extra_boxes = {}
         for row_index, row in enumerate(self.rows + [None]):
             starts_section = row is None or (row_index > 0 and row.get("section"))
             if starts_section and row_index > section_start:
@@ -1084,7 +1096,7 @@ class OverrideTable(tk.Canvas):
                 top = self._row_top(section_start)
                 height = sum(self.row_heights[section_start:row_index])
                 first = self.rows[section_start]
-                if first.get("family_action"):
+                if first.get("family_action") or first.get("family_extra_actions"):
                     self._draw_family_section(first, top, height)
                 else:
                     self._label_cell(0, top, self.section_width, height, first.get("section", ""),
@@ -1134,11 +1146,18 @@ class OverrideTable(tk.Canvas):
         width = self.section_width
         self.create_rectangle(0, top, width, top + height, fill=self._label_fill(row), outline="#c8d2ce")
         self.create_text(6, top + 6, text=row.get("section", ""), anchor="nw", width=width - 10, font=self.label_font)
-        box = (6, top + height - 28, width - 6, top + height - 6)
-        self.create_rectangle(*box, fill="#dce9e4", outline="#7a9187")
-        self.create_text((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, text=row["family_action"],
-                         font=self.label_font)
-        self._family_action_boxes[row["family"]] = box
+        bottom = top + height - 6
+        buttons = ([(row["family_action"], False)] if row.get("family_action") else []) + [
+            (text, True) for text in row.get("family_extra_actions", ())]
+        for text, extra in buttons:
+            box = (6, bottom - 22, width - 6, bottom)
+            self.create_rectangle(*box, fill="#dce9e4", outline="#7a9187")
+            self.create_text((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, text=text, font=self.label_font)
+            if extra:
+                self._family_extra_boxes[(row["family"], text)] = box
+            else:
+                self._family_action_boxes[row["family"]] = box
+            bottom -= 26
 
     def _label_fill(self, row, fill="#f1f5f3"):
         return "#dcefe7" if row.get("family") in self.selected_families else fill
@@ -1188,6 +1207,12 @@ class OverrideTable(tk.Canvas):
             return None
         return cell
 
+    def _family_extra_action_at(self, event):
+        """``(family, text)`` of the extra family button under the event, or ``None``."""
+        x, y = self._cx(event), self._cy(event)
+        return next((key for key, (left, top, right, bottom) in self._family_extra_boxes.items()
+                     if left <= x <= right and top <= y <= bottom), None)
+
     def _family_action_at(self, event):
         """The family whose button (under its name) is under the event, or ``None``."""
         x, y = self._cx(event), self._cy(event)
@@ -1201,7 +1226,7 @@ class OverrideTable(tk.Canvas):
         band = self._section_at(event)
         self._show_section_tip(event, band)
         clickable = band is not None or any(found is not None for found in (
-            self._family_action_at(event),
+            self._family_action_at(event), self._family_extra_action_at(event),
             self._action_at(event), self._hidden_toggle_at(event), self._family_at(event),
             self._selectable_column_at(event),
         ))
@@ -1283,10 +1308,13 @@ class OverrideTable(tk.Canvas):
             cell is not None and self.on_cell_double_click is not None
             and self.rows[cell[0]]["cells"][cell[1]].get("editable")
         )
-        menu = context_menu(self, [
+        items = [
             ("Copy", self.copy if self.copied_text() is not None else None),
             ("Paste", self.paste if editable else None),
-        ])
+        ]
+        if cell is not None and self.cell_menu is not None:
+            items += list(self.cell_menu(*cell) or ())
+        menu = context_menu(self, items)
         self._context_menu = menu  # for tests
         menu.tk_popup(event.x_root, event.y_root)
 

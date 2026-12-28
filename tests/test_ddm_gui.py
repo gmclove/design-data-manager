@@ -1257,12 +1257,20 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     assert param.header_text == "WIDTH"
     monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
     # Clicking the Name offers a swap first (test_clicking_a_column_name_swaps_in_another_parameter);
-    # its Rename Parameter Instead... renames the parameter itself.
+    # its Edit Parameter Instead... opens the Parameter Name Builder for the parameter (user, 2026-12-28), and
+    # the columns are set again after the rename there.
+    opened = []
+
+    def name_builder(row_index, on_renamed=None):
+        opened.append(gui.catalog.params[row_index])
+        gui._rename_param(gui.catalog.params[row_index], "Breite")
+        on_renamed(gui.catalog.params[row_index])
+
+    monkeypatch.setattr(gui, "_open_param_name_builder", name_builder)
     table = fake_table(rows_builder(), ["Width"])
-    table.typed = "Breite"
     row = next(i for i, r in enumerate(table.rows) if r["label"] == "Name" and r.get("param_field"))
     gui._edit_parameter_cell(table, rows_builder, "S1", row, 0, lambda field: changed.append(field), rename=True)
-    assert table.edits[-1]["value"] == "Width"
+    assert opened == [param]
     assert gui.catalog.get_param("Breite") is param
     assert changed == ["header_text", "name"]
 
@@ -1526,6 +1534,63 @@ def test_placeholder_entry_shows_gray_hint_until_typing_and_never_returns_it():
         root.destroy()
 
 
+def test_remove_button_takes_a_parameter_out_of_the_family_and_cleans_up(monkeypatch):
+    """User, 2026-12-28: Remove in each family's In This Family row, a right-click item, Edit Parameters...."""
+    root = tk.Tk()
+    root.withdraw()
+    asked = []
+    monkeypatch.setattr(gui_module.messagebox, "askyesno", lambda title, message, **_kw: asked.append(message) or True)
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        names = gui._get_schedule_parameter_names(schedule)
+        name = next(p.name for p in fam.custom_params if p.name in names)
+        fam.override_param(name, value="9")
+        schedule.family_overrides.setdefault(fam.name, {})[name] = {"value": "3"}
+        other = next((s for s in gui.catalog.schedules if s is not schedule), None)
+        if other is not None:
+            other.family_overrides.setdefault(fam.name, {})[name] = {"value": "4"}
+        rows_builder = lambda: gui._schedule_table_rows(schedule)  # noqa: E731
+        opened = []
+        table = OverrideTable(
+            root, names, rows=rows_builder(),
+            on_cell_action=lambda row, column: gui._family_cell_action(table, rows_builder, row, column),
+            on_family_extra_action=lambda family, text: opened.append((family, text)),
+            cell_menu=lambda row, column: gui._family_cell_menu(table, rows_builder, row, column),
+        )
+        column = names.index(name)
+        index = next(i for i, row in enumerate(table.rows) if row.get("family") == fam.name)
+        row = table.rows[index]
+        assert row["label"] == "In This Family" and row["cells"][column]["action"] == "Remove"
+        assert row["family_extra_actions"] == ["Edit Parameters..."]
+        common = [i for i, n in enumerate(names) if n.startswith("IPS_GROUP_")]
+        assert all(row["cells"][i].get("text") == "Common" and not row["cells"][i].get("action") for i in common)
+
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Remove {name} From {fam.name}..."
+
+        left, top, _width, _height = table.cell_bbox(index, column)
+        table._on_mouse_down(SimpleNamespace(x=left + 10, y=top + 5, state=0))
+        assert name not in {p.name for p in fam.params} and gui.catalog.get_param(name) is not None
+        assert name not in fam.overrides
+        assert name not in schedule.family_overrides.get(fam.name, {})
+        if other is not None:
+            assert name not in other.family_overrides.get(fam.name, {})
+        assert schedule.name in asked[0] and name in [p.name for p in schedule.params], "the column stays"
+        row = next(row for row in table.rows if row.get("family") == fam.name)
+        assert row["cells"][column]["action"] == "Add Parameter to Family"
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Add {name} To {fam.name}"
+
+        box = table._family_extra_boxes[(fam.name, "Edit Parameters...")]
+        table._on_mouse_down(SimpleNamespace(x=box[0] + 4, y=box[1] + 4, state=0))
+        assert opened == [(fam.name, "Edit Parameters...")]
+    finally:
+        root.destroy()
+
+
 def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
     root = tk.Tk()
     root.withdraw()
@@ -1551,8 +1616,12 @@ def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
         assert "ServiceClearance" in [param.name for param in gui.catalog.get_family("Family_K").params]
         assert cells(table.rows, "Default Value", "Family_K")[column] == ("", "inherited", True)
         assert not any(
-            cell.get("action") for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
+            cell.get("action") == "Add Parameter to Family"
+            for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
         )
+        # Its In This Family row now offers Remove there instead (user, 2026-12-28).
+        in_family = next(row for row in table.rows if row.get("family") == "Family_K")
+        assert in_family["label"] == "In This Family" and in_family["cells"][column]["action"] == "Remove"
         # Family_L still lacks ClearanceHeight, so its button stays.
         family_l_value = next(row for row in table.rows if row.get("family") == "Family_L")
         assert family_l_value["cells"][names.index("ClearanceHeight")]["action"] == "Add Parameter to Family"
@@ -2168,6 +2237,49 @@ def test_family_parameters_column_and_window_add_and_remove_on_save(monkeypatch)
         assert before[0] in asked[0]
         names = [p.name for p in fam.custom_params]
         assert other in names and before[0] not in names
+    finally:
+        root.destroy()
+
+
+def test_duplicate_family_copies_everything_and_can_join_its_schedules(monkeypatch):
+    """User, 2026-12-28: Duplicate Family... on the Families tab."""
+    gui = make_test_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    warnings = []
+    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warnings.append(title))
+    try:
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        name = fam.custom_params[0].name
+        fam.override_param(name, value="42")
+        gui.family_tree = _FakeTree()
+        assert gui._duplicate_selected_family() is None and warnings == ["Select a Family"]
+        gui.family_tree = None
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy"
+        copied = dialog.duplicate()
+        names = [f.name for f in gui.catalog.families]
+        assert names.index(copied.name) == names.index(fam.name) + 1, "right after the original"
+        assert [p.name for p in copied.custom_params] == [p.name for p in fam.custom_params]
+        assert (copied.client, copied.category, copied.description) == (fam.client, fam.category, fam.description)
+        assert copied.overrides[name]["value"] == "42"
+        copied.override_param(name, value="7")
+        assert fam.overrides[name]["value"] == "42", "its own copy of the overrides"
+        assert copied not in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy 2"
+        dialog.schedules_var.set(True)
+        second = dialog.duplicate()
+        assert second in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        dialog.name_var.set(fam.name)
+        assert dialog.duplicate() is None and warnings[-1] == "Cannot Duplicate Family"
+        dialog.destroy()
     finally:
         root.destroy()
 
@@ -3871,14 +3983,17 @@ def test_schedule_builder_default_header_edit_redraws_in_place(tmp_path, monkeyp
             assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert param.header_text == "NEW HEADER" and param.grid_column_width == 2.25
         assert gui._builder_session()["pending"]
-        # A rename (clicking the Name opens Swap; Rename Parameter Instead... renames) sets the columns
+        # A rename (clicking the Name opens Swap; Edit Parameter Instead... renames) sets the columns
         # again, in the same window; the column stays selected.
         monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
         table.selected_indices = {0}
         row = next(i for i, r in enumerate(table.rows) if r.get("param_field") == "name")
-        monkeypatch.setattr(table, "start_cell_edit", lambda r, c, current, on_commit, **kw: on_commit("Renamed Col"))
         picker = table.on_cell_double_click(row, 0)
-        find_button(picker, "Rename Parameter Instead...").invoke()
+        find_button(picker, "Edit Parameter Instead...").invoke()
+        root.update()
+        builder = find_window(root, "Parameter Name Builder")
+        builder.name_var.set("Renamed Col")
+        builder.save()
         root.update()
         assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert table.parameter_names[0] == "Renamed Col" and table.get_selected_parameter_names() == ["Renamed Col"]
