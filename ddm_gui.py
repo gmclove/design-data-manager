@@ -116,7 +116,11 @@ OVERRIDE_RULES = (
         "Family Default Value: set for one family. It replaces the Parameter Default Value for that "
         "family, in every schedule the family is in.\n"
         "Schedule Default Value: set for one family in one schedule. It replaces the Family and "
-        "Parameter Default Values in that schedule only."
+        "Parameter Default Values in that schedule only.\n"
+        "Type parameters: a Type parameter's value belongs to the family type, so it's the same in every "
+        "schedule. In a schedule, the Type/Default Value row sets the family's own value for one (and so "
+        "every schedule the family is in, and the RF Tools export); only Instance parameters get a "
+        "Schedule Default Value."
     )),
     ("Which Value Wins", (
         "The most specific level wins: Schedule Default Value, then Family Default Value, then "
@@ -144,7 +148,8 @@ OVERRIDE_RULES = (
     ("The Apply to All Families Rows", (
         "In a schedule, the Apply to All Families rows are a shortcut, not another level. They set every "
         "family in the schedule that has that column:\n"
-        "Default Value: becomes each family's Schedule Default Value, in this schedule only.\n"
+        "Type/Default Value: becomes each family's Schedule Default Value, in this schedule only; for a "
+        "Type parameter, each family's own value.\n"
         "Formula and Group Under: become each family's Family Default Formula or Group Under. "
         "Revit keeps these in the family, so they change the family in every schedule it's in.\n"
         "Each cell shows the shared value, \"(Varies)\" when the families differ, or blank when "
@@ -2123,7 +2128,9 @@ class DDMGUI(
 
     # What can be overridden, in table order, with its style-guide term and row label.
     _override_attributes = (
-        ("value", "Default Value", "Default Value"),
+        # Type/Default Value (user, 2026-12-28): for a Type parameter it's the family type's value, the same in
+        # every schedule, so on a schedule's family row it sets the family's own value.
+        ("value", "Default Value", "Type/Default Value"),
         ("formula", "Default Formula", "Default Formula"),
         ("group_under", "Default Group Under", "Default Group Under"),
         ("instance_param", "Instance or Type", "Instance or Type"),
@@ -2487,6 +2494,9 @@ class DDMGUI(
             set_here = fam.overrides if attribute in self._family_level_attributes else own_overrides
             cells = []
             for name in parameter_names:
+                if schedule is not None and attribute == "value":
+                    # A Type parameter's value is the family's own, whatever the schedule.
+                    set_here = fam.overrides if self.catalog.is_type_value(fam.name, name) else own_overrides
                 param = resolved.get(name)
                 combined = self.catalog.get_combined_param(name)
                 if param is None and combined is not None:
@@ -2561,7 +2571,8 @@ class DDMGUI(
                     continue
                 values = {
                     self._attribute_text(attribute, (
-                        schedule.family_overrides.get(fam.name, {}) if attribute == "value" else fam.overrides
+                        schedule.family_overrides.get(fam.name, {})
+                        if attribute == "value" and not self.catalog.is_type_value(fam.name, name) else fam.overrides
                     ).get(name, {}).get(attribute))
                     for fam in families
                 }
@@ -2627,7 +2638,8 @@ class DDMGUI(
         if attribute == "value":
             if param_name == SCHEDULE_FILTER_PARAM:
                 return "schedule"  # the schedule filter sets it
-            if "value" in schedule.family_overrides.get(fam.name, {}).get(param_name, {}):
+            if "value" in schedule.family_overrides.get(fam.name, {}).get(param_name, {}) and \
+                    not (fam.catalog is not None and fam.catalog.is_type_value(fam.name, param_name)):
                 return "schedule"
         return "family" if attribute in fam.overrides.get(param_name, {}) else "parameter"
 

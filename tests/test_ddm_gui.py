@@ -920,12 +920,12 @@ def test_schedule_table_shows_each_level_and_where_values_come_from(monkeypatch)
     assert cells(gui._schedule_table_rows(gui.catalog.get_schedule("S1")), "Default Header", "Parameter") == [
         ("WIDTH (IN)", "set", True)]
     assert "Default Header" not in [row["label"] for row in gui._family_window_rows(gui.catalog.get_family("F1"))]
-    assert cells(rows, "Default Value", "Parameter") == [("1", "set", True)]
-    assert cells(rows, "Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
-    assert cells(rows, "Default Value", "F1") == [("5", "inherited", True)]
-    assert cells(rows, "Default Value", "F2") == [("9", "set", True)]
+    assert cells(rows, "Type/Default Value", "Parameter") == [("1", "set", True)]
+    assert cells(rows, "Type/Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F1") == [("5", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F2") == [("9", "set", True)]
     # F3's formula sets its value, so there's no value to show or edit.
-    assert cells(rows, "Default Value", "F3") == [("Formula in Use", "inherited", False)]
+    assert cells(rows, "Type/Default Value", "F3") == [("Formula in Use", "inherited", False)]
     # Formula and group under belong to the family; in a schedule they set the family's own.
     assert cells(rows, "Default Formula", "F3") == [("Height * 2", "set", True)]
     assert cells(rows, "Default Group Under", "F3") == [("", "inherited", True)]
@@ -939,14 +939,14 @@ def test_schedule_table_shows_each_level_and_where_values_come_from(monkeypatch)
             if row["label"] == label and current == section:
                 return [cell.get("bold", False) for cell in row["cells"]]
 
-    assert [bold("Default Value", section) for section in ("F1", "F2", "F3")] == [[True], [True], [False]]
-    assert bold("Default Value", "Parameter") == [False]
-    assert bold("Default Value", "Apply to All Families") == [False]
+    assert [bold("Type/Default Value", section) for section in ("F1", "F2", "F3")] == [[True], [True], [False]]
+    assert bold("Type/Default Value", "Parameter") == [False]
+    assert bold("Type/Default Value", "Apply to All Families") == [False]
     assert bold("Default Formula", "F3") == [True] and bold("Default Formula", "Parameter") == [True]
     assert bold("Default Header", "Parameter") == [True]
     gui._override_value(("F3", "S1"), "Width", "4")
     rows = gui._schedule_table_rows(gui.catalog.get_schedule("S1"))
-    assert bold("Default Value", "Parameter") == [False]  # every family now sets its own
+    assert bold("Type/Default Value", "Parameter") == [False]  # every family now sets its own
 
 
 def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch):
@@ -955,7 +955,7 @@ def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch)
     monkeypatch.setattr(gui, "_ask_override_scope", answering({}, asked))
     schedule = gui.catalog.get_schedule("S1")
 
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("", "inherited", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("", "inherited", True)]
 
     assert gui._override_all_families("S1", "Width", "7") is True
 
@@ -963,10 +963,10 @@ def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch)
     for family in ("F1", "F2", "F3"):
         assert gui.catalog.resolved_value((family, "S1"), "Width") == "7"
     assert gui.catalog.resolved_value(("F1", "S2"), "Width") == "1"
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("7", "set", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("7", "set", True)]
 
     gui._override_value(("F2", "S1"), "Width", "9")
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
 
     gui._override_all_families("S1", "Width", "")
     assert schedule.family_overrides == {}
@@ -982,7 +982,7 @@ def test_all_families_formula_and_group_under_set_each_familys_family_default(mo
     schedule = gui.catalog.get_schedule("S1")
     rows = gui._schedule_table_rows(schedule)
     assert [row["label"] for row in rows if row.get("all_families")] == [
-        "Default Value", "Default Formula", "Default Group Under", "Instance or Type",
+        "Type/Default Value", "Default Formula", "Default Group Under", "Instance or Type",
     ]
     assert cells(rows, "Default Formula", "Apply to All Families") == [("", "inherited", True)]
 
@@ -1216,7 +1216,7 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     param = gui.catalog.get_param("Width")
     rows_builder = lambda: gui._schedule_table_rows(schedule)  # noqa: E731
     rows = rows_builder()
-    for label in ("Name", "Default Header", "Default Value", "Default Formula", "Default Group Under", "Instance or Type"):
+    for label in ("Name", "Default Header", "Type/Default Value", "Default Formula", "Default Group Under", "Instance or Type"):
         assert cells(rows, label, "Parameter")[0][2] is True, label
     # The family window's Parameter section stays read-only.
     family_rows = gui._family_window_rows(gui.catalog.get_family("F1"))
@@ -1231,7 +1231,7 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
         gui._edit_table_cell(table, rows_builder, "S1", row, 0, on_columns_changed=lambda field: changed.append(field))
         return table.edits[-1]
 
-    assert edit("Default Value", "4")["placeholder"] == "Sets the Parameter for Every Family and Schedule"
+    assert edit("Type/Default Value", "4")["placeholder"] == "Sets the Parameter for Every Family and Schedule"
     assert param.value == "4"
     assert gui.catalog.resolved_value(("F1", "S2"), "Width") == "4"  # every schedule
     assert edit("Instance or Type", "Type")["choices"] == ["Instance", "Type"]
@@ -1345,10 +1345,10 @@ def test_family_table_edits_family_level_and_shades_missing_columns(monkeypatch)
 
     assert cells(rows, "Default Group Under", "Parameter") == [("Dimensions", "set", False), ("", "set", False)]
     assert cells(rows, "Default Group Under", "F1") == [("Dimensions", "inherited", True), ("Construction", "set", True)]
-    assert cells(rows, "Default Value", "F1") == [("1", "inherited", True), ("", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F1") == [("1", "inherited", True), ("", "inherited", True)]
 
     schedule_rows = gui._schedule_table_rows(gui.catalog.add_schedule("S", ["F1"], field_names=["Width", "Ghost"]))
-    assert cells(schedule_rows, "Default Value", "F1") == [("1", "inherited", True)]
+    assert cells(schedule_rows, "Type/Default Value", "F1") == [("1", "inherited", True)]
 
 
 def test_formula_override_offers_only_the_parameter_default(monkeypatch):
@@ -1614,7 +1614,7 @@ def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
         table._on_mouse_down(SimpleNamespace(x=left + 10, y=top + 5, state=0))
 
         assert "ServiceClearance" in [param.name for param in gui.catalog.get_family("Family_K").params]
-        assert cells(table.rows, "Default Value", "Family_K")[column] == ("", "inherited", True)
+        assert cells(table.rows, "Type/Default Value", "Family_K")[column] == ("", "inherited", True)
         assert not any(
             cell.get("action") == "Add Parameter to Family"
             for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
@@ -1905,7 +1905,7 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         schedule.rename_header_group(["Length", "Width"], "Dimensions")
         table.set_groups(schedule.header_groups)
 
-        assert cells(table.rows, "Default Value", "Family_A")[1] == ("Override Width", "set", True)
+        assert cells(table.rows, "Type/Default Value", "Family_A")[1] == ("Override Width", "set", True)
 
         # One click on Family_A's Width value edits it; type a new one and save.
         monkeypatch.setattr(gui, "_ask_override_scope", answering({}))
@@ -1928,7 +1928,7 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         assert table._cell_editor is None
         assert gui.catalog.resolved_value(("Family_A", "Schedule A"), "Width") == "3.5"
-        assert cells(table.rows, "Default Value", "Family_A")[1] == ("3.5", "set", True)
+        assert cells(table.rows, "Type/Default Value", "Family_A")[1] == ("3.5", "set", True)
     finally:
         root.destroy()
 
@@ -4718,7 +4718,7 @@ def test_a_family_can_be_given_no_formula_from_the_schedule_builder(monkeypatch)
     assert cells(rows, "Default Formula", "F1") == [("(No Formula)", "set", True)]
     assert cells(rows, "Default Formula", "F2") == [("1 + 1", "inherited", True)]
     # F1's value is editable again: it has no formula.
-    assert cells(rows, "Default Value", "F1")[0][0] != "Formula in Use"
+    assert cells(rows, "Type/Default Value", "F1")[0][0] != "Formula in Use"
 
     gui._override_all_families("S1", "Width", "(No Formula)", "formula")
     rows = gui._schedule_table_rows(schedule)

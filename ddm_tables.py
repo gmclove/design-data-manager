@@ -150,6 +150,8 @@ def catalog_from_tables(params=None, families=None, links=None, entries=None, he
                 schedule.set_section_group_caption(group["parameter_names"], group["caption"])
             except ValueError as exc:
                 issues.append(f"Schedule '{schedule.name}', header group '{group['caption']}': {exc}")
+    # A Type parameter's value is the family type's (user, 2026-12-28), as when a saved database loads.
+    catalog.move_type_values_to_families()
     return catalog, issues
 
 

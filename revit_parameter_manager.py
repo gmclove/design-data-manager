@@ -2851,6 +2851,9 @@ class Schedule(object):
 		resolved = []
 		for param in fam.resolved_params():
 			overrides = dict(schedule_overrides.get(param.name, {}))
+			if not param.instance_param and param.name != SCHEDULE_FILTER_PARAM:
+				# A Type parameter's value is the family type's, the same in every schedule (user, 2026-12-28).
+				overrides.pop('value', None)
 			if param.name == SCHEDULE_FILTER_PARAM:
 				overrides['value'] = self.resolved_filter_value
 			resolved.append(param.with_overrides(**overrides))
@@ -3910,6 +3913,48 @@ class Catalog(object):
 			number += 1
 		return candidate
 
+	def is_type_value(self, family_name, param_name):
+		"""Whether ``param_name`` is a Type parameter in family ``family_name`` (its own Instance or Type
+		included), so its value is the family type's, not a schedule's. The schedule filter parameter isn't:
+		each schedule sets it."""
+		fam = self.get_family(family_name)
+		if fam is None or param_name == SCHEDULE_FILTER_PARAM:
+			return False
+		param = next((item for item in fam.resolved_params() if item.name == param_name), None)
+		return param is not None and not param.instance_param
+
+	def move_type_values_to_families(self):
+		"""Schedule Default Values on Type parameters become the family's own value (user, 2026-12-28: a type
+		value is the same in every schedule, and the RF Tools export takes the family's). One whose family
+		already has another value, or that schedules disagree on, stays where it is (Revit never used it).
+		Returns ``[(family, parameter, value)]`` moved."""
+		moved = []
+		for schedule in self.schedules:
+			for family_name, overrides in list(schedule.family_overrides.items()):
+				for param_name, attributes in list(overrides.items()):
+					if 'value' not in attributes or not self.is_type_value(family_name, param_name):
+						continue
+					fam = self.get_family(family_name)
+					value = attributes['value']
+					own = fam.overrides.get(param_name, {})
+					if 'value' in own and own['value'] != value:
+						continue
+					others = {other.family_overrides.get(family_name, {}).get(param_name, {}).get('value', value)
+							  for other in self.schedules}
+					if len(others) > 1:
+						continue
+					if 'value' not in own:
+						fam.override_param(param_name, value=value)
+						moved.append((family_name, param_name, value))
+					del attributes['value']
+					if not attributes:
+						del overrides[param_name]
+				if not overrides:
+					del schedule.family_overrides[family_name]
+		for schedule in self.schedules:
+			schedule.refresh_params()
+		return moved
+
 	def remove_family_param(self, family_name, param_name):
 		"""Take ``param_name`` out of family ``family_name`` (the parameter stays in the database), with the
 		family's own settings for it and its Schedule Default Values for it on every schedule (user,
@@ -4006,6 +4051,15 @@ class Catalog(object):
 		``(family_name, schedule_name)`` for that family in one schedule only.
 		"""
 		family_name, schedule_name = location
+		if schedule_name is not None and 'value' in overrides and self.is_type_value(family_name, param_name):
+			# A Type parameter's value is the family type's (user, 2026-12-28): it goes to the family itself, the
+			# same in every schedule, and so to the RF Tools export.
+			value_only = {'value': overrides.pop('value')}
+			self.get_family(family_name).override_param(param_name, **value_only)
+			if not overrides:
+				for schedule in self.schedules:
+					schedule.refresh_params()
+				return None
 		if schedule_name is None:
 			fam = self.get_family(family_name)
 			if fam is None:
@@ -4190,6 +4244,7 @@ class Catalog(object):
 		for schedule_data in data.get('schedules', []):
 			Schedule.from_dict(schedule_data, catalog=catalog)
 		catalog.complete_section_blocks()
+		catalog.move_type_values_to_families()
 		# An older file may hold a schedule format its column's type can't use; Revit would refuse it.
 		for schedule in catalog.schedules:
 			for param in schedule.params:

@@ -970,7 +970,13 @@ explanation is kept in `OVERRIDE_RULES` in `ddm_gui.py`, so keep it in step with
 | --- | --- | --- |
 | Parameter Default Value | the parameter | every family and schedule that doesn't override it |
 | Family Default Value | one family | that family, in every schedule it's in |
-| Schedule Default Value | one family in one schedule | that family, in that schedule only |
+| Schedule Default Value | one family in one schedule | that family, in that schedule only (Instance parameters only) |
+
+**Type parameters** (2026-12-28): a Type parameter's value belongs to the family type, so it's the same in
+every schedule. The row is called **Type/Default Value**. In a schedule, editing it for a Type parameter sets
+the family's own value (its Family Default Value), which every schedule the family is in uses, and which the
+RF Tools export writes. Schedule Default Values saved earlier on Type parameters move to their families when
+the database opens (unless the family already has a different value; Revit never used them).
 
 **Which value wins:** the most specific one. A Schedule Default Value beats a Family Default
 Value, and a Family Default Value beats the Parameter Default Value. If you clear an override
@@ -1034,7 +1040,8 @@ Enter or clicking away saves, Tab moves to the next cell, and Escape cancels.
 
 **Apply to All Families rows:** in a schedule, these rows are a shortcut, not another level. They set
 every family in the schedule that has that column:
-- **Default Value** becomes each family's Schedule Default Value, in this schedule only.
+- **Type/Default Value** becomes each family's Schedule Default Value, in this schedule only; for a Type
+  parameter, each family's own value.
 - **Formula** and **Group Under** become each family's Family Default Formula or Group Under.
   Revit keeps these in the family, so they change the family in every schedule it's in.
 - **Instance or Type** (a drop-down) sets each family's own Instance or Type the same way.

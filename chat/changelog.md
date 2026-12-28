@@ -2,6 +2,18 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Type values reach the RF Tools export; Type/Default Value row
+- User: type values weren't coming through in the RF Tools export; call the row Type/Default Value and treat it
+  as such. Cause: a value set on a schedule's family row was a Schedule Default Value, which the RF Tools export
+  (one template per family) never reads; the live database had four on Type parameter `IPS_TAG_EquipID_Abbrev`
+  (FUME HOOD SCHEDULE: ARM, BSC, CH, FH), exported as the parameter's `xxx`.
+- A Type parameter's value is now the family's: `Catalog.apply_override` sends a schedule-level value on a Type
+  parameter (`is_type_value`, the family's own Instance or Type included; not the schedule filter parameter) to
+  the family; `Schedule.resolved_family_params` ignores a schedule value on one; loading moves older ones to the
+  family (`move_type_values_to_families`, after a JSON or CSV load) unless the family has another value.
+- The row label is **Type/Default Value** in the Schedule Builder, family and section tables; the Builder shows
+  a Type parameter's value as the family's.
+
 ## 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder
 - User: the Rename Parameter Instead button (in the Swap window that clicking a column's Name opens, in the
   Schedule Builder and the section window) should lead to the edit parameter window so the naming scheme is
