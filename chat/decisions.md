@@ -143,6 +143,11 @@ Standing rules that every design has to meet. Check new work against them.
   Inside Section (every schedule). The Schedule Builder shows a Section row (one band per section the schedule
   links to; sections inside it are listed on hover).
 
+- **A Type parameter's value is the family's, for now** (user, 2026-12-28). A schedule can't give a Type parameter a
+  value of its own: it goes to the family (one value per family), so the RF Tools export takes it. Interim: family
+  types are planned for the database (see plan.md), and this may have to be undone when each type holds its own
+  values.
+
 ## Model
 - **Model objects are the source of truth; the GUI should be a view on them.** The `Catalog`
   object owns params, families and schedules (no more class-level `_instances` registries).

@@ -132,6 +132,13 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
 - [x] Add parameters from the GUI (Parameter Name Builder).
 - [x] Remove parameters, families and schedules from the GUI (Delete buttons on the main tabs, 2026-11-09).
 - [ ] Add families from the GUI (schedules: Duplicate Schedule...).
+- [ ] Future development (user, 2026-12-28): **family types in the DDM database**. Families will have types, each
+      with its own Type parameter values. This will likely undo part of the 2026-12-28 Type/Default Value work:
+      today a Type parameter has one value per family (`Catalog.apply_override` sends a schedule value on a Type
+      parameter to the family, `Schedule.resolved_family_params` ignores schedule values on one, and loading moves
+      older ones to the family with `move_type_values_to_families`). With types, values belong to each type, so
+      revisit those three, the Type/Default Value row, the RF Tools export (one row per family template today) and
+      the Families tab's value comparison (current type only).
 - [ ] Family sync (branch `family-sync`, 2026-12-14): build the add-in on Windows and test Apply in a copy of a
       project. One family at a time from Sync with Revit's Families tab (branch `family-sync-tab`, 2026-12-28):
       build, then in a copy of a project try Read From Revit, Keep Revit's on a row, and Save and Update Revit
