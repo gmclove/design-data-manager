@@ -271,7 +271,7 @@ Sync with Revit has two tabs: **Schedules** (Changes, New Schedules and Column W
 
 1. Pick a family on the left (Search narrows the list) and click **Read From Revit**. With Revit open and the
    add-in loaded, Revit opens that family in the background in the active project, reads its parameters and
-   closes it unchanged. The tab picks up the answer within a few seconds; **Read From Revit** shows when.
+   closes it unchanged. The tab picks up the answer within a few seconds; **Last Read** shows when, and **Changes** how many rows differ.
    A family the project doesn't have says **Not in the project**.
 2. The right side lists how Revit's family differs from the database's: parameters **Not in Revit's Family**
    or **Only in Revit's Family**, and **Instance or Type**, **Group Under**, **Formula** and **Value**

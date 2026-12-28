@@ -51,7 +51,7 @@ class FamilySyncWindows:
 
         # Left: the database's families.
         left = ttk.Frame(panes)
-        panes.add(left, weight=1)
+        panes.add(left, weight=2)
         search_bar = ttk.Frame(left)
         search_bar.pack(fill="x", pady=(0, 4))
         ttk.Label(search_bar, text="Search:").pack(side="left", padx=(0, 6))
@@ -60,11 +60,11 @@ class FamilySyncWindows:
         family_tree = ttk.Treeview(left, columns=("read", "differences"), show="tree headings", selectmode="browse",
                                    height=18)
         family_tree.heading("#0", text="Family")
-        family_tree.heading("read", text="Read From Revit")
-        family_tree.heading("differences", text="Differences")
-        family_tree.column("#0", width=300)
-        family_tree.column("read", width=150)
-        family_tree.column("differences", width=90, anchor="center")
+        family_tree.heading("read", text="Last Read")
+        family_tree.heading("differences", text="Changes")
+        family_tree.column("#0", width=250, stretch=True)
+        family_tree.column("read", width=120, stretch=False)
+        family_tree.column("differences", width=85, stretch=False, anchor="center")
         family_tree.pack(fill="both", expand=True)
         left_buttons = ttk.Frame(left)
         left_buttons.pack(fill="x", pady=(4, 0))
@@ -75,21 +75,25 @@ class FamilySyncWindows:
 
         # Right: how the selected family differs.
         right = ttk.Frame(panes)
-        panes.add(right, weight=2)
+        panes.add(right, weight=3)
         heading = ttk.Label(right, text="Select a family.", style="Section.TLabel")
         heading.pack(anchor="w")
         columns = ("change", "database", "revit", "keep", "details")
         diff_tree = ttk.Treeview(right, columns=columns, show="tree headings", selectmode="extended", height=16)
         diff_tree.heading("#0", text="Parameter")
-        diff_tree.column("#0", width=230)
-        for column, text, width in (("change", "Change", 140), ("database", "DDM Value", 140),
-                                    ("revit", "Revit Value", 140), ("keep", "Keep", 90), ("details", "Details", 300)):
+        diff_tree.column("#0", width=210, stretch=False)
+        for column, text, width in (("change", "Change", 140), ("database", "DDM Value", 110),
+                                    ("revit", "Revit Value", 110), ("keep", "Keep", 150), ("details", "Details", 260)):
             diff_tree.heading(column, text=text)
-            diff_tree.column(column, width=width)
+            diff_tree.column(column, width=width, minwidth=60, stretch=column == "details")
+        diff_tree.column("details", width=420)
         diff_tree.tag_configure("needs_choice", background="#fef9c3")
         diff_tree.tag_configure("to_revit", background="#dbeafe")
         diff_tree.tag_configure("into_ddm", background="#dcfce7")
+        diff_scroll = ttk.Scrollbar(right, orient="horizontal", command=diff_tree.xview)
+        diff_tree.configure(xscrollcommand=diff_scroll.set)
         diff_tree.pack(fill="both", expand=True)
+        diff_scroll.pack(fill="x")
         choice_bar = ttk.Frame(right)
         choice_bar.pack(fill="x", pady=(4, 0))
         summary = ttk.Label(right, text="")
@@ -294,6 +298,14 @@ class FamilySyncWindows:
         fill_families()
         fill_differences()
         frame.after(POLL_MS, poll)
+
+        def place_divider(_event=None):
+            # The family list wide enough for its three columns; the rest for the differences.
+            if panes.winfo_width() > 1:
+                panes.sashpos(0, min(480, panes.winfo_width() // 2))
+                panes.unbind("<Map>")
+
+        panes.bind("<Map>", lambda _event: panes.after_idle(place_divider))
         # For tests.
         frame.family_tree, frame.diff_tree, frame.search_var = family_tree, diff_tree, search_var
         frame.read_from_revit, frame.apply, frame.set_choice = read_from_revit, apply, set_choice
