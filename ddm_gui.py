@@ -60,6 +60,7 @@ from ddm_sync_window import SyncFromRevitWindows
 from ddm_schedule_notes import ScheduleNotesWindows
 from ddm_override_table import OverrideTable, PlaceholderEntry, _wrap_text_segment  # noqa: F401 (tests import the first two from here)
 from ddm_linker import LinkerWindows
+from ddm_family_sync import FamilySyncWindows
 from ddm_schedule_builder import ScheduleBuilderWindows
 from ddm_schedule_import import ScheduleImportWindows
 from ddm_sheet_parts import SheetPartsWindows
@@ -181,7 +182,7 @@ OVERRIDE_RULES = (
 class DDMGUI(
     SectionWindows, CombinedParamWindows, FormulaBuilderWindows, WidthReviewWindows, ScheduleImportWindows, SheetPartsWindows, ScheduleBuilderWindows,
     LinkerWindows,
-    RevitSyncWindows, SyncFromRevitWindows, ScheduleNotesWindows,
+    RevitSyncWindows, SyncFromRevitWindows, FamilySyncWindows, ScheduleNotesWindows,
 ):
     """Tkinter review/edit GUI over a parameter ``Catalog``.
 

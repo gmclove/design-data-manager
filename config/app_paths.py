@@ -92,6 +92,18 @@ def get_revit_apply_path(database_path):
     return get_database_output_paths(database_path)["macro"].with_suffix(".revit-apply.json")
 
 
+def get_family_read_request_path(database_path):
+    """Where the Families tab of Sync with Revit asks the add-in to read families' parameters (user,
+    2026-12-23); the add-in reads them, writes ``get_revit_families_path`` and removes this file."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".family-read.json")
+
+
+def get_revit_families_path(database_path):
+    """Where the add-in writes the families it read for the Families tab: each family's parameters as the
+    project has them. Not a Save output."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".revit-families.json")
+
+
 def get_linker_table_path(database_path):
     """Where the add-in's Linker Table button writes a project's Linker elements for this database
     (next to the review snapshot). Not a Save output."""

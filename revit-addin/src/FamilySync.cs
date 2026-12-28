@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace DesignDataManager.Revit
 {
@@ -263,7 +264,8 @@ namespace DesignDataManager.Revit
 
         /// <summary>Make the family's parameters the database's; needs an open transaction in the family.</summary>
         private static void Update(
-            FamilyManager manager, DdmFamilySpec spec, Dictionary<string, ExternalDefinition> definitions, List<string> problems)
+            FamilyManager manager, DdmFamilySpec spec, Dictionary<string, ExternalDefinition> definitions, List<string> problems,
+            ISet<string>? removeOnly = null)
         {
             var parameters = new Dictionary<DdmFamilyParameter, FamilyParameter>();
             // Every parameter first, so formulas can use the ones just added.
@@ -345,8 +347,10 @@ namespace DesignDataManager.Revit
             }
             // Parameters the database doesn't list go last: a formula above may have used one. One a
             // dimension, label or other formula still uses stays, and is reported.
+            // Updating in place (the Families tab) removes only the ones chosen there (removeOnly).
             List<FamilyParameter> extra = manager.GetParameters()
-                .Where(parameter => IsRemovable(parameter) && !spec.Parameters.Any(wanted => Matches(parameter, wanted)))
+                .Where(parameter => IsRemovable(parameter) && !spec.Parameters.Any(wanted => Matches(parameter, wanted))
+                    && (removeOnly == null || removeOnly.Contains(parameter.Definition.Name)))
                 .ToList();
             for (int pass = 0; pass < 3 && extra.Count > 0; pass++)
             {
@@ -433,6 +437,142 @@ namespace DesignDataManager.Revit
         private static bool IsRemovable(FamilyParameter parameter) =>
             parameter.Id.Value > 0
             && !(parameter.Definition is InternalDefinition definition && definition.BuiltInParameter != BuiltInParameter.INVALID);
+
+        /// <summary>
+        /// A family's parameters as the Families tab compares them (user, 2026-12-23; Python: family_sync): the
+        /// ones someone added, each with its GUID when shared, Instance or Type, group, formula and the current
+        /// type's value as Revit shows it. Opens the family in the background and closes it unchanged.
+        /// </summary>
+        public static JsonObject Read(Document doc, Family family)
+        {
+            var parameters = new JsonArray();
+            Document familyDoc = doc.EditFamily(family);
+            try
+            {
+                FamilyManager manager = familyDoc.FamilyManager;
+                FamilyType? type = manager.CurrentType;
+                foreach (FamilyParameter parameter in manager.GetParameters().OrderBy(item => item.Definition.Name))
+                {
+                    if (!IsRemovable(parameter))
+                    {
+                        continue;
+                    }
+                    string value = "";
+                    if (type != null && type.HasValue(parameter))
+                    {
+                        value = parameter.StorageType == StorageType.String
+                            ? type.AsString(parameter) ?? ""
+                            : type.AsValueString(parameter) ?? "";
+                    }
+                    parameters.Add(new JsonObject
+                    {
+                        ["name"] = parameter.Definition.Name,
+                        ["guid"] = parameter.IsShared ? parameter.GUID.ToString() : "",
+                        ["shared"] = parameter.IsShared,
+                        ["instance"] = parameter.IsInstance,
+                        ["group"] = GroupName(parameter.Definition.GetGroupTypeId()),
+                        ["formula"] = (parameter.Formula ?? "").Trim(),
+                        ["value"] = value,
+                    });
+                }
+            }
+            finally
+            {
+                familyDoc.Close(false);
+            }
+            return new JsonObject
+            {
+                ["found"] = true,
+                ["category"] = family.FamilyCategory?.Name ?? "",
+                ["read_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                ["read_by"] = Environment.UserName,
+                ["parameters"] = parameters,
+            };
+        }
+
+        /// <summary>
+        /// Bring one family in line with the database in place (user, 2026-12-23: the Families tab), keeping its
+        /// placed instances: the family is edited and loaded back over itself. Parameters the database doesn't
+        /// list stay, except those in ``remove``. Returns the summary line; problems go to ``problems``.
+        /// </summary>
+        public static string UpdateInPlace(Document doc, Family family, DdmFamilySpec spec, DdmFamilyData data,
+            ISet<string> remove, List<string> problems)
+        {
+            Document familyDoc = doc.EditFamily(family);
+            try
+            {
+                List<string> differences = Differences(familyDoc.FamilyManager, spec)
+                    .Where(line => !line.StartsWith("removes ", StringComparison.Ordinal)
+                        || remove.Contains(line.Substring("removes ".Length)))
+                    .ToList();
+                if (differences.Count == 0)
+                {
+                    return $"{spec.Name}: already matches the database.";
+                }
+                Dictionary<string, ExternalDefinition> definitions = SharedDefinitions(familyDoc.Application, data.SharedParameterFile);
+                using (var transaction = new Transaction(familyDoc, "Design Data Manager parameters"))
+                {
+                    transaction.Start();
+                    Update(familyDoc.FamilyManager, spec, definitions, problems, remove);
+                    transaction.Commit();
+                }
+                Family loaded = familyDoc.LoadFamily(doc, new OverwriteFamily());
+                using (var record = new Transaction(doc, "Design Data Manager: record family " + spec.Name))
+                {
+                    record.Start();
+                    Record(loaded ?? family, spec.Signature);
+                    record.Commit();
+                }
+                return $"{spec.Name}: " + string.Join("; ", differences.Take(6))
+                    + (differences.Count > 6 ? $"; and {differences.Count - 6} more" : "");
+            }
+            finally
+            {
+                familyDoc.Close(false);
+            }
+        }
+
+        /// <summary>Loading a family over itself: take the family's parameter values too.</summary>
+        private sealed class OverwriteFamily : IFamilyLoadOptions
+        {
+            public bool OnFamilyFound(bool familyInUse, out bool overwriteParameterValues)
+            {
+                overwriteParameterValues = true;
+                return true;
+            }
+
+            public bool OnSharedFamilyFound(Family sharedFamily, bool familyInUse, out FamilySource source,
+                out bool overwriteParameterValues)
+            {
+                source = FamilySource.Family;
+                overwriteParameterValues = true;
+                return true;
+            }
+        }
+
+        private static Dictionary<string, string>? _groupNames;
+
+        /// <summary>A GroupTypeId's property name, e.g. "MechanicalAirflow"; "" for Other (no group).</summary>
+        private static string GroupName(ForgeTypeId? id)
+        {
+            if (id == null || string.IsNullOrEmpty(id.TypeId))
+            {
+                return "";
+            }
+            if (_groupNames == null)
+            {
+                _groupNames = new Dictionary<string, string>();
+                foreach (PropertyInfo property in typeof(GroupTypeId).GetProperties(BindingFlags.Public | BindingFlags.Static))
+                {
+                    if (property.GetValue(null) is ForgeTypeId value && !string.IsNullOrEmpty(value.TypeId)
+                        && !_groupNames.ContainsKey(value.TypeId))
+                    {
+                        _groupNames[value.TypeId] = property.Name;
+                    }
+                }
+            }
+            return _groupNames.TryGetValue(id.TypeId, out string? name) ? name : "";
+        }
 
         private static ForgeTypeId? GroupId(string name)
         {

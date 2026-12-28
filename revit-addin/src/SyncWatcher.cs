@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace DesignDataManager.Revit
 {
@@ -24,6 +25,9 @@ namespace DesignDataManager.Revit
 
         private readonly ExternalEvent _event;
         private FileSystemWatcher? _dataWatcher;
+        // The app's Families tab asking for families to be read (user, 2026-12-23).
+        private FileSystemWatcher? _readWatcher;
+        private volatile bool _readPending;
         private FileSystemWatcher? _settingsWatcher;
         private System.Threading.Timer? _settle;
         private string? _watchedPath;
@@ -52,7 +56,7 @@ namespace DesignDataManager.Revit
             }
             application.ControlledApplication.DocumentOpened += (_, _) =>
             {
-                if (_pending)
+                if (_pending || _readPending)
                 {
                     _event.Raise();
                 }
@@ -62,7 +66,8 @@ namespace DesignDataManager.Revit
 
         private void OnViewActivated(object? sender, ViewActivatedEventArgs e)
         {
-            if (_pending && e.PreviousActiveView?.Document?.PathName != e.CurrentActiveView?.Document?.PathName)
+            if ((_pending || _readPending)
+                && e.PreviousActiveView?.Document?.PathName != e.CurrentActiveView?.Document?.PathName)
             {
                 _event.Raise();
             }
@@ -90,6 +95,33 @@ namespace DesignDataManager.Revit
             _dataWatcher.Changed += (_, _) => Saved();
             _dataWatcher.Created += (_, _) => Saved();
             _dataWatcher.Renamed += (_, _) => Saved();
+
+            _readWatcher?.Dispose();
+            _readWatcher = null;
+            string? readRequest = AddinSettings.FamilyReadRequestPath();
+            string? readFolder = readRequest == null ? null : Path.GetDirectoryName(readRequest);
+            if (readRequest != null && readFolder != null && Directory.Exists(readFolder))
+            {
+                _readWatcher = new FileSystemWatcher(readFolder, Path.GetFileName(readRequest))
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                    EnableRaisingEvents = true,
+                };
+                _readWatcher.Changed += (_, _) => ReadRequested();
+                _readWatcher.Created += (_, _) => ReadRequested();
+                _readWatcher.Renamed += (_, _) => ReadRequested();
+                if (File.Exists(readRequest))
+                {
+                    ReadRequested();  // asked for while Revit was closed
+                }
+            }
+        }
+
+        private void ReadRequested()
+        {
+            _readPending = true;
+            _settle?.Dispose();
+            _settle = new System.Threading.Timer(_ => _event.Raise(), null, SettleMilliseconds, System.Threading.Timeout.Infinite);
         }
 
         private void Saved()
@@ -101,6 +133,19 @@ namespace DesignDataManager.Revit
 
         public void Execute(UIApplication application)
         {
+            if (_readPending)
+            {
+                try
+                {
+                    ReadFamilies(application);
+                }
+                catch (Exception ex)
+                {
+                    _readPending = false;
+                    TaskDialog.Show(Title, "Reading families for the Design Data Manager went wrong:\n\n"
+                        + ex.GetType().Name + ": " + ex.Message + "\n\nNothing was changed.");
+                }
+            }
             // Any error is shown, not left to Revit (user, 2026-12-22: it froze or closed Revit, with no message).
             try
             {
@@ -271,6 +316,8 @@ namespace DesignDataManager.Revit
             }
             string project, sentBy;
             var guids = new HashSet<string>();
+            // The Families tab's families (user, 2026-12-23): each with the parameters to remove from it.
+            var familyRequests = new Dictionary<string, HashSet<string>>();
             try
             {
                 using JsonDocument json = JsonDocument.Parse(File.ReadAllText(path));
@@ -287,6 +334,21 @@ namespace DesignDataManager.Revit
                 {
                     guids.Add(item.GetProperty("guid").GetString() ?? "");
                 }
+                if (root.TryGetProperty("families", out JsonElement families) && families.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in families.EnumerateArray())
+                    {
+                        var remove = new HashSet<string>();
+                        if (item.TryGetProperty("remove", out JsonElement names) && names.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement removed in names.EnumerateArray())
+                            {
+                                remove.Add(removed.GetString() ?? "");
+                            }
+                        }
+                        familyRequests[item.GetProperty("name").GetString() ?? ""] = remove;
+                    }
+                }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
                 || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
@@ -299,38 +361,59 @@ namespace DesignDataManager.Revit
             }
             List<DdmSchedule> chosen = check.ToApply.Concat(check.ChangedInBoth)
                 .Where(spec => guids.Contains(spec.Guid)).ToList();
-            if (chosen.Count == 0)
+            if (chosen.Count == 0 && familyRequests.Count == 0)
             {
                 // Already as the database has them.
                 TryDelete(path);
                 return true;
             }
             List<DdmSchedule> alsoInRevit = chosen.Where(check.ChangedInBoth.Contains).ToList();
+            var what = new List<string>();
+            if (chosen.Count > 0)
+            {
+                what.Add($"{chosen.Count} schedule(s)");
+            }
+            if (familyRequests.Count > 0)
+            {
+                what.Add($"{familyRequests.Count} famil{(familyRequests.Count == 1 ? "y" : "ies")}");
+            }
+            string familyText = familyRequests.Count == 0 ? "" :
+                "\n\nFamilies, updated in place to the database's parameters (placed instances stay):\n"
+                + string.Join("\n", familyRequests.Select(pair => "  " + pair.Key
+                    + (pair.Value.Count > 0 ? $" (removing {string.Join(", ", pair.Value)})" : "")));
             var dialog = new TaskDialog(Title)
             {
-                MainInstruction = $"Update {chosen.Count} schedule(s) from the Design Data Manager?",
+                MainInstruction = $"Update {string.Join(" and ", what)} from the Design Data Manager?",
                 MainContent = (sentBy.Length > 0 ? $"Chosen by {sentBy} in Sync with Revit:\n" : "Chosen in Sync with Revit:\n")
-                    + ShortList(chosen)
+                    + (chosen.Count > 0 ? ShortList(chosen) : "")
                     + (alsoInRevit.Count > 0
                         ? "\n\nAlso changed in Revit since the last sync; Revit's changes to them are replaced:\n" + ShortList(alsoInRevit)
-                        : ""),
+                        : "")
+                    + familyText,
                 CommonButtons = TaskDialogCommonButtons.Close,
                 FooterText = "Close: ask again when a project is next opened or switched to.",
             };
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Update",
-                "Update these schedules to the database's version now, as one undo step.");
+                familyRequests.Count == 0
+                    ? "Update these schedules to the database's version now, as one undo step."
+                    : "Update these to the database's version now. Schedules are one undo step; each family is its own.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Discard",
                 "Leave them as they are and forget this request.");
             Foreground.Bring(application.MainWindowHandle);
             switch (dialog.Show())
             {
                 case TaskDialogResult.CommandLink1:
-                    string summary;
-                    using (var group = new TransactionGroup(doc, "Sync with Revit"))
+                    string summary = "";
+                    if (chosen.Count > 0)
                     {
+                        using var group = new TransactionGroup(doc, "Sync with Revit");
                         group.Start();
                         summary = routine.ApplySaved(doc, chosen);
                         group.Assimilate();
+                    }
+                    if (familyRequests.Count > 0)
+                    {
+                        summary = (summary.Length > 0 ? summary + "\n\n" : "") + UpdateFamilies(doc, familyRequests);
                     }
                     TryDelete(path);
                     TaskDialog.Show(Title, summary);
@@ -343,6 +426,178 @@ namespace DesignDataManager.Revit
                     break;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Update the Families tab's families in place (user, 2026-12-23), then read them again so the app shows
+        /// the result. Returns the summary.
+        /// </summary>
+        private static string UpdateFamilies(Document doc, Dictionary<string, HashSet<string>> requests)
+        {
+            string? dataPath = AddinSettings.ScheduleDataPath();
+            DdmFamilyData? data = dataPath == null ? null : DdmFamilyData.Load(dataPath);
+            if (data == null)
+            {
+                return "Families weren't updated: the database's family data isn't there. Save in the Design Data Manager first.";
+            }
+            var updated = new List<string>();
+            var problems = new List<string>();
+            var read = new Dictionary<string, JsonObject>();
+            foreach (KeyValuePair<string, HashSet<string>> pair in requests)
+            {
+                Family? family = FindFamily(doc, pair.Key);
+                if (family == null)
+                {
+                    problems.Add($"{pair.Key}: not in this project.");
+                    continue;
+                }
+                if (!data.Families.TryGetValue(pair.Key, out DdmFamilySpec? spec))
+                {
+                    problems.Add($"{pair.Key}: not in the database.");
+                    continue;
+                }
+                try
+                {
+                    updated.Add(FamilySync.UpdateInPlace(doc, family, spec, data, pair.Value, problems));
+                    Family? after = FindFamily(doc, pair.Key);
+                    if (after != null)
+                    {
+                        read[pair.Key] = FamilySync.Read(doc, after);
+                    }
+                }
+                catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException || ex is InvalidOperationException)
+                {
+                    problems.Add($"{pair.Key}: {ex.Message} Left as it is.");
+                }
+            }
+            WriteFamilies(doc, read);
+            var message = new List<string>();
+            if (updated.Count > 0)
+            {
+                message.Add("Families updated in place:\n" + string.Join("\n", updated.Select(line => "  " + line)));
+            }
+            if (problems.Count > 0)
+            {
+                message.Add("Family problems:\n" + string.Join("\n", problems.Select(line => "  " + line)));
+            }
+            return string.Join("\n\n", message);
+        }
+
+        /// <summary>
+        /// The Families tab's read request (user, 2026-12-23): read each family it names in the active project and
+        /// write them to the families file, added to those read before for this project. Reading changes nothing.
+        /// </summary>
+        private void ReadFamilies(UIApplication application)
+        {
+            string? path = AddinSettings.FamilyReadRequestPath();
+            if (path == null || !File.Exists(path))
+            {
+                _readPending = false;
+                return;
+            }
+            Document? doc = application.ActiveUIDocument?.Document;
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                return;  // stays pending for the next project activated
+            }
+            string project;
+            var names = new List<string>();
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(File.ReadAllText(path));
+                JsonElement root = json.RootElement;
+                if (!root.TryGetProperty("version", out JsonElement version) || version.GetInt32() != 1)
+                {
+                    _readPending = false;
+                    TaskDialog.Show(Title, "Families were asked for by a different version of the Design Data Manager; "
+                        + "update the add-in or the app so they match.");
+                    return;
+                }
+                project = root.TryGetProperty("project", out JsonElement name) ? name.GetString() ?? "" : "";
+                foreach (JsonElement item in root.GetProperty("families").EnumerateArray())
+                {
+                    names.Add(item.GetString() ?? "");
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is KeyNotFoundException || ex is InvalidOperationException || ex is FormatException)
+            {
+                return;  // mid-write: the next change tries again
+            }
+            if (project.Length > 0 && project != doc.Title)
+            {
+                return;  // for another project: read when that one is active
+            }
+            _readPending = false;
+            var read = new Dictionary<string, JsonObject>();
+            var problems = new List<string>();
+            foreach (string name in names.Where(name => name.Length > 0).Distinct())
+            {
+                Family? family = FindFamily(doc, name);
+                if (family == null)
+                {
+                    read[name] = new JsonObject
+                    {
+                        ["found"] = false,
+                        ["read_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                        ["read_by"] = Environment.UserName,
+                    };
+                    continue;
+                }
+                try
+                {
+                    read[name] = FamilySync.Read(doc, family);
+                }
+                catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException || ex is InvalidOperationException)
+                {
+                    problems.Add($"{name}: {ex.Message}");
+                }
+            }
+            WriteFamilies(doc, read);
+            TryDelete(path);
+            if (problems.Count > 0)
+            {
+                TaskDialog.Show(Title, "Some families couldn't be read for the Design Data Manager:\n" + string.Join("\n", problems));
+            }
+        }
+
+        private static Family? FindFamily(Document doc, string name) =>
+            new FilteredElementCollector(doc).OfClass(typeof(Family)).Cast<Family>()
+                .FirstOrDefault(family => family.Name == name && !family.IsInPlace && family.IsEditable);
+
+        /// <summary>Add ``read`` to the families file, replacing the file when it was for another project.</summary>
+        private static void WriteFamilies(Document doc, Dictionary<string, JsonObject> read)
+        {
+            string? output = AddinSettings.RevitFamiliesPath();
+            if (output == null || read.Count == 0)
+            {
+                return;
+            }
+            JsonObject? root = null;
+            try
+            {
+                if (File.Exists(output))
+                {
+                    root = JsonNode.Parse(File.ReadAllText(output)) as JsonObject;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
+            {
+                root = null;
+            }
+            if (root == null || root["project"]?.GetValue<string>() != doc.Title || root["families"] is not JsonObject)
+            {
+                root = new JsonObject { ["version"] = 1, ["project"] = doc.Title, ["families"] = new JsonObject() };
+            }
+            var families = (JsonObject)root["families"]!;
+            foreach (KeyValuePair<string, JsonObject> pair in read)
+            {
+                families[pair.Key] = pair.Value;
+            }
+            string temporary = output + ".tmp";
+            File.WriteAllText(temporary, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Copy(temporary, output, true);
+            TryDelete(temporary);
         }
 
         private static void TryDelete(string path)

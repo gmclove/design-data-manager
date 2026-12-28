@@ -90,10 +90,26 @@ def take_revit_choices(catalog, plan):
     return applied, problems, send
 
 
-def write_apply_request(path, project, schedules, sent_at, sent_by=""):
-    """Ask the add-in to apply the database's version of ``schedules`` (``[(guid, name)]``) in ``project``."""
+def write_apply_request(path, project, schedules, sent_at, sent_by="", families=()):
+    """Ask the add-in to apply the database's version of ``schedules`` (``[(guid, name)]``) and ``families``
+    (``[{"name", "remove": [parameters to take out]}]``, the Families tab, user 2026-12-23) in ``project``.
+    A request for the same project still waiting is added to, not replaced."""
+    schedule_items = {guid: name for guid, name in schedules}
+    family_items = {item["name"]: list(item.get("remove") or ()) for item in families}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            waiting = json.load(handle)
+        if waiting.get("project") == project:
+            for item in waiting.get("schedules") or ():
+                schedule_items.setdefault(item["guid"], item.get("name", ""))
+            for item in waiting.get("families") or ():
+                family_items.setdefault(item["name"], list(item.get("remove") or ()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     data = {"version": APPLY_REQUEST_VERSION, "project": project, "sent_at": sent_at, "sent_by": sent_by,
-            "schedules": [{"guid": guid, "name": name} for guid, name in schedules]}
+            "schedules": [{"guid": guid, "name": name} for guid, name in schedule_items.items()]}
+    if family_items:
+        data["families"] = [{"name": name, "remove": remove} for name, remove in family_items.items()]
     temporary = str(path) + ".tmp"
     with open(temporary, "w", encoding="utf-8") as handle:
         json.dump(data, handle, indent=1)

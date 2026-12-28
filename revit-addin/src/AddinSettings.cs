@@ -125,6 +125,26 @@ namespace DesignDataManager.Revit
                 : Path.ChangeExtension(sync, ".revit-apply.json");
         }
 
+        /// <summary>Next to the review snapshot, with the review snapshot's ".revit-sync.json" swapped for ``suffix``.</summary>
+        private static string? BesideSync(string suffix)
+        {
+            string? sync = RevitSyncPath();
+            const string syncSuffix = ".revit-sync.json";
+            if (sync == null)
+            {
+                return null;
+            }
+            return sync.EndsWith(syncSuffix, StringComparison.OrdinalIgnoreCase)
+                ? sync.Substring(0, sync.Length - syncSuffix.Length) + suffix
+                : Path.ChangeExtension(sync, suffix);
+        }
+
+        /// <summary>Where the app's Families tab asks for families to be read (Python: get_family_read_request_path).</summary>
+        public static string? FamilyReadRequestPath() => BesideSync(".family-read.json");
+
+        /// <summary>Where the families read for the app go (Python: get_revit_families_path).</summary>
+        public static string? RevitFamiliesPath() => BesideSync(".revit-families.json");
+
         /// <summary>Where Linker Table sends this project's Linker elements: next to the review snapshot.</summary>
         public static string? LinkerTablePath()
         {

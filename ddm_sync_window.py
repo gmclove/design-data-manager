@@ -3,12 +3,14 @@
 The add-in's Sync with DDM button (or the ``SendSchedulesToDatabase`` macro) sends one snapshot of a Revit
 project: the database's schedules as they are there, and, when chosen (slow), the project's other schedules. The latest
 send is ``<database>.revit-sync.json``, and each project keeps its own copy in the ``revit-sync`` folder. This
-window sorts them into three tabs:
+window has two tabs (user, 2026-12-23), **Schedules** and **Families**; Schedules sorts the send into three:
 
 - **Changes:** Sync with Revit, every difference in the database's schedules in both directions, with which side
   to keep (the latest send; ``ddm_revit_sync``).
 - **New Schedules:** the project's own schedules, to import as database schedules (every project's copy).
 - **Column Widths:** each parameter's typical width across those schedules (every project's copy).
+
+**Families** syncs one family at a time (``ddm_family_sync``).
 """
 
 import tkinter as tk
@@ -21,7 +23,7 @@ from revit_sync import SyncFileError, read_sync_file, schedule_differences
 from revit_widths import load_project_snapshots
 
 SYNC_TITLE = "Sync with Revit"
-SYNC_TABS = ("changes", "new", "widths")
+SYNC_TABS = ("changes", "new", "widths", "families")
 
 
 class SyncFromRevitWindows:
@@ -40,8 +42,8 @@ class SyncFromRevitWindows:
         return window, window.destroy, False
 
     def open_sync_from_revit(self, tab="changes", show="All"):
-        """The Sync with Revit window, on ``tab`` ("changes", "new" or "widths"). ``show`` is what the Changes
-        table shows first (``ddm_revit_sync.SHOW_OPTIONS``)."""
+        """The Sync with Revit window, on ``tab`` ("changes", "new" or "widths" under Schedules, or
+        "families"). ``show`` is what the Changes table shows first (``ddm_revit_sync.SHOW_OPTIONS``)."""
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(SYNC_TITLE)
@@ -82,8 +84,15 @@ class SyncFromRevitWindows:
         ttk.Button(bottom, text="Close", command=window.destroy).pack(side="right")
         window.bind("<Escape>", lambda _event: window.destroy())
 
-        notebook = ttk.Notebook(window)
-        notebook.pack(fill="both", expand=True, padx=12, pady=(4, 0))
+        # Two tabs: Schedules (its own three) and Families (user, 2026-12-23).
+        top_notebook = ttk.Notebook(window)
+        top_notebook.pack(fill="both", expand=True, padx=12, pady=(4, 0))
+        schedules_tab = ttk.Frame(top_notebook)
+        top_notebook.add(schedules_tab, text="Schedules")
+        families_tab = ttk.Frame(top_notebook)
+        top_notebook.add(families_tab, text="Families")
+        notebook = ttk.Notebook(schedules_tab)
+        notebook.pack(fill="both", expand=True, pady=(6, 0))
         tabs = {}
         how_to_send = ("In Revit, click Sync with DDM on the Design Data tab (or run the SendSchedulesToDatabase macro). "
                        "New Schedules and Column Widths need its second choice, which also sends the project's other "
@@ -123,8 +132,14 @@ class SyncFromRevitWindows:
             else:
                 message(frame, f"No project has been sent from Revit yet (looked in {folder}). {how_to_send}")
 
-        notebook.select(tabs.get(tab, tabs["changes"]))
+        self._build_family_sync_tab(families_tab)
+        tabs["families"] = families_tab
+
+        if tab == "families":
+            top_notebook.select(families_tab)
+        else:
+            notebook.select(tabs.get(tab, tabs["changes"]))
         window.lift()
         # For tests.
-        window.notebook, window.tabs = notebook, tabs
+        window.notebook, window.tabs, window.top_notebook = notebook, tabs, top_notebook
         return window

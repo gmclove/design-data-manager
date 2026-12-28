@@ -261,7 +261,8 @@ def test_sync_from_revit_opens_one_window_with_three_tabs(tmp_path):
     gui.root = root
     try:
         window = gui.open_sync_from_revit("widths")
-        assert set(window.tabs) == {"changes", "new", "widths"}
+        assert set(window.tabs) == {"changes", "new", "widths", "families"}
+        assert [window.top_notebook.tab(tab, "text") for tab in window.top_notebook.tabs()] == ["Schedules", "Families"]
         assert window.notebook.select() == str(window.tabs["widths"])
         texts = [w.cget("text") for w in window.tabs["changes"].winfo_children() if isinstance(w, ttk.Label)]
         assert any("Nothing has been sent from Revit yet" in text for text in texts)
@@ -279,5 +280,56 @@ def test_sync_from_revit_opens_one_window_with_three_tabs(tmp_path):
         tab = window.tabs["new"]
         assert tab.tree.get_children()  # the import table filled the tab
         assert window.tabs["widths"].rows  # and the widths review too
+    finally:
+        root.destroy()
+
+
+def test_the_families_tab_reads_one_family_and_applies_both_ways(tmp_path, monkeypatch):
+    """User, 2026-12-23: one family at a time; Revit's rows into DDM, DDM's rows ask Revit to update it."""
+    from family_sync import ddm_family, USE_DDM, USE_REVIT
+    gui = make_test_gui()
+    gui.checkpoint_path = tmp_path / "database.ddm.json"
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    saved = []
+    monkeypatch.setattr(gui, "save_checkpoint", lambda: saved.append(True) or True)
+    monkeypatch.setattr(gui, "_show_messages", lambda messages: None)
+    try:
+        fam = next(fam for fam in gui.catalog.families if len(fam.custom_params) >= 2)
+        window = gui.open_sync_from_revit("families")
+        assert window.top_notebook.select() == str(window.tabs["families"])
+        tab = window.tabs["families"]
+        assert tab.family_tree.item(fam.name, "values")[0] == "Not read"
+
+        tab.select_family(fam.name)
+        tab.read_from_revit()
+        request = json.loads(app_paths.get_family_read_request_path(gui.checkpoint_path).read_text())
+        assert request["families"] == [fam.name]
+
+        # The add-in answers: Revit's family has one parameter Type instead of Instance, and one missing.
+        entry = ddm_family(gui.catalog, fam.name)
+        first, second = entry["parameters"][0], entry["parameters"][1]
+        revit = [{"name": item["name"], "guid": item["guid"], "shared": True, "instance": item["instance"],
+                  "group": item["group"], "formula": item["formula"], "value": item["value"]}
+                 for item in entry["parameters"] if item is not second]
+        revit[0]["instance"] = not first["instance"]
+        app_paths.get_revit_families_path(gui.checkpoint_path).write_text(json.dumps({
+            "version": 1, "project": "Project",
+            "families": {fam.name: {"found": True, "read_at": "2026-12-23 10:00", "parameters": revit}}}))
+        tab.reload()
+        differences = tab.state_["differences"]
+        assert {(d.kind, d.parameter) for d in differences} == {("instance", first["name"]), ("missing_in_revit", second["name"])}
+        assert str(tab.apply_button.cget("text")) == "Apply" and tab.apply_button.instate(["disabled"])
+
+        index = {d.kind: i for i, d in enumerate(differences)}
+        tab.set_choice(USE_REVIT, [index["instance"]])
+        tab.set_choice(USE_DDM, [index["missing_in_revit"]])
+        assert str(tab.apply_button.cget("text")) == "Save and Update Revit"
+        tab.apply()
+        assert fam.overrides[first["name"]]["instance_param"] == (not first["instance"])
+        assert saved
+        request = json.loads(app_paths.get_revit_apply_path(gui.checkpoint_path).read_text())
+        assert request["project"] == "Project" and request["families"] == [{"name": fam.name, "remove": []}]
     finally:
         root.destroy()
