@@ -439,7 +439,7 @@ def _schedule_differences(catalog, spec, finished):
 
 # What keeping Revit's does to a column in a section (user, 2026-12-23).
 SECTION_NOTES = {
-    COLUMN_REMOVED: "left out of this schedule; the section keeps it",
+    COLUMN_REMOVED: "hidden in this schedule, since a section comes whole; the next build puts it back hidden",
     COLUMN_ADDED: "goes after the section, as this schedule's own",
     HEADING: "becomes this schedule's own header",
     WIDTH: "this schedule's own width",

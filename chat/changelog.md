@@ -2,6 +2,38 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Add Parameter window scrolls; buttons always in view
+- User: the window's fixed size no longer fit its contents. The Add Parameter / Copy Parameter / rename window
+  (`_open_param_name_builder`) now keeps its buttons pinned at the bottom and scrolls everything else
+  (`_scrolling_body`; the scroll bar shows only when needed). The empty "Long Name Detected" line under "Edit the
+  New Name..." no longer leaves a gap: it shows only when the name is too long.
+
+## 2026-12-28: Create New... in the Schedule Builder's Add Parameters
+- User: a Create New button in Schedule Builder > Add Parameters that opens the create parameter window. It opens
+  the Parameter Name Builder (Add Parameter); the new parameter is added to the schedule after the selected column
+  (`_open_param_name_builder(on_added=...)`). Add Families has one too: it opens Add Family, and the new family
+  is linked to the schedule (`_open_add_family_window(on_added=...)`).
+
+## 2026-12-28: Nested sections shown like the group levels
+- User: a graphic display of nested sections in the Schedule Builder and the section window, similar to the
+  group levels. `OverrideTable` draws one Section row per level (`section_bands[*]["level"]`, `section_levels`,
+  labelled Section Level N like Group Level N); headers take the innermost section's tint; band names stay in
+  view while scrolling (`_place_section_names`). Bands come from `_nested_section_bands` in both windows: in the
+  Builder each section a schedule uses with the ones inside it; in the section window the section itself on top.
+  Inner bands' menus can't stop or remove the section (the schedule links to the outermost only).
+- Merged `complete-sections` into dev and pushed (471c372).
+
+## 2026-12-23: A section comes whole (branch `complete-sections`)
+- User: connect sections to schedules as a complete block with all parameters; schedules hide or show them.
+- A schedule always has every column of each section it uses (`Schedule._complete_section_block`,
+  `_sync_section_uses`, `plan_section` ignores `excluded`). Opening a database brings left-out columns back
+  hidden (`Catalog.complete_section_blocks`): in the live database, 429 columns on 118 schedules, and it fixes
+  `_Arch - Rooms`'s Revit Admin order. Columns gained from a section a schedule partly has start hidden; the
+  section window's checkbox is now **Hide Columns a Schedule Doesn't Have Yet**.
+- Schedule Builder: **Remove Parameter** on a section column asks **Hide in This Schedule** or **Remove From
+  Section**; the band menu has **Show All Columns Here** / **Hide All Its Columns Here** instead of Columns
+  Left Out; the hover says how many are hidden. Sync with Revit: a section column removed in Revit is hidden.
+
 ## 2026-12-23: Sections in the Schedule Builder: shown, moved as one, and exchange rules
 - User: show which parts of a schedule are sections and move each left and right as one; better data exchange
   rules. Choices taken as recommended: a band row plus tinted headers, jump a whole neighbour per move, Revit's

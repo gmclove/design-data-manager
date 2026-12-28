@@ -518,14 +518,13 @@ def test_swap_column_puts_another_parameter_in_its_place(catalog):
 	with pytest.raises(ValueError, match='Unknown parameter'):
 		schedule.swap_column('Length', 'Nope')
 
-	# A section's columns are changed in the section.
-	# (Width is in it but left out of this schedule: swapping it in would skip the section's order.)
+	# A section's columns are changed in the section. A section comes whole (user, 2026-12-23), so
+	# applying it brings Width in too, hidden.
 	catalog.add_section('Dims', ['Height', 'Depth', 'Width'])
-	schedule.apply_section_change(schedule.plan_section(catalog.get_section('Dims'), excluded=['Width']))
-	with pytest.raises(ValueError, match="comes from section 'Dims'"):
+	schedule.apply_section_change(schedule.plan_section(catalog.get_section('Dims')))
+	assert 'Width' in {param.name for param in schedule.params} and 'Width' in schedule.hidden_field_names
+	with pytest.raises(ValueError, match="already a column"):
 		schedule.swap_column('Height', 'Width')
-	with pytest.raises(ValueError, match="is in section 'Dims'"):
-		schedule.swap_column('Length', 'Width')
 
 
 def test_rename_header_group_changes_only_its_caption(catalog):

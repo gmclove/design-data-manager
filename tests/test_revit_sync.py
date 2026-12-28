@@ -667,6 +667,22 @@ def test_a_column_added_in_revit_inside_a_section_goes_after_it():
     assert section.members == ["DDM_Airflow", "DDM_Capacity"]
 
 
+def test_a_section_column_removed_in_revit_is_hidden_since_a_section_comes_whole():
+    catalog, section, schedule, other = _section_catalog()
+    schedule.override_param("DDM_Capacity", header_text="CAP")
+    sent = sent_from(catalog)
+    sent["columns"] = [item for item in sent["columns"] if item["parameter"] != "DDM_Capacity"]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_REMOVED]
+    assert "hidden in this schedule" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert "DDM_Capacity" in [p.name for p in schedule.params] and "DDM_Capacity" in schedule.hidden_field_names
+    assert schedule.header_text_overrides["DDM_Capacity"] == "CAP"
+    assert "DDM_Capacity" not in other.hidden_field_names
+
+
 def test_a_section_header_changed_in_revit_is_the_schedules_own():
     catalog, section, schedule, other = _section_catalog()
     sent = sent_from(catalog)

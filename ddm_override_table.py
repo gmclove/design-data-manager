@@ -135,9 +135,10 @@ class OverrideTable(tk.Canvas):
     With ``wrap_body`` body text wraps to each cell's width and row heights grow as needed; a row
     with ``"wrap": False`` (the formula rows) stays one line high, its text cut short with an ellipsis.
 
-    With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?, "colour"?}]``) a Section row above the header
-    groups shows each schedule section over its columns, in its own colour, and tints their headers
-    (user, 2026-12-23). Clicking a band selects its columns and calls ``on_section_click(band)``;
+    With ``section_bands`` (``[{"name", "parameter_names", "tooltip"?, "colour"?, "level"?}]``) Section rows above
+    the header groups show each schedule section over its columns, in its own colour, and tint their headers
+    (user, 2026-12-23). ``level`` 0 is the outermost section; sections inside it sit on the rows below, one row
+    per level, as the Group Level rows do (user, 2026-12-28). Headers take the innermost section's tint. Clicking a band selects its columns and calls ``on_section_click(band)``;
     right-clicking one calls ``on_section_menu(band, x_root, y_root)``. Hovering shows ``tooltip``.
 
     A section's first row with ``"family_action": text`` gets a button with that text under
@@ -219,6 +220,8 @@ class OverrideTable(tk.Canvas):
         self.section_bands = list(section_bands or [])
         self.section_layout = []
         self._section_tip = None
+        # Each section band's name, kept in view while the table scrolls sideways: (item, left, right).
+        self._section_names = []
         self.header_height = 58 if show_header else 0
         self.header_font = tkfont.Font(root=self, font=DEFAULT_TABLE_VIEW.heading_font)
         self.label_font = tkfont.Font(root=self, font=("Segoe UI", 9, "bold"))
@@ -357,29 +360,43 @@ class OverrideTable(tk.Canvas):
         else:
             self.header_top = 0
 
+    section_lane_height = 26
+
+    @property
+    def section_levels(self):
+        """How many Section rows: one per nesting level."""
+        if not (self.show_header and self.section_layout):
+            return 0
+        return 1 + max(item[4] for item in self.section_layout)
+
     @property
     def section_row_height(self):
-        return 26 if self.show_header and self.section_bands else 0
+        return self.section_lane_height * self.section_levels
 
     def _layout_sections(self):
-        """Where each section band sits: ``[(start, end, colour index, band)]`` (no drawing)."""
+        """Where each section band sits: ``[(start, end, colour index, band, level)]`` (no drawing)."""
         indices = {name: index for index, name in enumerate(self.parameter_names)}
         self.section_layout = []
         for number, band in enumerate(self.section_bands):
             found = [indices[name] for name in band["parameter_names"] if name in indices]
             if found:
-                self.section_layout.append((min(found), max(found), band.get("colour", number) % len(SECTION_COLOURS), band))
+                self.section_layout.append((min(found), max(found), band.get("colour", number) % len(SECTION_COLOURS),
+                                            band, int(band.get("level", 0))))
 
-    def section_of_index(self, index):
-        """The section band over column ``index``, ``(start, end, colour, band)``, or ``None``."""
-        return next((item for item in self.section_layout if item[0] <= index <= item[1]), None)
+    def section_of_index(self, index, level=None):
+        """The section band over column ``index`` at ``level`` (by default the innermost), as
+        ``(start, end, colour, band, level)``, or ``None``."""
+        found = [item for item in self.section_layout if item[0] <= index <= item[1] and level in (None, item[4])]
+        return max(found, key=lambda item: item[4]) if found else None
 
     def _section_at(self, event):
         """The section band under the event, or ``None``."""
-        if not self.section_row_height or self._cy(event) >= self.section_row_height:
+        canvas_y = self._cy(event)
+        if not self.section_row_height or canvas_y >= self.section_row_height:
             return None
         column = self._column_at(self._cx(event))
-        found = self.section_of_index(column) if column is not None else None
+        level = int(canvas_y // self.section_lane_height)
+        found = self.section_of_index(column, level) if column is not None else None
         return found[3] if found else None
 
     def select_section(self, band):
@@ -489,6 +506,20 @@ class OverrideTable(tk.Canvas):
         if dy:
             self.move("frozen_y", 0, dy)
         self._frozen_offset = (x, y)
+        self._place_section_names()
+
+    def _place_section_names(self):
+        """Keep each section band's name in view: at the band's left edge, or at the view's left edge while
+        the band runs on past it, until the band's own right edge (user, 2026-12-28)."""
+        view_left = self.canvasx(0) + self.left
+        for item, left, right in getattr(self, "_section_names", ()):
+            coords = self.coords(item)
+            if not coords:
+                continue
+            bounds = self.bbox(item)
+            width = (bounds[2] - bounds[0]) if bounds else 0
+            x = min(max(left + 8, view_left + 8), max(left + 8, right - width - 8))
+            self.coords(item, x, coords[1])
 
     def _freeze(self):
         """Tag what was just drawn in the label columns and header rows, and stack them on top."""
@@ -946,21 +977,31 @@ class OverrideTable(tk.Canvas):
             self._draw_format_rows()
 
     def _draw_section_row(self):
-        """The Section row: a coloured band over each section's columns, named."""
-        height = self.section_row_height
-        self._label_cell(self.section_width, 0, self.label_width, height, "Section")
-        for index in range(len(self.parameter_names)):
-            left = self.column_offsets[index]
-            self.create_rectangle(left, 0, left + self.column_widths[index], height, fill="#ffffff", outline="#c8d2ce")
-        for start, end, colour, band in self.section_layout:
+        """The Section rows: a coloured band over each section's columns, named; sections inside another
+        on the rows below it, one per level (labelled like the Group Level rows: the top row is the highest)."""
+        self._section_names = []
+        height = self.section_lane_height
+        levels = self.section_levels
+        for level in range(levels):
+            top = level * height
+            label = "Section" if levels == 1 else f"Section Level {levels - level}"
+            self._label_cell(self.section_width, top, self.label_width, height, label)
+            for index in range(len(self.parameter_names)):
+                left = self.column_offsets[index]
+                self.create_rectangle(left, top, left + self.column_widths[index], top + height,
+                                      fill="#ffffff", outline="#c8d2ce")
+        for start, end, colour, band, level in self.section_layout:
             left = self.column_offsets[start]
             right = self.column_offsets[end] + self.column_widths[end]
+            top = level * height
             strong, _light = SECTION_COLOURS[colour]
-            self.create_rectangle(left + 1, 1, right - 1, height - 1, fill=strong, outline="#475569", width=1)
-            self.create_text(
-                left + 8, height / 2, text=self._fit_text(band["name"], max(1, right - left - 16), self.label_font),
+            self.create_rectangle(left + 1, top + 1, right - 1, top + height - 1, fill=strong, outline="#475569", width=1)
+            item = self.create_text(
+                left + 8, top + height / 2,
+                text=self._fit_text(band["name"], max(1, right - left - 16), self.label_font),
                 anchor="w", font=self.label_font, fill="#111827",
             )
+            self._section_names.append((item, left, right))
 
     def _show_section_tip(self, event, band):
         text = band.get("tooltip") if band else None

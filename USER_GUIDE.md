@@ -106,7 +106,10 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
     Parameter Instead...** in that window.
 - **Add Parameter...** opens a searchable list of the parameters that aren't columns yet; pick
   one or several. They go to the right of the selected column (the rightmost one, if several
-  are selected), or at the right end with none selected.
+  are selected), or at the right end with none selected. **Create New...** in that list opens the
+  Add Parameter window: the parameter you make there is added to the database and to this schedule,
+  in the same place. **Add Family...** has a **Create New...** button too: it opens the Add Family window,
+  and the new family is added to the database and to this schedule.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
   so click again to keep moving. The view stays where it is until a moved column would go out of sight;
   then it scrolls along with it.
@@ -682,28 +685,37 @@ add a parameter to the Revit project.
   includes `Electrical Data`. Change `Electrical Data` and the preview lists every schedule it reaches, at any
   level. The outermost caption wins: `Electric Motor` shows one `MOTOR DATA` caption over its columns and
   the electrical ones, and `Pump`, having no caption, keeps `MOTOR DATA` and leaves its own columns ungrouped.
-- **Only Add Columns a Schedule Already Has** is on by default, so a section doesn't add empty columns.
-  A schedule with none of the section's columns gets them all.
+- **A section comes whole** (2026-12-23): a schedule using a section has every one of its columns, and
+  hides the ones it doesn't want. **Hide Columns a Schedule Doesn't Have Yet** is on by default: the columns
+  a schedule gains start hidden, so nothing new shows on its sheets. A schedule with none of the section's
+  columns gets them shown or hidden as the section has them. Databases saved before this, where schedules
+  left section columns out, get those columns back, hidden, when they open.
 - **Preview Changes...** shows each schedule's columns now and after, and which header groups are replaced,
   trimmed or dropped. Nothing changes until **Apply Selected**. If a schedule shows a different header from
   the parameter's, a check lets you go back to the parameter's.
-- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column. Remove a
-  section's column to leave it out of that schedule; add it back and it returns to its place.
-  - **Section row:** above the header groups, a coloured band over each section's columns names it, and the
-    column headers under it are tinted the same colour. Columns of the schedule's own stay white. Hover over
-    a band to see the section's caption, the sections inside it and how many columns this schedule leaves out.
-  - **Click a band** to select the whole section. **Right-click** it for **Open Section...**, **Columns Left
-    Out...**, **Stop Using Section (Keep Columns)...** (the columns stay as the schedule's own) and **Remove
-    Section From Schedule...**.
+- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column. **Remove
+  Parameter** on a section's column asks: **Hide in This Schedule**, or **Remove From Section**, which takes it
+  off every schedule using the section.
+  - **Section rows:** above the header groups, a coloured band over each section's columns names it, and the
+    column headers under it are tinted the same colour. Sections inside a section sit on the rows below it, one
+    row per level, like the Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
+    top, `Electrical Data` under its columns. A header takes the innermost section's colour, and a band's name
+    stays in view while you scroll. The section window shows the same rows: the section itself on top, the
+    sections inside it below. Clicking a band selects its columns; only the top band (the section the schedule
+    uses) can be stopped or removed from the schedule. Columns of the schedule's own stay white. Hover over
+    a band to see the section's caption, the sections inside it and how many of its columns are hidden here.
+  - **Click a band** to select the whole section. **Right-click** it for **Open Section...**, **Show All
+    Columns Here**, **Hide All Its Columns Here**, **Stop Using Section (Keep Columns)...** (the columns stay as
+    the schedule's own) and **Remove Section From Schedule...**.
   - **A section moves as one:** with any of its columns selected, **◀ Move Left** and **Move Right ▶** move the
     whole section past the next section, header group or column. If only some of one section's columns are
     selected, DDM asks: **Move Whole Section**, or **Move Inside Section**, which changes the order in the
     section for every schedule using it.
 - **Who owns what:** the section owns its columns, their order, its caption and groups, its column headers,
-  and which new columns start hidden. The schedule owns where the section sits, the columns it leaves out, and
-  its own headers, widths, hidden columns, unit formats and captions. **ⓘ Override Rules** says the same.
+  and which new columns start hidden. The schedule owns where the section sits, which of its columns it shows or hides,
+  and its own headers, widths, hidden columns, unit formats and captions. **ⓘ Override Rules** says the same.
 - **From Revit (Sync with Revit):** changes to a section's columns stay in that schedule: a removed column is
-  left out, and a changed header, width, hidden setting or group caption becomes the schedule's own. A column
+  hidden there (the next build puts it back hidden), and a changed header, width, hidden setting or group caption becomes the schedule's own. A column
   added in Revit inside a section goes just after it, as the schedule's own. Keeping Revit's order inside a
   section changes the section for every schedule using it; the row's Details say which section and how many
   schedules.
@@ -718,7 +730,7 @@ add a parameter to the Revit project.
     If the section later renames that group, the section's new caption replaces this schedule's own.
   - **Grouping headers (Group Selected Headers) over columns all in one section:** **This Schedule Only** adds the
     group to this schedule, and it stays through later changes to the section. **Update Section** adds it to the
-    section for every schedule using it. If this schedule leaves out some of the section's columns between the
+    section for every schedule using it. If this schedule hides some of the section's columns between the
     ones you picked, the section's group covers them too.
   - **Moving columns inside the section, or ungrouping one of its header groups:** only the section can
     change these, so you choose **Update Section** or **Cancel**.
