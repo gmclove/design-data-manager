@@ -1282,16 +1282,22 @@ class ScheduleBuilderWindows:
 
     def _open_schedule_window(self, selected_name: str, view=None):
         """The schedule window. ``view`` (from a reopen) restores its place, size, scrolling
-        and selected columns: ``{"geometry", "xview", "yview", "selected"}``."""
+        and selected columns: ``{"geometry", "xview", "yview", "selected"}``. With ``"replacing"`` (the window
+        it reopens) it's built hidden and shown in that window's place once it's whole, then the old one closes:
+        no flash between the two (user, 2026-12-28: the window flashed on Undo)."""
         schedule = self.catalog.get_schedule(selected_name)
         if schedule is None:
             return
         session = self._start_builder_session(schedule)
+        replacing = (view or {}).get("replacing")
 
         form = tk.Toplevel(self.root)
+        if replacing is not None:
+            form.withdraw()  # shown when it's whole, in place of the old one
         form.title(f"Schedule Builder: {selected_name}")
         owned(form, self.root)
-        grab(form)
+        if replacing is None:
+            grab(form)
         geometry = view["geometry"] if view else "1040x840"
         form.geometry(geometry)
 
@@ -1308,10 +1314,12 @@ class ScheduleBuilderWindows:
             if table is not None:
                 reopened_view.update(xview=table.xview()[0], yview=table.yview()[0])
             session["form"] = None
-            form.destroy()
             if current in self.catalog.schedules:
+                # Built hidden, then swapped in for this one (it closes it): no flash.
+                reopened_view["replacing"] = form
                 self._open_schedule_window(current.name, reopened_view)
             else:
+                form.destroy()
                 self._schedule_builder_session = None  # the schedule isn't in the database at this step
                 self.validate_all()
             return False
@@ -1339,7 +1347,7 @@ class ScheduleBuilderWindows:
             if table is not None:
                 reopened_view.update(xview=table.xview()[0], yview=table.yview()[0])
             session["form"] = None  # a reopen keeps the held edits
-            form.destroy()
+            reopened_view["replacing"] = form  # built hidden, then swapped in for this one: no flash
             self._open_schedule_window(selected_name, reopened_view)
 
         def refresh_columns(selected_parameters=()):
@@ -1740,3 +1748,26 @@ class ScheduleBuilderWindows:
                 schedule, on_applied=lambda: table.set_groups(schedule.header_groups), parent=form),
         ).pack(side="left", padx=(6, 0))
         self._fit_window(form, group_controls, geometry, margin=24)
+        if replacing is not None:
+            self._swap_in(form, replacing, table, view)
+
+    def _swap_in(self, form, replacing, table=None, view=None):
+        """Show ``form``, built hidden, where ``replacing`` is, then close ``replacing``: one step on screen."""
+        form.update_idletasks()
+        try:
+            if replacing.winfo_exists():
+                form.geometry(replacing.geometry())
+        except tk.TclError:
+            pass
+        form.deiconify()
+        form.update_idletasks()
+        if table is not None and view:
+            # Scrolling again now it's shown: a hidden window's table has no size to scroll in.
+            table.xview_moveto(view.get("xview", 0))
+            table.yview_moveto(view.get("yview", 0))
+        try:
+            if replacing.winfo_exists():
+                replacing.destroy()
+        except tk.TclError:
+            pass
+        grab(form)

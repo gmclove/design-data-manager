@@ -3728,7 +3728,9 @@ class DDMGUI(
         else:
             self._open_schedule_window(str(row_index_or_name))
 
-    def _open_family_window(self, row_index: int):
+    def _open_family_window(self, row_index: int, replacing=None):
+        """Family Details. With ``replacing`` (the window it reopens after an undo) it's built hidden and shown in
+        that one's place once whole: no flash (user, 2026-12-28)."""
         if row_index < 0 or row_index >= len(self.catalog.families):
             return
         fam = self.catalog.families[row_index]
@@ -3736,9 +3738,12 @@ class DDMGUI(
         title = "Family Details"
 
         form = tk.Toplevel(self.root)
+        if replacing is not None:
+            form.withdraw()
         form.title(title)
         owned(form, self.root)
-        grab(form)
+        if replacing is None:
+            grab(form)
         form.geometry("960x760")
         title_bar = ttk.Frame(form)
         title_bar.pack(fill="x", padx=12, pady=(10, 4))
@@ -3746,16 +3751,13 @@ class DDMGUI(
         self._info_button(title_bar).pack(side="right")
 
         def reopen_after_undo():
-            # Undo or redo made new database objects: open this family again (by name), in place.
-            geometry = form.geometry()
-            form.destroy()
+            # Undo or redo made new database objects: open this family again (by name), in place, built hidden
+            # and swapped in for this one (no flash).
             names = [family.name for family in self.catalog.families]
             if fam.name in names:
-                self._open_family_window(names.index(fam.name))
-                reopened = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)
-                            and w.title() == title and w.winfo_exists()]
-                if reopened:
-                    reopened[-1].geometry(geometry)
+                self._open_family_window(names.index(fam.name), replacing=form)
+            else:
+                form.destroy()
             return False
 
         self.add_undo_controls(form, title_bar, refresh=reopen_after_undo).pack(side="right", padx=(0, 8))
@@ -3834,7 +3836,9 @@ class DDMGUI(
                 table, rows_builder, None, row_index, column_index
             ),
         )
-
+        if replacing is not None:
+            self._swap_in(form, replacing)
+        return form
 
     # --- files ------------------------------------------------------------------
 

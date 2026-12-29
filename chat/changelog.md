@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Undo no longer flashes the Schedule Builder and Family Details
+- User: is it necessary for the window to flash on Undo? Undo makes new database objects, so these two windows
+  reopen on them; they closed first and the new one drew in piece by piece. Now the new one is built hidden
+  (`view["replacing"]`, `_open_family_window(replacing=)`) and `_swap_in` shows it in the old one's place, scrolled
+  back, then closes the old one: one step on screen. The Builder's other reopen (going to or from no columns) does
+  the same. Other tool windows still close on undo, as before.
+
 ## 2026-12-28: Column headings fit with the sort mark on Windows
 - User's Windows test run: `test_every_heading_line_leaves_the_room_tk_needs_to_draw_it` failed, "Country ▲" needing
   74 px where the column left 73. `table_view.fitted_width` added the longest word's width and the mark's; measured
