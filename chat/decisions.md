@@ -148,6 +148,13 @@ Standing rules that every design has to meet. Check new work against them.
   types are planned for the database (see plan.md), and this may have to be undone when each type holds its own
   values.
 
+- **The add-in keeps the schedule name on elements right** (user, 2026-12-28). Before building, it moves elements
+  to a schedule's new filter value (from the last-synced spec's `filter_value`), clears database schedule names
+  from linked Detail Items (not 3D model elements, which the "3D - name" schedules list, and not a linked family
+  that's itself on a schedule), and fills blanks for families on exactly one schedule (`family_schedules` in the
+  schedules file, outside the specs). The schedule name is never a Linker tag parameter. Interim until the
+  multi-line `IPS_LINKER_ScheduleFilter` rework (plan.md).
+
 ## Model
 - **Model objects are the source of truth; the GUI should be a view on them.** The `Catalog`
   object owns params, families and schedules (no more class-level `_instances` registries).

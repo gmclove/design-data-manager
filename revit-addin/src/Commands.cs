@@ -32,7 +32,7 @@ namespace DesignDataManager.Revit
                 TaskDialog.Show("Build Schedules", $"Couldn't read the schedules file:\n{path}\n\n{ex.Message}");
                 return Result.Failed;
             }
-            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes)
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules)
             {
                 DataLabel = $"Built from {path}, saved {data.SavedAt}. Add-in "
                     + $"{typeof(BuildSchedulesCommand).Assembly.GetName().Version}.",
@@ -129,7 +129,7 @@ namespace DesignDataManager.Revit
                 TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was synced:\n{ex.Message}");
                 return true;
             }
-            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes);
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules);
             DdmScheduleRoutine.DdmSendChoice choice = routine.AskWhatToSend(doc, beforeOpening: true);
             if (choice == DdmScheduleRoutine.DdmSendChoice.Cancel)
             {
@@ -180,7 +180,7 @@ namespace DesignDataManager.Revit
             try
             {
                 DdmScheduleData data = DdmScheduleData.Load(dataPath);
-                return (doc, syncPath, new DdmScheduleRoutine(data.Schedules, data.Notes));
+                return (doc, syncPath, new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules));
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
             {

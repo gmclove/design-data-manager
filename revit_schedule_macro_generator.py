@@ -256,14 +256,30 @@ def linker_data(catalog):
 def generate_schedule_data(catalog, source_name="the database", saved_at=None, shared_parameter_file=""):
     """The schedules file the Revit add-in builds from, as a dict (written as JSON by Save):
     ``{"version", "source", "saved_at", "notes", "schedules": [<schedule_specs spec>], "linker",
-    "family_parameters"}``. ``linker`` (see ``linker_data``) and ``family_parameters`` (see
-    ``family_parameter_data``) are optional: older add-ins ignore them."""
+    "family_parameters", "family_schedules"}``. ``linker`` (see ``linker_data``), ``family_parameters`` (see
+    ``family_parameter_data``) and ``family_schedules`` (see ``family_schedule_data``) are optional: older add-ins
+    ignore them."""
     specs, notes = schedule_specs(catalog)
     if saved_at is None:
         saved_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     return {"version": SCHEDULE_DATA_VERSION, "source": source_name, "saved_at": saved_at,
             "notes": notes, "schedules": specs, "linker": linker_data(catalog),
-            "family_parameters": family_parameter_data(catalog, shared_parameter_file)}
+            "family_parameters": family_parameter_data(catalog, shared_parameter_file),
+            "family_schedules": family_schedule_data(catalog, specs)}
+
+
+def family_schedule_data(catalog, specs):
+    """``{family name: [schedule GUID, ...]}`` for the schedules the macro builds (``specs``), in schedule order."""
+    built = {spec["guid"] for spec in specs}
+    found = {}
+    for schedule in catalog.schedules:
+        if schedule.guid not in built:
+            continue
+        for fam in schedule.fams:
+            found.setdefault(fam.name, [])
+            if schedule.guid not in found[fam.name]:
+                found[fam.name].append(schedule.guid)
+    return dict(sorted(found.items()))
 
 
 def family_parameter_data(catalog, shared_parameter_file=""):
@@ -412,7 +428,7 @@ namespace /*NAMESPACE*/
             }
             string from = data == null ? "the data built into this macro" : DdmScheduleDataPath;
             data ??= DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
-            return new DdmScheduleRoutine(data.Schedules, data.Notes)
+            return new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules)
             {
                 DataLabel = $"Built from {from}"
                     + (data.SavedAt.Length > 0 ? $", saved {data.SavedAt}" : "")

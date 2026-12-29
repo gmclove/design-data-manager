@@ -159,6 +159,26 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
       in the Section Builder. They are currently read-only there because these settings affect the parameter
       globally, across schedules and families. Decide which properties belong in that UI and how to make the
       global impact clear before implementing.
+- [ ] Future development (user, 2026-12-28; on a branch off dev when started): **rework schedule filtering with a
+      multi-line `IPS_LINKER_ScheduleFilter` parameter**, replacing the single `IPS_GROUP_Schedule_Name` value.
+      - A new common parameter on every family. Each element lists the schedules it's on, one per line, so an
+        element can be on several schedules (10 of 119 families are on 2+).
+      - Each schedule filters "contains" its own entry. Entry format (recommended): `Pumps [S0042]`, where the
+        bracketed ID is short and permanent (from the schedule's GUID): renames never break the filter, and
+        `[S0042]` can't match part of another name (a "contains Pump" filter would match "Pump Skid"). The name part
+        is for reading; the add-in can refresh it.
+      - Primaries only: the Linker gives it to primaries and never copies it to linked copies.
+      - The add-in fills it in on update: primaries of a family on one schedule get that schedule; families on
+        several schedules are the user's choice.
+      - Risks: (1) unconfirmed whether Revit 2025 schedules filter on a multi-line text parameter; fallback is
+        single-line text with entries separated by spaces (`Pumps [S0042] Boilers [S0013]`), "contains" the same.
+        (2) Rollout: every family needs the parameter (family sync, untested in Revit). (3) Migration from
+        `IPS_GROUP_Schedule_Name`, kept until every project has moved.
+      - First step: a small test in Revit (one family, one schedule with a "contains [ID]" filter; an element on two
+        schedules, a rename, a linked copy) before building the rest. Decisions open: the entry format, and test
+        first or build all.
+      - Interim (built 2026-12-28 on dev): renames update elements' `IPS_GROUP_Schedule_Name`, linked elements
+        are cleared, blanks filled for single-schedule families.
 - [ ] **Possible** future development (user, 2026-11-20; not decided): make the schedule name parameter `IPS_GROUP_Schedule_Name`
       **multi-line text**, presumably so one element can list several schedules, one per line. Each schedule filters
       on it (`SCHEDULE_FILTER_PARAM`; `DdmFilterParameter` in the add-in and macro). To settle first:

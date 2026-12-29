@@ -2,6 +2,19 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Schedule names on elements follow renames; primaries only; blanks filled
+- User: schedules should show primary elements only, and families should still filter correctly when a schedule
+  is renamed; update elements' IPS_GROUP_Schedule_Name whenever the schedule is updated (steps 1, 2 and 3).
+- Add-in (`DdmScheduleRoutine.DdmUpdateElementScheduleNames`, run by `DdmBuild` before building, one transaction):
+  1. old filter value (last-synced spec) -> new on every element with it; 2. database schedule names cleared on
+  linked Detail Items (3D model elements and linked families that are themselves on a schedule keep theirs);
+  3. blank names filled for families on exactly one schedule. The routine now takes the Linker data and
+  `FamilySchedules` (new optional `family_schedules` in the schedules file, read by `DdmScheduleData`).
+- Python: `family_schedule_data` writes `family_schedules`; `linker_tag_parameter_names` never includes the
+  schedule name.
+- Saved the multi-line `IPS_LINKER_ScheduleFilter` rework as future development in plan.md.
+- Not compiled or run in Revit yet.
+
 ## 2026-12-28: Type values reach the RF Tools export; Type/Default Value row
 - User: type values weren't coming through in the RF Tools export; call the row Type/Default Value and treat it
   as such. Cause: a value set on a schedule's family row was a Schedule Default Value, which the RF Tools export

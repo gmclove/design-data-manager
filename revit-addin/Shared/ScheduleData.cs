@@ -295,13 +295,15 @@ namespace DesignDataManager.Schedules
         // The file version this reader understands; Save writes the same number.
         public const int Version = 1;
 
-        private DdmScheduleData(string source, string savedAt, DdmSchedule[] schedules, string[] notes, DdmLinkerData linker)
+        private DdmScheduleData(string source, string savedAt, DdmSchedule[] schedules, string[] notes, DdmLinkerData linker,
+            Dictionary<string, string[]> familySchedules)
         {
             Source = source;
             SavedAt = savedAt;
             Schedules = schedules;
             Notes = notes;
             Linker = linker;
+            FamilySchedules = familySchedules;
         }
 
         // The database file it was saved from, and when.
@@ -312,6 +314,8 @@ namespace DesignDataManager.Schedules
         public string[] Notes { get; }
         // The Linker ID families; empty in a file saved before linking existed.
         public DdmLinkerData Linker { get; }
+        // The database schedules (by GUID) each family is on (user, 2026-12-28); empty in an older file.
+        public Dictionary<string, string[]> FamilySchedules { get; }
 
         /// <summary>Read the file's text; throws <see cref="InvalidDataException"/> if it isn't one.</summary>
         public static DdmScheduleData Parse(string json)
@@ -331,7 +335,17 @@ namespace DesignDataManager.Schedules
                 DdmLinkerData linker = root.TryGetProperty("linker", out JsonElement linkerNode) && linkerNode.ValueKind == JsonValueKind.Object
                     ? ReadLinker(linkerNode)
                     : DdmLinkerData.Empty;
-                return new DdmScheduleData(Text(root, "source"), Text(root, "saved_at"), schedules, notes, linker);
+                var familySchedules = new Dictionary<string, string[]>();
+                if (root.TryGetProperty("family_schedules", out JsonElement familyNode) && familyNode.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty family in familyNode.EnumerateObject())
+                    {
+                        familySchedules[family.Name] = family.Value.ValueKind == JsonValueKind.Array
+                            ? family.Value.EnumerateArray().Select(guid => guid.GetString() ?? "").ToArray()
+                            : Array.Empty<string>();
+                    }
+                }
+                return new DdmScheduleData(Text(root, "source"), Text(root, "saved_at"), schedules, notes, linker, familySchedules);
             }
             catch (Exception ex) when (ex is JsonException || ex is KeyNotFoundException || ex is InvalidOperationException)
             {

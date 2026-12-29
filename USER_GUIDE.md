@@ -302,6 +302,19 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
+  - **Schedule names on elements** (2026-12-28): each schedule lists the elements whose
+    `IPS_GROUP_Schedule_Name` is its Schedule Filter value (its name, unless you set one). Before building,
+    Build Schedules, and Update after a save, also fix that value on the project's elements, as one step:
+    - **Renamed schedules take their elements along:** if a schedule's filter value changed since it was
+      last synced here (you renamed it, or typed a filter value), every element with the old value gets
+      the new one. A schedule never synced here can't tell; it follows renames once it has been updated once.
+    - **Primaries only:** linked Detail Items (Linker role Linked, such as tag-only copies on other diagrams)
+      have a database schedule's name cleared, so data schedules list only primaries. 3D model elements keep
+      theirs (the "3D - name" schedules list them), and so does a linked family that's itself on a schedule.
+      The Linker never copies the schedule name from a primary to its copies.
+    - **New elements:** a primary element with a blank schedule name gets its family's schedule, when the family
+      is on exactly one schedule. Families on several schedules (10 today) still need it set by hand.
+    - The summary says how many elements moved, were cleared or were filled in.
 - **Design Data Manager:** opens the app, or brings it to the front. In a project it first asks whether to sync:
   **Open without syncing** (the default, instant), or either of Sync with DDM's two choices, then open on
   **Sync with Revit**.

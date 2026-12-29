@@ -41,11 +41,18 @@ namespace DesignDataManager.Schedules
         // The database's schedules, and the notes on database schedules left out.
         private readonly DdmSchedule[] DdmSchedules;
         private readonly string[] DdmGeneratorNotes;
+        // Which families are linked copies, and the schedules each family is on (user, 2026-12-28): for the
+        // schedule name on elements (DdmUpdateElementScheduleNames). Empty with an older schedules file.
+        private readonly DdmLinkerData DdmLinker;
+        private readonly Dictionary<string, string[]> DdmFamilySchedules;
 
-        public DdmScheduleRoutine(DdmSchedule[] schedules, string[] notes)
+        public DdmScheduleRoutine(DdmSchedule[] schedules, string[] notes, DdmLinkerData? linker = null,
+            Dictionary<string, string[]>? familySchedules = null)
         {
             DdmSchedules = schedules;
             DdmGeneratorNotes = notes;
+            DdmLinker = linker ?? DdmLinkerData.Empty;
+            DdmFamilySchedules = familySchedules ?? new Dictionary<string, string[]>();
         }
 
         /// <summary>
@@ -92,8 +99,11 @@ namespace DesignDataManager.Schedules
             var skipped = new List<string>();
             var problems = new List<string>(DdmGeneratorNotes);
             ElementId detailItems = new ElementId(BuiltInCategory.OST_DetailComponents);
+            List<DdmSchedule> chosen = specs.ToList();
+            // The elements first, so the schedules built next list the right ones.
+            string elementSummary = DdmUpdateElementScheduleNames(doc, tracker, chosen, problems);
 
-            foreach (DdmSchedule spec in specs)
+            foreach (DdmSchedule spec in chosen)
             {
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmModelRole, DdmModelPrefix + spec.Name, ElementId.InvalidElementId, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmWorkingRole, spec.Name + DdmWorkingSuffix, detailItems, spec, false, overrideExisting, created, updated, renamed, skipped, problems);
@@ -109,6 +119,10 @@ namespace DesignDataManager.Schedules
             }
 
             string message = $"Created {created.Count} schedule(s), updated {updated.Count}.";
+            if (elementSummary.Length > 0)
+            {
+                message += "\n\n" + elementSummary;
+            }
             if (renamed.Count > 0)
             {
                 message += $"\n\nRenamed {renamed.Count} to the database's name:\n" + DdmShortList(renamed);
@@ -127,6 +141,164 @@ namespace DesignDataManager.Schedules
                 message += "\n\n" + DataLabel;
             }
             return message;
+        }
+
+        /// <summary>
+        /// Keep the schedule name on elements right for <paramref name="specs"/> (user, 2026-12-28), in one
+        /// transaction, before the schedules are built:
+        /// 1. Renames: a schedule whose filter value changed since the last sync takes its elements along; every
+        ///    element with the old value gets the new one.
+        /// 2. Primaries only: a linked Detail Item (a tag-only copy on another diagram) has a database schedule's
+        ///    name cleared, so data schedules list only primaries. 3D model elements keep theirs (the "3D - name"
+        ///    schedules list them), and so does a linked family that is itself on a database schedule.
+        /// 3. New elements: a primary with a blank schedule name gets the schedule of a family on exactly one.
+        /// Returns the summary lines (blank when nothing changed); elements it can't change go to problems.
+        /// </summary>
+        private string DdmUpdateElementScheduleNames(Document doc, DdmTracker tracker, List<DdmSchedule> specs, List<string> problems)
+        {
+            // Old filter value -> new, from the last sync; a value two schedules both left is ambiguous: left alone.
+            var moves = new Dictionary<string, string>(StringComparer.Ordinal);
+            var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+            foreach (DdmSchedule spec in specs)
+            {
+                string old = DdmSyncedFilterValue(tracker.Synced(spec.Guid));
+                if (old.Length == 0 || old == spec.FilterValue || spec.FilterValue.Length == 0)
+                {
+                    continue;
+                }
+                if (moves.ContainsKey(old))
+                {
+                    ambiguous.Add(old);
+                }
+                moves[old] = spec.FilterValue;
+            }
+            foreach (string old in ambiguous)
+            {
+                moves.Remove(old);
+                problems.Add($"Elements named for schedule '{old}' weren't moved: two schedules were called that.");
+            }
+            // The database's schedule names, now and before: only those are cleared from linked copies.
+            var databaseNames = new HashSet<string>(DdmSchedules.Select(spec => spec.FilterValue).Where(name => name.Length > 0),
+                StringComparer.Ordinal);
+            databaseNames.UnionWith(moves.Keys);
+            // Schedules being built, by GUID: a blank is filled only for a family on exactly one of the database's
+            // schedules, and only when that one is among them.
+            var building = new Dictionary<string, string>();
+            foreach (DdmSchedule spec in specs)
+            {
+                building[spec.Guid] = spec.FilterValue;
+            }
+            ElementId detailItems = new ElementId(BuiltInCategory.OST_DetailComponents);
+
+            var sets = new List<(Parameter Parameter, string Value)>();
+            int renamedCount = 0, clearedCount = 0, filledCount = 0, readOnly = 0;
+            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                Parameter? parameter = instance.LookupParameter(DdmFilterParameter);
+                if (parameter == null || parameter.StorageType != StorageType.String)
+                {
+                    continue;
+                }
+                string value = parameter.AsString() ?? "";
+                string family = instance.Symbol?.FamilyName ?? "";
+                bool linked = DdmLinker.Families.TryGetValue(family, out DdmLinkerFamily? info) && !info.IsPrimary;
+                bool detailItem = instance.Category != null && instance.Category.Id == detailItems;
+                // A linked family that is itself on a database schedule (such as the distribution boxes on
+                // utility diagrams) keeps its elements' schedule name: that schedule lists them.
+                bool scheduledItself = DdmFamilySchedules.ContainsKey(family);
+                string? wanted = null;
+                int kind = 0;  // 1 renamed, 2 cleared, 3 filled
+                if (linked && detailItem && !scheduledItself)
+                {
+                    if (value.Length > 0 && databaseNames.Contains(value))
+                    {
+                        wanted = "";
+                        kind = 2;
+                    }
+                }
+                else if (value.Length > 0 && moves.TryGetValue(value, out string? moved))
+                {
+                    wanted = moved;
+                    kind = 1;
+                }
+                else if (value.Length == 0 && !linked && DdmFamilySchedules.TryGetValue(family, out string[]? guids)
+                    && guids.Length == 1 && building.TryGetValue(guids[0], out string? only) && only.Length > 0)
+                {
+                    wanted = only;
+                    kind = 3;
+                }
+                if (wanted == null)
+                {
+                    continue;
+                }
+                if (parameter.IsReadOnly)
+                {
+                    readOnly++;
+                    continue;
+                }
+                sets.Add((parameter, wanted));
+                if (kind == 1)
+                {
+                    renamedCount++;
+                }
+                else if (kind == 2)
+                {
+                    clearedCount++;
+                }
+                else
+                {
+                    filledCount++;
+                }
+            }
+            if (sets.Count > 0)
+            {
+                using var tx = new Transaction(doc, "Schedule names on elements");
+                tx.Start();
+                foreach ((Parameter parameter, string value) in sets)
+                {
+                    parameter.Set(value);
+                }
+                tx.Commit();
+            }
+            if (readOnly > 0)
+            {
+                problems.Add($"{readOnly} element(s) kept their schedule name: the parameter is read-only on them.");
+            }
+            var lines = new List<string>();
+            if (renamedCount > 0)
+            {
+                lines.Add($"Moved {renamedCount} element(s) to their schedule's new name: "
+                    + string.Join(", ", moves.Select(pair => $"'{pair.Key}' to '{pair.Value}'")) + ".");
+            }
+            if (clearedCount > 0)
+            {
+                lines.Add($"Cleared the schedule name on {clearedCount} linked detail item(s), so schedules list primaries only.");
+            }
+            if (filledCount > 0)
+            {
+                lines.Add($"Gave {filledCount} new element(s) their family's schedule.");
+            }
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>The filter value in a last-synced spec (its JSON), or "" when there's none.</summary>
+        private static string DdmSyncedFilterValue(string? synced)
+        {
+            if (string.IsNullOrEmpty(synced))
+            {
+                return "";
+            }
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(synced);
+                return json.RootElement.TryGetProperty("filter_value", out JsonElement value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() ?? ""
+                    : "";
+            }
+            catch (JsonException)
+            {
+                return "";
+            }
         }
 
         // --- a save in the Design Data Manager --------------------------------------------

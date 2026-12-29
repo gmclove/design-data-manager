@@ -183,7 +183,7 @@ namespace DesignDataManager.Revit
                 return;  // mid-write or unreadable; the next write raises again
             }
 
-            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes);
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules);
             DdmSavedCheck check;
             try
             {

@@ -3440,7 +3440,10 @@ class Catalog(object):
 		names = []
 		for section in self.sections:
 			if section.linker_tag_set:
-				names.extend(name for name in section.parameter_names if name not in names)
+				# Never the schedule name (user, 2026-12-28): data schedules show primaries only, so linked copies
+				# mustn't copy it from their primary.
+				names.extend(name for name in section.parameter_names
+							 if name not in names and name != SCHEDULE_FILTER_PARAM)
 		return names
 
 	def linker_family(self, fam, tag_names=None):

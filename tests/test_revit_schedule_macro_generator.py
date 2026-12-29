@@ -386,14 +386,15 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
 
 
 def test_the_schedules_file_for_the_addin_holds_the_macros_specs():
-    from revit_schedule_macro_generator import family_parameter_data
+    from revit_schedule_macro_generator import family_parameter_data, family_schedule_data
     catalog = make_catalog()
     data = generate_schedule_data(catalog, "db.ddm.json", saved_at="2026-11-09 12:00")
     specs, notes = schedule_specs(catalog)
     assert data == {"version": 1, "source": "db.ddm.json", "saved_at": "2026-11-09 12:00",
                     "notes": notes, "schedules": specs,
                     "linker": {"parameter": "IPS_LINKER_ID", "guid": "", "families": {}},
-                    "family_parameters": family_parameter_data(catalog)}
+                    "family_parameters": family_parameter_data(catalog),
+                    "family_schedules": family_schedule_data(catalog, specs)}
     json.dumps(data)  # it's plain JSON
 
 
@@ -423,6 +424,31 @@ def test_schedule_data_carries_the_linker_families_with_guids(linker_catalog):
     }
     # Linking doesn't touch the schedule specs (or their last-sync records).
     assert data["schedules"] == schedule_specs(linker_catalog)[0]
+
+
+def test_schedule_data_lists_each_familys_schedules_outside_the_specs(linker_catalog):
+    """User, 2026-12-28: the add-in fills a blank schedule name for a family on exactly one schedule."""
+    one = linker_catalog.add_schedule("AHUs", family_names=["AHU 2D", "AHU 3D"])
+    two = linker_catalog.add_schedule("Everything", family_names=["AHU 2D"])
+    data = generate_schedule_data(linker_catalog, saved_at="2026-12-28 09:00")
+    assert data["family_schedules"]["AHU 2D"] == [one.guid, two.guid]
+    assert data["family_schedules"]["AHU 3D"] == [one.guid]
+    assert "Plain" not in data["family_schedules"]
+    # Not in the specs, so what was last synced still matches.
+    assert data["schedules"] == schedule_specs(linker_catalog)[0]
+    assert all("families" not in spec for spec in data["schedules"])
+
+
+def test_the_linker_never_copies_the_schedule_name(linker_catalog):
+    """User, 2026-12-28: data schedules show primaries only, so linked copies don't get the schedule name."""
+    from revit_parameter_manager import SCHEDULE_FILTER_PARAM
+    if linker_catalog.get_param(SCHEDULE_FILTER_PARAM) is None:
+        linker_catalog.add_param(SCHEDULE_FILTER_PARAM, "Text")
+    linker_catalog.add_section("Admin", [SCHEDULE_FILTER_PARAM], linker_tag_set=True)
+    assert SCHEDULE_FILTER_PARAM not in linker_catalog.linker_tag_parameter_names()
+    data = generate_schedule_data(linker_catalog, saved_at="2026-12-28 09:00")
+    for family in data["linker"]["families"].values():
+        assert SCHEDULE_FILTER_PARAM not in [tag["name"] for tag in family["tag_parameters"]]
 
 
 def test_number_columns_use_digit_grouping_unless_their_format_says_otherwise():
