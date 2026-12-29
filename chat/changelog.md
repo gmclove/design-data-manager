@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Column headings fit with the sort mark on Windows
+- User's Windows test run: `test_every_heading_line_leaves_the_room_tk_needs_to_draw_it` failed, "Country ▲" needing
+  74 px where the column left 73. `table_view.fitted_width` added the longest word's width and the mark's; measured
+  together on Windows they're a pixel wider, so Tk would draw only the heading's first line. Each word is now
+  measured with the wider of the two marks after it, as one piece of text.
+
 ## 2026-12-28: Merged dev into main; Release 0.5.0 Beta
 - User: merge into main, push and rebuild the .exe; bump to 0.5.0 Beta. `main` f26c177 (merge, Linker still off:
   `FEATURES["linker"]` False, `App.LinkerEnabled` false; database format 6 and schedules file version 1 unchanged,

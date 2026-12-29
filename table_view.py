@@ -47,7 +47,11 @@ def fitted_width(entries, heading, body_font, heading_font, view=DEFAULT_TABLE_V
     texts = sorted({str(entry) for entry in entries if entry is not None}, key=len)[-view.entries_measured:]
     widest = max((body_font.measure(text) for text in texts), default=0)
     words = str(heading).split() or [""]
-    heading_width = max(heading_font.measure(word) for word in words) + heading_font.measure(SORT_ASCENDING_MARK)
+    # Each word measured with the sort mark after it, as one piece of text: measuring them apart and adding can
+    # come out a pixel short (2026-12-28: "Country ▲" on Windows needed 74 px, the sum gave 73), and then Tk
+    # draws only the heading's first line. The wider of the two marks, so either direction fits.
+    heading_width = max(heading_font.measure(word + mark)
+                        for word in words for mark in (SORT_ASCENDING_MARK, SORT_DESCENDING_MARK))
     wanted = max(widest + view.cell_padding, heading_width + view.heading_margin)
     return max(view.min_column_width, min(view.max_column_width, wanted))
 
