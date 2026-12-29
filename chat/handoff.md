@@ -39,6 +39,21 @@ one: stay away from project parameters, and add parameters to families instead.
   `NODE_EXTRA_CA_CERTS` pointing at the IPS root certificate.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
+## Latest state (2026-12-28)
+- **Release 0.5.0 Beta: build and publish on Windows (user, 2026-12-28).** `dev` was merged into `main` on the
+  Linux machine (f26c177) and `APP_VERSION` raised to "0.5.0 Beta" (8aae5e8); Linker stays off on `main`. Full
+  suite on merged `main` (Linux): 665 passed, 3 skipped. On the Windows PC:
+  1. `git fetch`, `git checkout main`, `git pull`; rerun `.conda\python.exe -m pytest -q`.
+  2. Build with the demo database (DEVELOPMENT.md): `& $env:LOCALAPPDATA\ddm-build\venv\Scripts\python build_exe.py`,
+     then smoke-test `dist\DesignDataManager.exe` with `$env:APPDATA` set to a scratch folder.
+  3. GitHub > Releases > Draft a new release: tag `v0.5.0` on `main`, title `Design Data Manager 0.5.0`, attach
+     `dist\DesignDataManager.exe` (exact name), keep "Set as the latest release", publish. Suggested notes: "Sync
+     with Revit: one window with Schedules and Families tabs, two-way choices, and a check that Revit's update went
+     through. Schedule Builder: sections shown and moved as one, nested section rows, complete sections, Remove /
+     Edit Parameters for families, Create New and Duplicate buttons. Type values reach the RF Tools export. Sheet
+     parts keep sections whole."
+  4. Then update this handoff and changelog.md to say 0.5.0 was released.
+
 ## Latest state (2026-12-04)
 - **Release 0.3.0 Beta: build and publish on Windows (user, 2026-12-04).** `dev` was merged into
   `main` on the Linux machine and `APP_VERSION` raised to `"0.3.0 Beta"`; Linker stays off on `main`.

@@ -2,6 +2,14 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Merged dev into main; Release 0.5.0 Beta
+- User: merge into main, push and rebuild the .exe; bump to 0.5.0 Beta. `main` f26c177 (merge, Linker still off:
+  `FEATURES["linker"]` False, `App.LinkerEnabled` false; database format 6 and schedules file version 1 unchanged,
+  so 0.4.0 users can open the database); full suite on merged main: 665 passed, 3 skipped. `APP_VERSION` raised to
+  "0.5.0 Beta" on main (8aae5e8) and on dev.
+- Not built here: the .exe needs the Windows PC (PyInstaller), with the demo database. New since 0.4.0 that hasn't
+  run in Revit: the Families tab, schedule names following renames, Sync's send-back after an update.
+
 ## 2026-12-28: Sync with Revit checks that an update went through
 - User: after Apply and Update Revit the sync window didn't show the changes; add a check that they were made and
   mark them synced.
