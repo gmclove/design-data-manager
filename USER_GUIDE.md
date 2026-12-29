@@ -276,7 +276,8 @@ Sync with Revit has two tabs: **Schedules** (Changes, New Schedules and Column W
    A family the project doesn't have says **Not in the project**.
 2. The right side lists how Revit's family differs from the database's: parameters **Not in Revit's Family**
    or **Only in Revit's Family**, and **Instance or Type**, **Group Under**, **Formula** and **Value**
-   differences. Values are compared as Revit shows them, units included.
+   differences. Numbers are compared by value, so DDM's 1 matches Revit's 1.000000 (or 1.000 in); DDM's
+   number is rounded to the decimals Revit shows. Keep Revit's stores a plain number (1, not 1.000000).
 3. Choose each row (nothing is chosen for you): **Keep DDM's**, **Keep Revit's** or **Leave** (or
    double-click to cycle; **Select All** first to choose them all).
    - **Revit's** goes into the database as the family's own setting (its Family Default Value, Formula,

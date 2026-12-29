@@ -128,3 +128,26 @@ def test_read_requests_and_results_sit_next_to_the_database(tmp_path):
     get_revit_families_path(database).write_text(json.dumps(
         {"version": 1, "project": "Project", "families": {"AHU": {"found": True, "parameters": []}}}))
     assert read_revit_families(database)["families"]["AHU"]["found"]
+
+
+def test_numbers_compare_by_value_not_as_text():
+    """User, 2026-12-28: DDM's 1 showed as a difference from Revit's 1.000000."""
+    from family_sync import plain_value, values_match
+    for ddm, revit in (("1", "1.000000"), ("12", "12.000 in"), ("0.3333", "0.333"), ("460", "460 V"),
+                       ("Yes", "1"), ("abc", "ABC"), ("1e3", "1000.0")):
+        assert values_match(ddm, revit), (ddm, revit)
+    for ddm, revit in (("1", "1.5"), ("12 in", "12.000 mm"), ("0.33", "0.333"), ("No", "Yes"), ("2", "1.999999")):
+        assert not values_match(ddm, revit), (ddm, revit)
+    assert plain_value("1.000000") == "1" and plain_value("12.000 in") == "12.000 in"
+
+
+def test_a_family_value_of_1_matches_revits_1_000000():
+    catalog = make_catalog()
+    revit = as_revit(catalog)
+    param(revit, "DDM_Voltage")["value"] = "460.000000"
+    assert family_differences(catalog, "AHU", revit) == []
+    param(revit, "DDM_Voltage")["value"] = "480.000000"
+    [difference] = family_differences(catalog, "AHU", revit)
+    assert difference.kind == VALUE
+    take_revit(catalog, [difference])
+    assert catalog.get_family("AHU").overrides["DDM_Voltage"]["value"] == "480", "stored as a plain number"

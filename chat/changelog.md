@@ -2,6 +2,13 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Family values compare as numbers (1 matches 1.000000)
+- User, testing in Revit: DDM's 1 showed as a value difference from Revit's 1.000000 in the Families tab.
+- `family_sync.values_match`: text ignoring case, Yes/No as 1/0, numbers by value (a unit on one side only is
+  ignored; DDM's number rounded to the decimals Revit shows, so 0.3333 matches 0.333). Keep Revit's stores a bare
+  number without trailing zeros (`plain_value`). The add-in's own check before updating a family uses the same rule
+  (`FamilySync.SameValue`), so it doesn't reset values that already match.
+
 ## 2026-12-28: Schedule names on elements follow renames; primaries only; blanks filled
 - User: schedules should show primary elements only, and families should still filter correctly when a schedule
   is renamed; update elements' IPS_GROUP_Schedule_Name whenever the schedule is updated (steps 1, 2 and 3).

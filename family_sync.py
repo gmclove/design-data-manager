@@ -18,6 +18,7 @@ request (``sync_choices.write_apply_request``), with the Revit-only parameters t
 import getpass
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
@@ -104,6 +105,47 @@ class _OneFamily:
         return self._catalog.get_param(name)
 
 
+_NUMBER = re.compile(r"^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*$")
+_YES = {"yes", "y", "true", "1"}
+_NO = {"no", "n", "false", "0"}
+
+
+def _number(text):
+    """``(number, decimals shown, unit)`` for text that starts with a number, else ``None``."""
+    match = _NUMBER.match(text or "")
+    if match is None:
+        return None
+    digits = match.group(1)
+    decimals = len(digits.split(".")[1]) if "." in digits and "e" not in digits.lower() else 0
+    return float(digits), decimals, match.group(2)
+
+
+def values_match(ddm_value, revit_value):
+    """Whether DDM's value and the value as Revit shows it are the same (user, 2026-12-28: DDM's 1 is Revit's
+    1.000000). Text matches ignoring case; Yes/No match 1/0; numbers match by value, a unit on one side only is
+    ignored, and DDM's number is rounded to the decimals Revit shows (0.3333 matches 0.333)."""
+    ddm, revit = (ddm_value or "").strip(), (revit_value or "").strip()
+    if ddm.lower() == revit.lower():
+        return True
+    left, right = _number(ddm), _number(revit)
+    if left is None or right is None:
+        return ((ddm.lower() in _YES and revit.lower() in _YES)
+                or (ddm.lower() in _NO and revit.lower() in _NO))
+    (a, _decimals, a_unit), (b, b_decimals, b_unit) = left, right
+    if a_unit and b_unit and a_unit.lower() != b_unit.lower():
+        return False
+    return abs(round(a, b_decimals) - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+
+def plain_value(revit_value):
+    """Revit's value as DDM stores it: a bare number without Revit's trailing zeros ("1.000000" -> "1"); text with
+    a unit, or any other text, as it is."""
+    found = _number(revit_value)
+    if found is not None and not found[2]:
+        return "{:.9g}".format(found[0])
+    return revit_value
+
+
 def _same(ddm_param, revit_param):
     if revit_param.get("shared") and ddm_param.get("guid") and revit_param.get("guid"):
         return ddm_param["guid"].lower() == revit_param["guid"].lower()
@@ -151,12 +193,11 @@ def family_differences(catalog, name, revit_family):
             differences.append(FamilyDifference(
                 name, FORMULA, wanted["name"], wanted["formula"] or "(none)", revit_formula or "(none)",
                 value=("formula", revit_formula)))
-        elif not wanted["formula"] and wanted["value"] and \
-                (have.get("value") or "").strip().lower() != wanted["value"].strip().lower():
+        elif not wanted["formula"] and wanted["value"] and not values_match(wanted["value"], have.get("value")):
             differences.append(FamilyDifference(
                 name, VALUE, wanted["name"], wanted["value"], have.get("value") or "(none)",
-                note="Values are compared as Revit shows them, units included.",
-                value=("value", have.get("value") or None)))
+                note="Numbers are compared by value, to the decimals Revit shows.",
+                value=("value", plain_value(have.get("value")) or None)))
     for have in revit_params:
         if any(_same(wanted, have) for wanted in ddm["parameters"]):
             continue

@@ -417,7 +417,43 @@ namespace DesignDataManager.Revit
                 bool yes = wanted == "yes" || wanted == "y" || wanted == "true" || wanted == "1";
                 return (type.AsInteger(parameter) == 1) == yes;
             }
-            return string.Equals(current.Trim(), value.Trim(), StringComparison.OrdinalIgnoreCase);
+            return SameValue(value, current);
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex NumberPattern = new System.Text.RegularExpressions.Regex(
+            @"^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*(.*?)\s*$");
+
+        /// <summary>
+        /// Whether the database's value and the value as Revit shows it are the same (user, 2026-12-28: the
+        /// database's 1 is Revit's 1.000000; Python: family_sync.values_match). Text matches ignoring case;
+        /// numbers match by value, a unit on one side only is ignored, and the database's number is rounded to
+        /// the decimals Revit shows.
+        /// </summary>
+        internal static bool SameValue(string wanted, string current)
+        {
+            string a = (wanted ?? "").Trim(), b = (current ?? "").Trim();
+            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            System.Text.RegularExpressions.Match left = NumberPattern.Match(a), right = NumberPattern.Match(b);
+            if (!left.Success || !right.Success
+                || !double.TryParse(left.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double x)
+                || !double.TryParse(right.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double y))
+            {
+                return false;
+            }
+            string leftUnit = left.Groups[2].Value, rightUnit = right.Groups[2].Value;
+            if (leftUnit.Length > 0 && rightUnit.Length > 0 && !string.Equals(leftUnit, rightUnit, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            string digits = right.Groups[1].Value;
+            int decimals = digits.Contains('.') && digits.IndexOfAny(new[] { 'e', 'E' }) < 0
+                ? digits.Length - digits.IndexOf('.') - 1 : 0;
+            return Math.Abs(Math.Round(x, Math.Min(decimals, 15)) - y) <= 1e-9 * Math.Max(1.0, Math.Max(Math.Abs(x), Math.Abs(y)));
         }
 
         private static FamilyParameter? Find(IEnumerable<FamilyParameter> parameters, DdmFamilyParameter wanted) =>
