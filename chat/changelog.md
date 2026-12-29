@@ -2,6 +2,24 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-29: No flash in three more reopens
+- User: check where else the no-flash swap belongs. Three more windows closed and reopened: renaming a schedule in
+  the Schedule Builder, Discard Changes in the Builder, and Sync with Revit (after Apply, and when Revit's answer
+  arrives). Each now builds the new window hidden and swaps it in (`_swap_in`, with `take_grab=False` for Sync with
+  Revit, which isn't modal; `open_sync_from_revit(replacing=)`). The section and combined parameter windows already
+  redraw in place on undo.
+
+## 2026-12-29: No question in Revit after a save; Sync with Revit counts what's waiting
+- User: move away from the options window Revit shows on every save, towards the sync interface.
+- Add-in: `SyncWatcher.CheckAndAsk` returns at once when no Sync request waits and `AddinSettings.AskAfterSave()`
+  (`revit_ask_after_save` in settings.json) is off, the default: no schedule check, no question. Requests from Sync
+  with Revit (Update, families) work as before.
+- DDM: the toolbar's **Sync with Revit (N to Sync)...** (`schedules_to_sync`: schedules with a change either way
+  against Revit's latest send; 0.14 s on the live database) updates after Save or load, when the Sync window
+  closes, and when Revit sends a new snapshot (`_watch_sync_file`, every 5 s, by file time). **Ask in Revit After
+  Each Save** at the top of Sync with Revit brings the old question back.
+- The add-in part isn't compiled or run in Revit yet.
+
 ## 2026-12-28: Undo no longer flashes the Schedule Builder and Family Details
 - User: is it necessary for the window to flash on Undo? Undo makes new database objects, so these two windows
   reopen on them; they closed first and the new one drew in piece by piece. Now the new one is built hidden

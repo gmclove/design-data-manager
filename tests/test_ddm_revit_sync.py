@@ -395,3 +395,34 @@ def test_sync_status_text_says_which_sent_schedules_still_differ():
     text = sync_status_text(still, checked=sent)
     assert "1 of 2 sent now match DDM" in text and "Still different: PUMP" in text
     assert sync_status_text([], checked=sent).startswith("Synced:")
+
+
+def test_the_sync_button_counts_schedules_to_sync_and_the_after_save_question_is_a_setting(tmp_path):
+    """User, 2026-12-28: Revit no longer asks after every save; the Sync with Revit button says what's waiting,
+    and "Ask in Revit After Each Save" (off by default) brings the old question back."""
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        assert gui._update_sync_button() is None and gui.sync_button.cget("text") == "Sync with Revit..."
+        schedule = gui.catalog.schedules[0]
+        spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
+        sent = [{"guid": schedule.guid, "role": "Finished", "name": schedule.name, "itemize": not spec["itemize"],
+                 "columns": _sent_columns(spec), "unavailable": []}]
+        app_paths.get_revit_sync_path(gui.checkpoint_path).write_text(json.dumps({
+            "version": 1, "project": "Tower", "sent_at": "2026-12-28 09:00:00", "sent_by": "revit-user",
+            "schedules": sent, "unlinked": []}), encoding="utf-8")
+        assert gui._update_sync_button() == 1
+        assert gui.sync_button.cget("text") == "Sync with Revit (1 to Sync)..."
+
+        window = gui.open_sync_from_revit("changes")
+        assert window.ask_after_save.get() is False  # off unless asked for
+        window.ask_after_save.set(True)
+        settings = json.loads(gui_module.USER_SETTINGS_PATH.read_text(encoding="utf-8"))
+        assert settings["revit_ask_after_save"] is True
+        window.destroy()
+        window = gui.open_sync_from_revit("changes")
+        assert window.ask_after_save.get() is True
+    finally:
+        root.destroy()

@@ -49,6 +49,22 @@ namespace DesignDataManager.Revit
         }
 
         /// <summary>
+        /// Whether Revit asks "Database saved: N schedules changed" after each save in the app (user, 2026-12-28:
+        /// off by default; Sync with Revit sends updates instead). Set in the app's Revit Macro Settings.
+        /// </summary>
+        public static bool AskAfterSave()
+        {
+            try
+            {
+                return Read()["revit_ask_after_save"]?.GetValue<bool>() ?? false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;  // not a true/false: the default
+            }
+        }
+
+        /// <summary>
         /// The schedules file to build from: the one the app saved last, else database.schedules.json in
         /// the database folder, else one the user picks (remembered). Null if the user cancels.
         /// </summary>

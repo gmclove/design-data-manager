@@ -386,12 +386,14 @@ class RevitSyncWindows:
                         + ". Revit asks before it updates them, then sends them back so Sync with Revit can check.")
                 else:
                     messages.append("Revit wasn't updated: the database couldn't be saved.")
-            close()
             if messages:
                 self._show_messages(messages)
             # Reopen on what's left (user, 2026-12-28): Revit's rows are taken, sent ones wait for Revit's answer.
+            # Built hidden and swapped in for this window: no flash (user, 2026-12-29).
             if in_tab and hasattr(self, "open_sync_from_revit"):
-                self.open_sync_from_revit("changes", awaiting=waiting)
+                self.open_sync_from_revit("changes", awaiting=waiting, replacing=window.winfo_toplevel())
+            else:
+                close()
 
         tree.bind("<<TreeviewSelect>>", selection_changed)
         tree.bind("<Double-1>", cycle)

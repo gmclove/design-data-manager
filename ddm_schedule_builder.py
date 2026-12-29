@@ -625,8 +625,8 @@ class ScheduleBuilderWindows:
             session = self._builder_session()
             if session is not None:
                 session["form"] = None  # reopened under the new name, keeping the held edits
-            form.destroy()
-            self._open_schedule_window(new_name)
+            # Built hidden and swapped in for this one: no flash (user, 2026-12-29).
+            self._open_schedule_window(new_name, {"geometry": form.geometry(), "selected": [], "replacing": form})
 
         entry.bind("<Return>", rename)
         entry.bind("<FocusOut>", rename)
@@ -1240,9 +1240,9 @@ class ScheduleBuilderWindows:
         def discard():
             geometry = form.geometry()
             session["form"] = None
-            form.destroy()
             name = self._discard_schedule_builder()
-            on_discarded(name, geometry)
+            # The reopen swaps itself in for this window (no flash); it closes this one either way.
+            on_discarded(name, geometry, form)
 
         def close():
             choice = "apply"
@@ -1370,9 +1370,11 @@ class ScheduleBuilderWindows:
             table.see_columns(selected_parameters)
             edit_buttons.refresh_sections()
 
-        def reopen_discarded(name, discarded_geometry):
+        def reopen_discarded(name, discarded_geometry, old_form=None):
             if name is not None and self.catalog.get_schedule(name) is not None:
-                self._open_schedule_window(name, {"geometry": discarded_geometry, "selected": []})
+                self._open_schedule_window(name, {"geometry": discarded_geometry, "selected": [], "replacing": old_form})
+            elif old_form is not None and old_form.winfo_exists():
+                old_form.destroy()
 
         bottom_bar = self._build_builder_buttons(form, session, show_status, reopen_discarded)
         form.builder_buttons = bottom_bar  # for tests
@@ -1751,8 +1753,9 @@ class ScheduleBuilderWindows:
         if replacing is not None:
             self._swap_in(form, replacing, table, view)
 
-    def _swap_in(self, form, replacing, table=None, view=None):
-        """Show ``form``, built hidden, where ``replacing`` is, then close ``replacing``: one step on screen."""
+    def _swap_in(self, form, replacing, table=None, view=None, take_grab=True):
+        """Show ``form``, built hidden, where ``replacing`` is, then close ``replacing``: one step on screen.
+        ``take_grab``: the new window takes the grab (the modal Schedule Builder and Family Details)."""
         form.update_idletasks()
         try:
             if replacing.winfo_exists():
@@ -1770,4 +1773,5 @@ class ScheduleBuilderWindows:
                 replacing.destroy()
         except tk.TclError:
             pass
-        grab(form)
+        if take_grab:
+            grab(form)

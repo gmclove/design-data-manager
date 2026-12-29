@@ -336,9 +336,12 @@ class DDMGUI(
         ttk.Button(
             toolbar, text="Install Revit Add-in...", command=self.install_revit_addin, style="Action.TButton",
         ).pack(side="left", padx=(8, 0))
-        ttk.Button(
+        self.sync_button = ttk.Button(
             toolbar, text="Sync with Revit...", command=self.open_sync_from_revit, style="Action.TButton",
-        ).pack(side="left", padx=(8, 0))
+        )
+        self.sync_button.pack(side="left", padx=(8, 0))
+        # How many schedules differ from Revit's latest send, kept up to date (user, 2026-12-28).
+        self.root.after(1000, self._watch_sync_file)
         ttk.Button(toolbar, text="Create GitHub Ticket", command=self.open_new_ticket).pack(side="right")
         ttk.Button(toolbar, text="Check for Updates...", command=self.check_for_updates).pack(side="right", padx=(0, 8))
 
@@ -4007,6 +4010,8 @@ class DDMGUI(
         """Remember the database as saved (or as loaded): later edits are unsaved changes."""
         self._saved_state = self._catalog_state()
         self._show_database_location()
+        if hasattr(self, "_update_sync_button"):
+            self._update_sync_button()
 
     def _show_database_location(self):
         """The bottom bar's "Database: <file>", so users can see which database Save writes to."""

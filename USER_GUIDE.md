@@ -351,10 +351,13 @@ seconds, reopens and checks them: *Synced: Revit updated all N schedule(s)...*, 
 after **Discard**), with their rows. Opening Sync with Revit while a request still waits shows the same.
 Revit's **Apply** after a save sends its schedules back the same way.
 
-- **Changed in the database, without the table:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
-  **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
-  or switched to. Nothing changes in the model without a click. The question comes to the front over the
-  app; if checking goes wrong, it says so instead of leaving Revit stuck.
+- **After a Save in the app** (2026-12-29): Revit asks nothing. The toolbar button says how many schedules differ
+  from Revit's latest send, e.g. **Sync with Revit (12 to Sync)...**; open it and **Save and Update Revit** sends
+  the changes, with one **Update / Discard** question in Revit. The count updates after each Save and whenever Revit
+  sends its schedules (it does after every update).
+- **The older question** (*Database saved: N schedules changed*: **Apply**, **Review**, **Replace Families...**,
+  **Close**) comes back if you tick **Ask in Revit After Each Save** at the top of Sync with Revit. Nothing changes
+  in the model without a click either way.
 - **Changed on both sides:** the table says so; choose Revit's or DDM's. In the save question,
   Apply leaves those schedules alone; **Apply Anyway** updates them too, replacing Revit's changes.
 - **Not yet synced:** a database schedule that's in the project but was never synced there (built by an older
