@@ -2,6 +2,17 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Sync with Revit checks that an update went through
+- User: after Apply and Update Revit the sync window didn't show the changes; add a check that they were made and
+  mark them synced.
+- Add-in: after Update (the request) and after Apply (a save), `SyncWatcher.SendBack` sends the database's
+  schedules back quietly (`SendSchedules(quiet, no review, no other schedules)`), so DDM's snapshot is current.
+- DDM: Apply reopens Sync with Revit on what's left. Sent schedules show "Sent: waiting for Revit" and are locked
+  (`awaiting`; also read from a request still waiting, `_waiting_request`). The window checks every two seconds for
+  a send newer than the request, then reopens with `checked`: "Synced: Revit updated all N schedule(s)...", or
+  which still differ (`sync_status_text`).
+- The add-in part isn't compiled or run in Revit yet.
+
 ## 2026-12-28: Unit Format rows in Sync with Revit read in words
 - User: make the Changes tab's Unit Format rows readable. Both sides showed raw format data; they now read as the
   Schedule Builder shows formats ("Feet, ft, 0.125"; "Project Units, digit grouping"; Project Units for none or

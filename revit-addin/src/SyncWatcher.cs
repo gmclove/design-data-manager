@@ -278,7 +278,7 @@ namespace DesignDataManager.Revit
                     // Apply Anyway also takes the schedules changed in Revit too.
                     List<DdmSchedule> schedules = result == TaskDialogResult.CommandLink4
                         ? check.ToApply.Concat(check.ChangedInBoth).ToList() : check.ToApply;
-                    TaskDialog.Show(Title, routine.ApplySaved(doc, schedules));
+                    TaskDialog.Show(Title, routine.ApplySaved(doc, schedules) + SendBack(doc, routine));
                     break;
                 case TaskDialogResult.CommandLink2:
                     routine.CreateSchedules(doc, application.MainWindowHandle, check.ToApply.Select(spec => spec.Name));
@@ -420,7 +420,8 @@ namespace DesignDataManager.Revit
                         summary = (summary.Length > 0 ? summary + "\n\n" : "") + UpdateFamilies(doc, familyRequests);
                     }
                     TryDelete(path);
-                    TaskDialog.Show(Title, summary.Length > 0 ? summary : "Nothing needed updating.");
+                    summary = (summary.Length > 0 ? summary : "Nothing needed updating.") + SendBack(doc, routine);
+                    TaskDialog.Show(Title, summary);
                     break;
                 }
                 case TaskDialogResult.CommandLink2:
@@ -617,6 +618,32 @@ namespace DesignDataManager.Revit
             File.WriteAllText(temporary, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             File.Copy(temporary, output, true);
             TryDelete(temporary);
+        }
+
+        /// <summary>
+        /// After an update, send the database's schedules back to the Design Data Manager quietly (user, 2026-12-28),
+        /// so Sync with Revit sees them as they are now and can check the update went through. Returns a line for the
+        /// summary (blank when it couldn't send; an update isn't undone for that).
+        /// </summary>
+        private static string SendBack(Document doc, DdmScheduleRoutine routine)
+        {
+            string? syncPath = AddinSettings.RevitSyncPath();
+            if (syncPath == null)
+            {
+                return "";
+            }
+            try
+            {
+                return routine.SendSchedules(doc, syncPath, quiet: true, review: false, includeOthers: false)
+                    ? "\n\nSent the updated schedules back to the Design Data Manager: Sync with Revit checks them."
+                    : "";
+            }
+            catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ApplicationException || ex is IOException
+                || ex is UnauthorizedAccessException || ex is InvalidOperationException)
+            {
+                return "\n\nCouldn't send the updated schedules back to the Design Data Manager (" + ex.Message
+                    + "); click Sync with DDM to check them.";
+            }
         }
 
         private static void TryDelete(string path)

@@ -31,22 +31,49 @@ SHOW_OPTIONS = (SHOW_ALL, SHOW_NEEDS_CHOICE, SHOW_INTO_DDM, SHOW_TO_REVIT)
 OPEN_ROW_LIMIT = 300
 
 
+def sync_status_text(differences, awaiting=None, checked=None):
+    """The line over the Changes table about what was sent to Revit (user, 2026-12-28): waiting for Revit, or, once
+    Revit has sent its schedules back, which of those now match DDM (the check that the update went through)."""
+    if awaiting and awaiting.get("schedules"):
+        count = len(awaiting["schedules"])
+        return (f"Sent {count} schedule(s) to Revit at {awaiting.get('sent_at', '')}: waiting for Revit to update "
+                "them (it asks first) and send them back. This updates by itself.")
+    if checked and checked.get("schedules"):
+        sent = checked["schedules"]
+        still = sorted({difference.schedule_name for difference in differences
+                        if difference.can_apply and difference.schedule_guid in sent})
+        if not still:
+            return f"Synced: Revit updated all {len(sent)} schedule(s) sent to it, and they now match DDM."
+        return (f"Revit sent its schedules back: {len(sent) - len(still)} of {len(sent)} sent now match DDM. "
+                f"Still different: {', '.join(still)}. Revit may have been asked and Discard chosen, or something "
+                "couldn't be built; their rows are below.")
+    return ""
+
+
 class RevitSyncWindows:
     """Mixin for ``DDMGUI``: Sync with Revit's Changes table."""
 
     _review_render_batch_size = 200
 
-    def _build_revit_changes_window(self, data, differences, container=None, show=SHOW_ALL):
+    def _build_revit_changes_window(self, data, differences, container=None, show=SHOW_ALL, awaiting=None,
+                                    checked=None):
         """The two-way table. With ``container`` it fills that frame (Sync with Revit's Changes tab) instead of a
-        window of its own. Rows are added in batches to keep Tk responsive."""
+        window of its own. Rows are added in batches to keep Tk responsive.
+
+        ``awaiting`` (``{"sent_at", "schedules": {guid: name}}``): schedules sent to Revit and not answered yet;
+        their rows show Sent: waiting for Revit and can't be chosen (user, 2026-12-28). ``checked`` (the same
+        shape): schedules Revit has since updated and sent back; a line says which now match DDM."""
         window, close, in_tab = self._revit_window(SYNC_TABLE_TITLE, container)
         if not in_tab:
             window.geometry("1250x680")
 
         changes = [difference for difference in differences if difference.can_apply]
         information = [difference for difference in differences if not difference.can_apply]
+        # Sent to Revit, not answered yet: shown, but out of the choices until Revit sends its schedules back.
+        locked = set((awaiting or {}).get("schedules") or ())
         # One entry per change: [difference, choice]; the choice changes in place.
-        rows = [[difference, default_choice(difference)] for difference in changes]
+        rows = [[difference, LEAVE if difference.schedule_guid in locked else default_choice(difference)]
+                for difference in changes]
         by_item = {}
 
         ttk.Label(window, style="Section.TLabel",
@@ -57,6 +84,11 @@ class RevitSyncWindows:
             "side wins: Revit's goes into the database, DDM's updates Revit, Leave does neither. Revit updates a "
             "whole schedule, so its rows left alone get DDM's too. Double-click a row to change it.")).pack(
             anchor="w", padx=10, pady=(2, 4))
+        status_text = sync_status_text(differences, awaiting, checked)
+        status_label = ttk.Label(window, text=status_text, wraplength=1150, justify="left",
+                                 foreground="#1d4ed8" if awaiting else "#047857")
+        if status_text:
+            status_label.pack(anchor="w", padx=10, pady=(0, 4))
 
         top = ttk.Frame(window)
         top.pack(fill="x", padx=10, pady=(2, 4))
@@ -106,16 +138,19 @@ class RevitSyncWindows:
         for tag, options in (("schedule", {"font": ("TkDefaultFont", 9, "bold")}),
                              ("needs_choice", {"background": "#fef3c7"}), ("to_revit", {"foreground": "#1d4ed8"}),
                              ("into_ddm", {"foreground": "#047857"}), ("information", {"foreground": "#4b5563"}),
-                             ("information_heading", {"background": "#e5e7eb"})):
+                             ("information_heading", {"background": "#e5e7eb"}),
+                             ("waiting", {"foreground": "#6b7280", "background": "#eff6ff"})):
             tree.tag_configure(tag, **options)
         sorter = HeaderSort(tree, pinned=lambda item: item.startswith("info"))
         state = {"loading": False, "position": 0, "batches": [], "generation": 0}
 
         def plan():
-            return sync_plan([(difference, choice) for difference, choice in rows])
+            return sync_plan([(difference, choice) for difference, choice in rows if difference.schedule_guid not in locked])
 
         def use_text(row, sent):
             difference, choice = row
+            if difference.schedule_guid in locked:
+                return "Sent: waiting for Revit"
             if choice == LEAVE and difference.schedule_guid in sent:
                 return "DDM's (schedule updated)"
             if needs_choice(difference, choice):
@@ -124,6 +159,8 @@ class RevitSyncWindows:
 
         def row_tags(row, sent):
             difference, choice = row
+            if difference.schedule_guid in locked:
+                return ("waiting",)
             if needs_choice(difference, choice) and difference.schedule_guid not in sent:
                 return ("needs_choice",)
             if choice == USE_REVIT:
@@ -155,7 +192,9 @@ class RevitSyncWindows:
             taking = sum(choice == USE_REVIT for _difference, choice in schedule_rows)
             guid = schedule_rows[0][0].schedule_guid
             parts = []
-            if guid in sent:
+            if guid in locked:
+                parts.append("Sent: waiting for Revit")
+            elif guid in sent:
                 parts.append("Updates Revit")
             if taking:
                 parts.append(f"{taking} into DDM")
@@ -283,6 +322,8 @@ class RevitSyncWindows:
         def set_rows(chosen_rows, choice):
             for row in chosen_rows:
                 difference = row[0]
+                if difference.schedule_guid in locked:
+                    continue  # sent to Revit: wait for its answer
                 if choice == USE_DDM and not can_send(difference):
                     continue
                 if choice == USE_REVIT and difference.exclusive_group:
@@ -331,20 +372,26 @@ class RevitSyncWindows:
             messages += [f"Couldn't take from Revit: {message}" for message in problems]
             if applied:
                 self.validate_all()
+            waiting = None
             if send:
                 if self.save_checkpoint():
-                    write_apply_request(
+                    request = write_apply_request(
                         get_revit_apply_path(self.checkpoint_path), data.get("project", ""), send,
                         datetime.now().strftime("%Y-%m-%d %H:%M:%S"), getpass.getuser())
+                    waiting = {"sent_at": request["sent_at"],
+                               "schedules": {item["guid"]: item.get("name", "") for item in request["schedules"]}}
                     messages.append(
                         f"Saved. {data.get('project', 'Revit')} will update {len(send)} schedule(s): "
                         + ", ".join(name for _guid, name in send)
-                        + ". Revit asks before it updates them.")
+                        + ". Revit asks before it updates them, then sends them back so Sync with Revit can check.")
                 else:
                     messages.append("Revit wasn't updated: the database couldn't be saved.")
             close()
             if messages:
                 self._show_messages(messages)
+            # Reopen on what's left (user, 2026-12-28): Revit's rows are taken, sent ones wait for Revit's answer.
+            if in_tab and hasattr(self, "open_sync_from_revit"):
+                self.open_sync_from_revit("changes", awaiting=waiting)
 
         tree.bind("<<TreeviewSelect>>", selection_changed)
         tree.bind("<Double-1>", cycle)

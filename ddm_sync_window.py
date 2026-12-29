@@ -13,17 +13,36 @@ window has two tabs (user, 2026-12-23), **Schedules** and **Families**; Schedule
 **Families** syncs one family at a time (``ddm_family_sync``).
 """
 
+import json
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from config.app_paths import get_revit_snapshots_folder, get_revit_sync_path
+from config.app_paths import get_revit_apply_path, get_revit_snapshots_folder, get_revit_sync_path
 from ddm_windows import owned
+from ddm_revit_sync import sync_status_text
 from revit_sync import SyncFileError, read_sync_file, schedule_differences
 from revit_widths import load_project_snapshots
 
 SYNC_TITLE = "Sync with Revit"
 SYNC_TABS = ("changes", "new", "widths", "families")
+WATCH_MS = 2000
+
+
+def _waiting_request(path, latest):
+    """The schedules a request still waiting in ``path`` asks the latest send's project to update, as
+    ``{"sent_at", "schedules": {guid: name}}``, or ``None``."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            request = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if request.get("project") and request.get("project") != latest.get("project"):
+        return None
+    schedules = {item.get("guid", ""): item.get("name", "") for item in request.get("schedules") or ()}
+    if not schedules:
+        return None
+    return {"sent_at": request.get("sent_at", ""), "schedules": schedules}
 
 
 class SyncFromRevitWindows:
@@ -41,9 +60,13 @@ class SyncFromRevitWindows:
             owned(window, parent)
         return window, window.destroy, False
 
-    def open_sync_from_revit(self, tab="changes", show="All"):
+    def open_sync_from_revit(self, tab="changes", show="All", awaiting=None, checked=None):
         """The Sync with Revit window, on ``tab`` ("changes", "new" or "widths" under Schedules, or
-        "families"). ``show`` is what the Changes table shows first (``ddm_revit_sync.SHOW_OPTIONS``)."""
+        "families"). ``show`` is what the Changes table shows first (``ddm_revit_sync.SHOW_OPTIONS``).
+
+        ``awaiting``: schedules just sent to Revit (``{"sent_at", "schedules": {guid: name}}``); without it, a
+        request still waiting for this project is read from its file. While something waits, the window checks
+        every two seconds for Revit's new send and then reopens with ``checked`` (user, 2026-12-28)."""
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
         window.title(SYNC_TITLE)
@@ -61,6 +84,11 @@ class SyncFromRevitWindows:
                 latest = read_sync_file(latest_path)
             except SyncFileError as exc:
                 latest_error = str(exc)
+        if awaiting is None and latest is not None:
+            awaiting = _waiting_request(get_revit_apply_path(self.checkpoint_path), latest)
+        if awaiting is not None and latest is not None and (latest.get("sent_at") or "") > (awaiting.get("sent_at") or ""):
+            # Revit has already sent its schedules back since the request: check them now.
+            checked, awaiting = awaiting, None
 
         heading = ttk.Frame(window)
         heading.pack(fill="x", padx=12, pady=(10, 4))
@@ -115,9 +143,12 @@ class SyncFromRevitWindows:
                 differences = None
                 message(frame, f"Couldn't read {latest_path}:\n{exc}")
             if differences is not None and not differences:
-                message(frame, f"The database's schedules in {latest.get('project', 'the project')} match the database.")
+                status = sync_status_text([], awaiting, checked)
+                message(frame, (status + "\n\n" if status else "")
+                        + f"The database's schedules in {latest.get('project', 'the project')} match the database.")
             elif differences:
-                self._build_revit_changes_window(latest, differences, container=frame, show=show)
+                self._build_revit_changes_window(latest, differences, container=frame, show=show,
+                                                 awaiting=awaiting, checked=checked)
 
         # New Schedules and Column Widths: every project's copy.
         for key, text, build in (
@@ -140,6 +171,26 @@ class SyncFromRevitWindows:
         else:
             notebook.select(tabs.get(tab, tabs["changes"]))
         window.lift()
+
+        def watch():
+            # Waiting for Revit: when its new send arrives (newer than the request), reopen and check.
+            if not window.winfo_exists():
+                return
+            try:
+                newest = read_sync_file(latest_path) if latest_path.exists() else None
+            except SyncFileError:
+                newest = None
+            if newest is not None and (newest.get("sent_at") or "") > (awaiting.get("sent_at") or ""):
+                geometry = window.geometry()
+                window.destroy()
+                reopened = self.open_sync_from_revit("changes", show=show, checked=awaiting)
+                reopened.geometry(geometry)
+                return
+            window.after(WATCH_MS, watch)
+
+        if awaiting is not None:
+            window.after(WATCH_MS, watch)
         # For tests.
         window.notebook, window.tabs, window.top_notebook = notebook, tabs, top_notebook
+        window.awaiting, window.checked, window.watch = awaiting, checked, watch
         return window

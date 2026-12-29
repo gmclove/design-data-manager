@@ -344,6 +344,13 @@ updates Revit, it's **Apply and Update Revit**: it also saves, and Revit asks *U
 Data Manager?* (**Update** as one undo step, **Discard**, or **Close** to ask again later). A schedule where a
 Revit change couldn't be taken isn't updated, so Revit keeps it.
 
+**Checking it went through** (2026-12-28): after Apply, Sync with Revit reopens on what's left. Rows kept as
+Revit's are gone (the database now matches). Schedules sent to Revit show **Sent: waiting for Revit** and can't be
+chosen again. After **Update**, Revit sends the updated schedules back by itself; the window notices within a few
+seconds, reopens and checks them: *Synced: Revit updated all N schedule(s)...*, or which still differ (for example
+after **Discard**), with their rows. Opening Sync with Revit while a request still waits shows the same.
+Revit's **Apply** after a save sends its schedules back the same way.
+
 - **Changed in the database, without the table:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
   **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
   or switched to. Nothing changes in the model without a click. The question comes to the front over the

@@ -333,3 +333,65 @@ def test_the_families_tab_reads_one_family_and_applies_both_ways(tmp_path, monke
         assert request["project"] == "Project" and request["families"] == [{"name": fam.name, "remove": []}]
     finally:
         root.destroy()
+
+
+def test_after_update_revit_the_window_waits_then_checks_revits_answer(tmp_path, monkeypatch):
+    """User, 2026-12-28: after Apply and Update Revit, the sync window shows the sent schedules as waiting, and once
+    Revit sends them back it checks they now match (marked synced)."""
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        monkeypatch.setattr(gui, "save_checkpoint", lambda: True)
+        monkeypatch.setattr(gui, "_show_messages", lambda lines: None)
+        schedule = gui.catalog.schedules[0]
+        spec = next(spec for spec in schedule_specs(gui.catalog)[0] if spec["guid"] == schedule.guid)
+
+        def send(sent_at, itemize):
+            sent = [{"guid": schedule.guid, "role": "Finished", "name": schedule.name, "itemize": itemize,
+                     "columns": _sent_columns(spec), "unavailable": []}]
+            app_paths.get_revit_sync_path(gui.checkpoint_path).write_text(json.dumps({
+                "version": 1, "project": "Tower", "sent_at": sent_at, "sent_by": "revit-user",
+                "schedules": sent, "unlinked": []}), encoding="utf-8")
+
+        send("2026-12-28 09:00:00", not spec["itemize"])  # Revit's schedule differs: Itemize
+        sync = gui.open_sync_from_revit("changes")
+        table = sync.tabs["changes"]
+        [row] = [row for row in table.rows if row[0].schedule_guid == schedule.guid]
+        table.set_choice([row[0]], "ddm")
+        table.apply_button.invoke()
+        root.update()
+
+        # The window reopened: the schedule waits for Revit and can't be chosen again.
+        waiting = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()
+                       and getattr(w, "awaiting", None))
+        assert schedule.guid in waiting.awaiting["schedules"]
+        table = waiting.tabs["changes"]
+        [row] = [row for row in table.rows if row[0].schedule_guid == schedule.guid]
+        values = table.diff_tree.item(f"change:{table.rows.index(row)}", "values")
+        assert values[3] == "Sent: waiting for Revit"
+        table.set_choice([row[0]], "revit")
+        assert row[1] == "leave", "locked while waiting"
+
+        # Revit updates it and sends its schedules back: the window checks and marks it synced.
+        send("2099-01-01 00:00:00", spec["itemize"])
+        waiting.watch()
+        root.update()
+        checked = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()
+                       and getattr(w, "checked", None))
+        texts = [w.cget("text") for w in descendants(checked.tabs["changes"]) if isinstance(w, ttk.Label)]
+        assert any(text.startswith("Synced: Revit updated all 1 schedule(s)") for text in texts), texts
+        assert checked.awaiting is None
+    finally:
+        root.destroy()
+
+
+def test_sync_status_text_says_which_sent_schedules_still_differ():
+    from ddm_revit_sync import sync_status_text
+    sent = {"sent_at": "t", "schedules": {"g1": "AHU", "g2": "PUMP"}}
+    assert sync_status_text([], awaiting=sent).startswith("Sent 2 schedule(s) to Revit at t: waiting")
+    still = [Difference("PUMP", "itemize", database_value="Yes", revit_value="No", schedule_guid="g2")]
+    text = sync_status_text(still, checked=sent)
+    assert "1 of 2 sent now match DDM" in text and "Still different: PUMP" in text
+    assert sync_status_text([], checked=sent).startswith("Synced:")
