@@ -128,6 +128,10 @@ def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_override
     assert difference.kind == UNIT_FORMAT
     assert difference.parameter == "DDM_Airflow"
     assert difference.value == ("DDM_Airflow", column(sent, "DDM_Airflow")["format_options"])
+    # Shown in words, as the Schedule Builder shows formats (user, 2026-12-28), not as raw data.
+    assert difference.database_value.startswith("Project Units")
+    assert difference.revit_value.startswith("Feet") and "0.125" in difference.revit_value
+    assert "{" not in difference.revit_value
 
     applied, problems = apply_differences(catalog, [difference])
 

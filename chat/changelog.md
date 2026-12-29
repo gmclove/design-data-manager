@@ -2,6 +2,12 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Unit Format rows in Sync with Revit read in words
+- User: make the Changes tab's Unit Format rows readable. Both sides showed raw format data; they now read as the
+  Schedule Builder shows formats ("Feet, ft, 0.125"; "Project Units, digit grouping"; Project Units for none or
+  Revit's "use project settings") (`revit_sync._format_text`, using `describe_unit_format` with the column's data
+  type). What Keep Revit's applies is unchanged.
+
 ## 2026-12-28: Sheet parts never break up a section; Type/Default Value wording; families first (plan)
 - User: sheet parts work well, but the default split should never break up sections.
   `Schedule.auto_sheet_part_breaks` now packs whole units (`column_units`: sections with what's inside them, and

@@ -18,6 +18,7 @@ from typing import Any, Optional
 from revit_parameter_manager import (
     COMMON_PARAM_NAMES, SCHEDULE_FILTER_PARAM, filters_summary, normalized_filters, normalized_sorting, sorting_summary,
 )
+from config.revit_unit_format_definitions import describe_unit_format
 from revit_schedule_macro_generator import schedule_specs
 
 SYNC_FORMAT_VERSION = 1
@@ -226,7 +227,19 @@ def _other_schedule_note(schedule_name, finished, other, spec_names):
     )
 
 
-def _setting_differences(spec, roles):
+def _format_text(options, dtype=None):
+    """A column's number format in words, as the Schedule Builder shows it (user, 2026-12-28: the Changes rows
+    showed raw data): "Inches, in, 0.01, ..."; none, or Revit's "use project settings", is Project Units."""
+    if not options or options.get("use_default"):
+        return "Project Units"
+    text = describe_unit_format(dtype, options)
+    if not options.get("unit_type_id"):
+        # Project units with a setting of its own, such as digit grouping on number columns.
+        return "Project Units" + (f", {text}" if text else "")
+    return text or "Project Units"
+
+
+def _setting_differences(spec, roles, dtype_of=lambda _parameter: None):
     """Headers and widths that differ from the database, on any of the Revit schedules. Schedules
     with the same value share a row, which says where the value is unless it's all of them."""
     database_columns = {column["parameter"]: column for column in spec["columns"]}
@@ -279,10 +292,10 @@ def _setting_differences(spec, roles):
             if len(values) > 1:
                 notes.append("Revit's schedules have different values here. If you accept more than one, the last listed wins.")
             difference_value = actual_format if actual_format is not None else {"use_default": True}
+            dtype = dtype_of(parameter)
             differences.append(Difference(
                 spec["name"], UNIT_FORMAT, parameter,
-                json.dumps(wanted or {"use_default": True}, sort_keys=True),
-                json.dumps(actual_format or {"use_default": True}, sort_keys=True),
+                _format_text(wanted, dtype), _format_text(actual_format, dtype),
                 " ".join(notes), True, spec["guid"], (parameter, difference_value),
             ))
     return differences
@@ -527,7 +540,8 @@ def _differences(catalog, specs, data, notes=True):
         if not roles:
             continue
         start = len(differences)
-        differences.extend(_setting_differences(spec, roles))
+        differences.extend(_setting_differences(spec, roles, lambda parameter: getattr(
+            catalog.get_column(parameter), "dtype", None)))
         differences.extend(_comment_differences(spec, roles, data))
         finished = roles.get(FINISHED_ROLE)
         if finished is None:
