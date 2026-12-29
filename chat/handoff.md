@@ -40,7 +40,7 @@ one: stay away from project parameters, and add parameters to families instead.
 - A new machine needs its own SSH key added at https://github.com/settings/keys.
 
 ## Latest state (2026-12-28)
-- **Release 0.5.0 Beta: build the .exe on Windows and attach it (user, 2026-12-29).** `dev` was merged into `main`
+- **Released 0.5.0 Beta (2026-12-29):** the .exe (36 MB, demo database) is attached and v0.5.0 is the latest release. History: `dev` was merged into `main`
   again (0cff5a7, with the Windows heading fix, no-flash reopens and no after-save question in Revit); Linker stays
   off on `main`. Full suite on merged `main` (Linux): 666 passed, 3 skipped. The v0.5.0 release on GitHub is
   published with its title and notes, and its tag was moved to 0cff5a7; it has no .exe yet, so the app's update
