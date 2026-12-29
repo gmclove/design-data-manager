@@ -2,6 +2,11 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-29: 0.5.0 Beta release points at the new main
+- User: everything to main; get the release out. Merged dev into `main` (0cff5a7; Linker off, 0.5.0 Beta; full
+  suite 666 passed, 3 skipped) and moved the published v0.5.0 tag to it (GitHub API, the release kept). Edited the
+  release's title ("Design Data Manager 0.5.0") and notes. Left: build the .exe on Windows and attach it.
+
 ## 2026-12-29: No flash in three more reopens
 - User: check where else the no-flash swap belongs. Three more windows closed and reopened: renaming a schedule in
   the Schedule Builder, Discard Changes in the Builder, and Sync with Revit (after Apply, and when Revit's answer
