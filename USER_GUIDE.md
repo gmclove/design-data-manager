@@ -858,14 +858,14 @@ tab, or a Default Formula row in a schedule or family window) opens the **Formul
 Schedule Builder, where long values wrap and make their row taller, Default Formula rows stay one
 line high: a long formula is cut short with "…", and clicking it shows it whole.
 
-Where a formula is in use, the Default Value shows **Formula in Use** and can't be edited, as in
+Where a formula is in use, the Type/Default Value shows **Formula in Use** and can't be edited, as in
 Revit, where a formula sets the value. In the schedule and family windows it's grayed out. On the
 Parameters tab only the text changes, because that table can't gray out a single cell. In Apply to
 All Families it shows only when every family uses a formula. Clear the formula to enter a value again.
 
 **A family with no formula.** A family's Default Formula left blank uses the parameter's Default Formula.
 To give one family no formula even though the parameter has one, open its Default Formula and click **No
-Formula**. The cell then shows **(No Formula)**, its Default Value can be edited, and RF Tools gets an
+Formula**. The cell then shows **(No Formula)**, its Type/Default Value can be edited, and RF Tools gets an
 empty formula for that family. **Clear** and Save go back to the parameter's formula. The button is
 there for families, including Apply to All Families, but not for the parameter's own Default Formula.
 
@@ -947,9 +947,9 @@ new one. Names over 30 characters get the workbook's long name warning.
   next opened, the builder shows the name the new format gives it.
 - A parameter without recorded terms shows a guess from its name.
 - A new parameter's defaults are set in the builder, as on the Parameters tab: Data Type, Default Group
-  Under, Instance or Type, Default Header, Default Value, Default Formula (type it, or use **Formula
+  Under, Instance or Type, Default Header, Type/Default Value, Default Formula (type it, or use **Formula
   Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
-  only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
+  only). Anything left blank stays unset. A formula greys out the Type/Default Value, since in Revit a formula
   sets the value. A formula with a mistake is refused before the parameter is added.
 - **Duplicate Parameter...** (called Copy Parameter... before 2026-12-28), next to Add Parameter... on the Parameters tab, opens the same window filled in from
   the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
@@ -997,7 +997,7 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 (delete the value and save), the level above shows through again.
 
 **What can be overridden:**
-- **Default Value:** at all three levels.
+- **Type/Default Value:** at all three levels (a Type parameter's at the Parameter and Family levels only).
 - **Formula, Group Under and Instance or Type:** at the Parameter and Family levels only. They
   describe the family, so in a schedule a family's row sets the family's own, which every schedule
   it's in uses.
@@ -1031,7 +1031,7 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
   a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.
 - **Parameter section in the schedule window:** click a cell to edit the parameter itself
-  (Name, Default Header, Default Value, Formula, Group Under, Instance or Type). It changes the
+  (Name, Default Header, Type/Default Value, Formula, Group Under, Instance or Type). It changes the
   parameter for every family and schedule, as editing it on the Parameters tab does; a rename
   asks about the GUID first. In the family window the section is read-only.
 

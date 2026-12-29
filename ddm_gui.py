@@ -128,7 +128,7 @@ OVERRIDE_RULES = (
         "above show through again."
     )),
     ("What Can Be Overridden", (
-        "Default Value: at all three levels.\n"
+        "Type/Default Value: at all three levels (a Type parameter's at the Parameter and Family levels only).\n"
         "Formula, Group Under and Instance or Type: at the Parameter and Family levels only. They "
         "describe the family, so in a schedule a family's row (or the Apply to All Families rows) sets "
         "the family's own, which every schedule it's in uses. Blank uses the parameter's."
@@ -225,7 +225,7 @@ class DDMGUI(
         "group_under": "Default Group Under",
         "formula": "Default Formula",
         "instance_param": "Instance or Type",
-        "default_value": "Default Value",
+        "default_value": "Type/Default Value",
         "status": "Status",
         "validation_message": "Validation Message",
         "client": "Client",
@@ -1964,7 +1964,7 @@ class DDMGUI(
                 row=row, column=1, columnspan=2, sticky="ew", padx=(6, 0), pady=2)
         entries = (
             ("header_text", "Default Header", "Blank Uses the Parameter Name"),
-            ("default_value", "Default Value", "Blank: No Value"),
+            ("default_value", "Type/Default Value", "Blank: No Value"),
             ("formula", "Default Formula", "Blank: No Formula"),
             ("grid_column_width", "Default Column Width (in)", f"Blank Uses {self._default_grid_column_width_in:g}"),
         )

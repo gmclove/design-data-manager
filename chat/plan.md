@@ -132,6 +132,15 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
 - [x] Add parameters from the GUI (Parameter Name Builder).
 - [x] Remove parameters, families and schedules from the GUI (Delete buttons on the main tabs, 2026-11-09).
 - [ ] Add families from the GUI (schedules: Duplicate Schedule...).
+- [ ] Future development (user, 2026-12-28): **families first in the sync process, connected to schedule sync**.
+      A schedule can't be built with a column whose parameter no family of its category has yet (Revit can't
+      schedule it: the macro leaves the column out, `unavailable`), so new parameters have to reach the families
+      before the schedules are built or updated. The two sync steps need to be one connected process: Sync with
+      Revit (and the add-in's Update after a save) brings the schedules' families up to date first, then builds the
+      schedules; a schedule whose columns are still missing from its families waits, and says which family needs
+      which parameter. To design: the order in the Families tab and the add-in's Update question, whether a
+      schedule update triggers its families' update (in place, Families tab rules) or asks first, and what happens
+      when a family can't be updated.
 - [ ] Future development (user, 2026-12-28): **family types in the DDM database**. Families will have types, each
       with its own Type parameter values. This will likely undo part of the 2026-12-28 Type/Default Value work:
       today a Type parameter has one value per family (`Catalog.apply_override` sends a schedule value on a Type
