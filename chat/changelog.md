@@ -2,6 +2,45 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-29: No flash in three more reopens
+- User: check where else the no-flash swap belongs. Three more windows closed and reopened: renaming a schedule in
+  the Schedule Builder, Discard Changes in the Builder, and Sync with Revit (after Apply, and when Revit's answer
+  arrives). Each now builds the new window hidden and swaps it in (`_swap_in`, with `take_grab=False` for Sync with
+  Revit, which isn't modal; `open_sync_from_revit(replacing=)`). The section and combined parameter windows already
+  redraw in place on undo.
+
+## 2026-12-29: No question in Revit after a save; Sync with Revit counts what's waiting
+- User: move away from the options window Revit shows on every save, towards the sync interface.
+- Add-in: `SyncWatcher.CheckAndAsk` returns at once when no Sync request waits and `AddinSettings.AskAfterSave()`
+  (`revit_ask_after_save` in settings.json) is off, the default: no schedule check, no question. Requests from Sync
+  with Revit (Update, families) work as before.
+- DDM: the toolbar's **Sync with Revit (N to Sync)...** (`schedules_to_sync`: schedules with a change either way
+  against Revit's latest send; 0.14 s on the live database) updates after Save or load, when the Sync window
+  closes, and when Revit sends a new snapshot (`_watch_sync_file`, every 5 s, by file time). **Ask in Revit After
+  Each Save** at the top of Sync with Revit brings the old question back.
+- The add-in part isn't compiled or run in Revit yet.
+
+## 2026-12-28: Undo no longer flashes the Schedule Builder and Family Details
+- User: is it necessary for the window to flash on Undo? Undo makes new database objects, so these two windows
+  reopen on them; they closed first and the new one drew in piece by piece. Now the new one is built hidden
+  (`view["replacing"]`, `_open_family_window(replacing=)`) and `_swap_in` shows it in the old one's place, scrolled
+  back, then closes the old one: one step on screen. The Builder's other reopen (going to or from no columns) does
+  the same. Other tool windows still close on undo, as before.
+
+## 2026-12-28: Column headings fit with the sort mark on Windows
+- User's Windows test run: `test_every_heading_line_leaves_the_room_tk_needs_to_draw_it` failed, "Country ▲" needing
+  74 px where the column left 73. `table_view.fitted_width` added the longest word's width and the mark's; measured
+  together on Windows they're a pixel wider, so Tk would draw only the heading's first line. Each word is now
+  measured with the wider of the two marks after it, as one piece of text.
+
+## 2026-12-28: Merged dev into main; Release 0.5.0 Beta
+- User: merge into main, push and rebuild the .exe; bump to 0.5.0 Beta. `main` f26c177 (merge, Linker still off:
+  `FEATURES["linker"]` False, `App.LinkerEnabled` false; database format 6 and schedules file version 1 unchanged,
+  so 0.4.0 users can open the database); full suite on merged main: 665 passed, 3 skipped. `APP_VERSION` raised to
+  "0.5.0 Beta" on main (8aae5e8) and on dev.
+- Not built here: the .exe needs the Windows PC (PyInstaller), with the demo database. New since 0.4.0 that hasn't
+  run in Revit: the Families tab, schedule names following renames, Sync's send-back after an update.
+
 ## 2026-12-28: Sync with Revit checks that an update went through
 - User: after Apply and Update Revit the sync window didn't show the changes; add a check that they were made and
   mark them synced.

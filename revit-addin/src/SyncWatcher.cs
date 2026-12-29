@@ -167,6 +167,13 @@ namespace DesignDataManager.Revit
             {
                 return;  // stays pending for the next project activated
             }
+            // Nothing to ask and no request from Sync with Revit: don't even check the schedules (user, 2026-12-28).
+            string? request = AddinSettings.RevitApplyPath();
+            if (!AddinSettings.AskAfterSave() && (request == null || !File.Exists(request)))
+            {
+                _pending = false;
+                return;
+            }
             string? path = AddinSettings.ScheduleDataPath();
             if (path == null)
             {
@@ -219,6 +226,12 @@ namespace DesignDataManager.Revit
             _pending = false;
             // Sent from the app's Sync with Revit table: the user already chose these schedules there.
             if (AskAboutRequest(application, doc, routine, check))
+            {
+                return;
+            }
+            // A plain save asks nothing (user, 2026-12-28): Sync with Revit sends updates. The old question comes
+            // back only with "Ask in Revit after each save" on, in the app's Revit Macro Settings.
+            if (!AddinSettings.AskAfterSave())
             {
                 return;
             }

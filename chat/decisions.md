@@ -155,6 +155,11 @@ Standing rules that every design has to meet. Check new work against them.
   schedules file, outside the specs). The schedule name is never a Linker tag parameter. Interim until the
   multi-line `IPS_LINKER_ScheduleFilter` rework (plan.md).
 
+- **Revit doesn't ask after every save** (user, 2026-12-29). Sync with Revit is the one place updates go from:
+  its toolbar button counts the schedules that differ from Revit's latest send, and Save and Update Revit asks once
+  in Revit. The add-in skips its after-save check unless a Sync request waits or `revit_ask_after_save` is on
+  (settings.json; the switch at the top of Sync with Revit, off by default) while the new flow is tried.
+
 ## Model
 - **Model objects are the source of truth; the GUI should be a view on them.** The `Catalog`
   object owns params, families and schedules (no more class-level `_instances` registries).

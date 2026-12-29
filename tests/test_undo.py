@@ -100,9 +100,16 @@ def test_undo_in_the_schedule_builder_steps_back_its_edits_and_reopens_it(app):
 	schedule = app.catalog.get_schedule('Fan')
 	assert schedule.header_text_overrides == {'Volts': 'V'}
 	undo_bar = next(w for w in all_widgets(popup) if hasattr(w, 'undo') and hasattr(w, 'update_buttons'))
+	geometry = popup.geometry()
 	undo_bar.undo()
 	app.root.update()
 	assert app.catalog.get_schedule('Fan').header_text_overrides == {}
+	# No flash (user, 2026-12-28): the reopened window was built hidden and swapped in for the old one, shown,
+	# in its place; it's the only one.
+	builders = [w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel) and w.winfo_exists()
+				and w.title() == 'Schedule Builder: Fan']
+	assert len(builders) == 1 and builders[0] is not popup and builders[0].state() == 'normal'
+	assert builders[0].geometry().split('+')[0] == geometry.split('+')[0]
 	reopened, table = builder_table(app, 'Fan') if not popup.winfo_exists() else (popup, table)
 	assert not popup.winfo_exists()
 	assert table.header_texts['Volts'] == 'VOLTS'

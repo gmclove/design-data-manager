@@ -45,8 +45,56 @@ def _waiting_request(path, latest):
     return {"sent_at": request.get("sent_at", ""), "schedules": schedules}
 
 
+SYNC_BUTTON_TEXT = "Sync with Revit..."
+SYNC_POLL_MS = 5000
+
+
+def schedules_to_sync(catalog, database_path):
+    """How many database schedules differ from Revit's latest send (either way), or ``None`` without one."""
+    path = Path(get_revit_sync_path(database_path))
+    if not path.exists():
+        return None
+    try:
+        data = read_sync_file(path)
+        differences = schedule_differences(catalog, data)
+    except (SyncFileError, KeyError, TypeError, ValueError):
+        return None
+    return len({difference.schedule_guid for difference in differences if difference.can_apply})
+
+
 class SyncFromRevitWindows:
     """Mixin for ``DDMGUI``: the Sync with Revit window."""
+
+    def _update_sync_button(self):
+        """The toolbar's Sync with Revit... button shows how many schedules differ from Revit's latest send
+        (user, 2026-12-28: instead of Revit asking after every save)."""
+        button = getattr(self, "sync_button", None)
+        if button is None or not button.winfo_exists():
+            return None
+        count = schedules_to_sync(self.catalog, self.checkpoint_path)
+        button.configure(text=f"Sync with Revit ({count} to Sync)..." if count else SYNC_BUTTON_TEXT)
+        return count
+
+    def _watch_sync_file(self):
+        """Every few seconds: when Revit sends a new snapshot, update the button's count."""
+        root = getattr(self, "root", None)
+        if root is None or not root.winfo_exists():
+            return
+        path = Path(get_revit_sync_path(self.checkpoint_path))
+        try:
+            stamp = path.stat().st_mtime if path.exists() else None
+        except OSError:
+            stamp = None
+        if stamp != getattr(self, "_sync_file_stamp", "unset"):
+            self._sync_file_stamp = stamp
+            self._update_sync_button()
+        root.after(SYNC_POLL_MS, self._watch_sync_file)
+
+    def _ask_after_save_var(self, parent):
+        """The "Ask in Revit After Each Save" switch, shared with the add-in in settings.json."""
+        var = tk.BooleanVar(parent, value=bool(self._addin_setting("revit_ask_after_save")))
+        var.trace_add("write", lambda *_args: self._record_for_revit_addin(revit_ask_after_save=bool(var.get())))
+        return var
 
     def _revit_window(self, title, container=None):
         """Where a Revit window builds: ``(window, close, in_tab)``. Without ``container``, a window of its own;
@@ -60,15 +108,18 @@ class SyncFromRevitWindows:
             owned(window, parent)
         return window, window.destroy, False
 
-    def open_sync_from_revit(self, tab="changes", show="All", awaiting=None, checked=None):
+    def open_sync_from_revit(self, tab="changes", show="All", awaiting=None, checked=None, replacing=None):
         """The Sync with Revit window, on ``tab`` ("changes", "new" or "widths" under Schedules, or
         "families"). ``show`` is what the Changes table shows first (``ddm_revit_sync.SHOW_OPTIONS``).
 
         ``awaiting``: schedules just sent to Revit (``{"sent_at", "schedules": {guid: name}}``); without it, a
         request still waiting for this project is read from its file. While something waits, the window checks
-        every two seconds for Revit's new send and then reopens with ``checked`` (user, 2026-12-28)."""
+        every two seconds for Revit's new send and then reopens with ``checked`` (user, 2026-12-28).
+        ``replacing``: the Sync with Revit window this reopens; built hidden and swapped in for it (no flash)."""
         parent = getattr(self, "root", None)
         window = tk.Toplevel(parent)
+        if replacing is not None:
+            window.withdraw()  # shown when it's whole, in place of the old one
         window.title(SYNC_TITLE)
         if parent is not None:
             owned(window, parent)
@@ -104,6 +155,12 @@ class SyncFromRevitWindows:
             ttk.Label(heading, foreground="#b45309", wraplength=1200, justify="left",
                       text="Couldn't read: " + "; ".join(f"{path.name} ({error})" for path, error in problems)).pack(
                 anchor="w", pady=(2, 0))
+        # Revit no longer asks after every save (user, 2026-12-28): updates go from here. The old question can come
+        # back while the new way is being tried.
+        ask_var = self._ask_after_save_var(window)
+        ttk.Checkbutton(heading, variable=ask_var,
+                        text="Ask in Revit After Each Save (the older question; Apply and Update Revit here does the "
+                             "same)").pack(anchor="w", pady=(4, 0))
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 10))
@@ -181,10 +238,7 @@ class SyncFromRevitWindows:
             except SyncFileError:
                 newest = None
             if newest is not None and (newest.get("sent_at") or "") > (awaiting.get("sent_at") or ""):
-                geometry = window.geometry()
-                window.destroy()
-                reopened = self.open_sync_from_revit("changes", show=show, checked=awaiting)
-                reopened.geometry(geometry)
+                self.open_sync_from_revit("changes", show=show, checked=awaiting, replacing=window)
                 return
             window.after(WATCH_MS, watch)
 
@@ -193,4 +247,8 @@ class SyncFromRevitWindows:
         # For tests.
         window.notebook, window.tabs, window.top_notebook = notebook, tabs, top_notebook
         window.awaiting, window.checked, window.watch = awaiting, checked, watch
+        window.ask_after_save = ask_var
+        window.bind("<Destroy>", lambda event: event.widget is window and self._update_sync_button(), add="+")
+        if replacing is not None:
+            self._swap_in(window, replacing, take_grab=False)
         return window
