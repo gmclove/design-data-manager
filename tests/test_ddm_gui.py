@@ -920,12 +920,12 @@ def test_schedule_table_shows_each_level_and_where_values_come_from(monkeypatch)
     assert cells(gui._schedule_table_rows(gui.catalog.get_schedule("S1")), "Default Header", "Parameter") == [
         ("WIDTH (IN)", "set", True)]
     assert "Default Header" not in [row["label"] for row in gui._family_window_rows(gui.catalog.get_family("F1"))]
-    assert cells(rows, "Default Value", "Parameter") == [("1", "set", True)]
-    assert cells(rows, "Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
-    assert cells(rows, "Default Value", "F1") == [("5", "inherited", True)]
-    assert cells(rows, "Default Value", "F2") == [("9", "set", True)]
+    assert cells(rows, "Type/Default Value", "Parameter") == [("1", "set", True)]
+    assert cells(rows, "Type/Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F1") == [("5", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F2") == [("9", "set", True)]
     # F3's formula sets its value, so there's no value to show or edit.
-    assert cells(rows, "Default Value", "F3") == [("Formula in Use", "inherited", False)]
+    assert cells(rows, "Type/Default Value", "F3") == [("Formula in Use", "inherited", False)]
     # Formula and group under belong to the family; in a schedule they set the family's own.
     assert cells(rows, "Default Formula", "F3") == [("Height * 2", "set", True)]
     assert cells(rows, "Default Group Under", "F3") == [("", "inherited", True)]
@@ -939,14 +939,14 @@ def test_schedule_table_shows_each_level_and_where_values_come_from(monkeypatch)
             if row["label"] == label and current == section:
                 return [cell.get("bold", False) for cell in row["cells"]]
 
-    assert [bold("Default Value", section) for section in ("F1", "F2", "F3")] == [[True], [True], [False]]
-    assert bold("Default Value", "Parameter") == [False]
-    assert bold("Default Value", "Apply to All Families") == [False]
+    assert [bold("Type/Default Value", section) for section in ("F1", "F2", "F3")] == [[True], [True], [False]]
+    assert bold("Type/Default Value", "Parameter") == [False]
+    assert bold("Type/Default Value", "Apply to All Families") == [False]
     assert bold("Default Formula", "F3") == [True] and bold("Default Formula", "Parameter") == [True]
     assert bold("Default Header", "Parameter") == [True]
     gui._override_value(("F3", "S1"), "Width", "4")
     rows = gui._schedule_table_rows(gui.catalog.get_schedule("S1"))
-    assert bold("Default Value", "Parameter") == [False]  # every family now sets its own
+    assert bold("Type/Default Value", "Parameter") == [False]  # every family now sets its own
 
 
 def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch):
@@ -955,7 +955,7 @@ def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch)
     monkeypatch.setattr(gui, "_ask_override_scope", answering({}, asked))
     schedule = gui.catalog.get_schedule("S1")
 
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("", "inherited", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("", "inherited", True)]
 
     assert gui._override_all_families("S1", "Width", "7") is True
 
@@ -963,10 +963,10 @@ def test_all_families_row_sets_every_familys_schedule_value_at_once(monkeypatch)
     for family in ("F1", "F2", "F3"):
         assert gui.catalog.resolved_value((family, "S1"), "Width") == "7"
     assert gui.catalog.resolved_value(("F1", "S2"), "Width") == "1"
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("7", "set", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("7", "set", True)]
 
     gui._override_value(("F2", "S1"), "Width", "9")
-    assert cells(gui._schedule_table_rows(schedule), "Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
+    assert cells(gui._schedule_table_rows(schedule), "Type/Default Value", "Apply to All Families") == [("(Varies)", "inherited", True)]
 
     gui._override_all_families("S1", "Width", "")
     assert schedule.family_overrides == {}
@@ -982,7 +982,7 @@ def test_all_families_formula_and_group_under_set_each_familys_family_default(mo
     schedule = gui.catalog.get_schedule("S1")
     rows = gui._schedule_table_rows(schedule)
     assert [row["label"] for row in rows if row.get("all_families")] == [
-        "Default Value", "Default Formula", "Default Group Under", "Instance or Type",
+        "Type/Default Value", "Default Formula", "Default Group Under", "Instance or Type",
     ]
     assert cells(rows, "Default Formula", "Apply to All Families") == [("", "inherited", True)]
 
@@ -1216,7 +1216,7 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     param = gui.catalog.get_param("Width")
     rows_builder = lambda: gui._schedule_table_rows(schedule)  # noqa: E731
     rows = rows_builder()
-    for label in ("Name", "Default Header", "Default Value", "Default Formula", "Default Group Under", "Instance or Type"):
+    for label in ("Name", "Default Header", "Type/Default Value", "Default Formula", "Default Group Under", "Instance or Type"):
         assert cells(rows, label, "Parameter")[0][2] is True, label
     # The family window's Parameter section stays read-only.
     family_rows = gui._family_window_rows(gui.catalog.get_family("F1"))
@@ -1231,7 +1231,7 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
         gui._edit_table_cell(table, rows_builder, "S1", row, 0, on_columns_changed=lambda field: changed.append(field))
         return table.edits[-1]
 
-    assert edit("Default Value", "4")["placeholder"] == "Sets the Parameter for Every Family and Schedule"
+    assert edit("Type/Default Value", "4")["placeholder"] == "Sets the Parameter for Every Family and Schedule"
     assert param.value == "4"
     assert gui.catalog.resolved_value(("F1", "S2"), "Width") == "4"  # every schedule
     assert edit("Instance or Type", "Type")["choices"] == ["Instance", "Type"]
@@ -1257,12 +1257,20 @@ def test_schedule_window_parameter_section_edits_the_parameter_itself(monkeypatc
     assert param.header_text == "WIDTH"
     monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
     # Clicking the Name offers a swap first (test_clicking_a_column_name_swaps_in_another_parameter);
-    # its Rename Parameter Instead... renames the parameter itself.
+    # its Edit Parameter Instead... opens the Parameter Name Builder for the parameter (user, 2026-12-28), and
+    # the columns are set again after the rename there.
+    opened = []
+
+    def name_builder(row_index, on_renamed=None):
+        opened.append(gui.catalog.params[row_index])
+        gui._rename_param(gui.catalog.params[row_index], "Breite")
+        on_renamed(gui.catalog.params[row_index])
+
+    monkeypatch.setattr(gui, "_open_param_name_builder", name_builder)
     table = fake_table(rows_builder(), ["Width"])
-    table.typed = "Breite"
     row = next(i for i, r in enumerate(table.rows) if r["label"] == "Name" and r.get("param_field"))
     gui._edit_parameter_cell(table, rows_builder, "S1", row, 0, lambda field: changed.append(field), rename=True)
-    assert table.edits[-1]["value"] == "Width"
+    assert opened == [param]
     assert gui.catalog.get_param("Breite") is param
     assert changed == ["header_text", "name"]
 
@@ -1337,10 +1345,10 @@ def test_family_table_edits_family_level_and_shades_missing_columns(monkeypatch)
 
     assert cells(rows, "Default Group Under", "Parameter") == [("Dimensions", "set", False), ("", "set", False)]
     assert cells(rows, "Default Group Under", "F1") == [("Dimensions", "inherited", True), ("Construction", "set", True)]
-    assert cells(rows, "Default Value", "F1") == [("1", "inherited", True), ("", "inherited", True)]
+    assert cells(rows, "Type/Default Value", "F1") == [("1", "inherited", True), ("", "inherited", True)]
 
     schedule_rows = gui._schedule_table_rows(gui.catalog.add_schedule("S", ["F1"], field_names=["Width", "Ghost"]))
-    assert cells(schedule_rows, "Default Value", "F1") == [("1", "inherited", True)]
+    assert cells(schedule_rows, "Type/Default Value", "F1") == [("1", "inherited", True)]
 
 
 def test_formula_override_offers_only_the_parameter_default(monkeypatch):
@@ -1526,6 +1534,63 @@ def test_placeholder_entry_shows_gray_hint_until_typing_and_never_returns_it():
         root.destroy()
 
 
+def test_remove_button_takes_a_parameter_out_of_the_family_and_cleans_up(monkeypatch):
+    """User, 2026-12-28: Remove in each family's In This Family row, a right-click item, Edit Parameters...."""
+    root = tk.Tk()
+    root.withdraw()
+    asked = []
+    monkeypatch.setattr(gui_module.messagebox, "askyesno", lambda title, message, **_kw: asked.append(message) or True)
+    try:
+        gui = make_test_gui()
+        gui.root = root
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        names = gui._get_schedule_parameter_names(schedule)
+        name = next(p.name for p in fam.custom_params if p.name in names)
+        fam.override_param(name, value="9")
+        schedule.family_overrides.setdefault(fam.name, {})[name] = {"value": "3"}
+        other = next((s for s in gui.catalog.schedules if s is not schedule), None)
+        if other is not None:
+            other.family_overrides.setdefault(fam.name, {})[name] = {"value": "4"}
+        rows_builder = lambda: gui._schedule_table_rows(schedule)  # noqa: E731
+        opened = []
+        table = OverrideTable(
+            root, names, rows=rows_builder(),
+            on_cell_action=lambda row, column: gui._family_cell_action(table, rows_builder, row, column),
+            on_family_extra_action=lambda family, text: opened.append((family, text)),
+            cell_menu=lambda row, column: gui._family_cell_menu(table, rows_builder, row, column),
+        )
+        column = names.index(name)
+        index = next(i for i, row in enumerate(table.rows) if row.get("family") == fam.name)
+        row = table.rows[index]
+        assert row["label"] == "In This Family" and row["cells"][column]["action"] == "Remove"
+        assert row["family_extra_actions"] == ["Edit Parameters..."]
+        common = [i for i, n in enumerate(names) if n.startswith("IPS_GROUP_")]
+        assert all(row["cells"][i].get("text") == "Common" and not row["cells"][i].get("action") for i in common)
+
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Remove {name} From {fam.name}..."
+
+        left, top, _width, _height = table.cell_bbox(index, column)
+        table._on_mouse_down(SimpleNamespace(x=left + 10, y=top + 5, state=0))
+        assert name not in {p.name for p in fam.params} and gui.catalog.get_param(name) is not None
+        assert name not in fam.overrides
+        assert name not in schedule.family_overrides.get(fam.name, {})
+        if other is not None:
+            assert name not in other.family_overrides.get(fam.name, {})
+        assert schedule.name in asked[0] and name in [p.name for p in schedule.params], "the column stays"
+        row = next(row for row in table.rows if row.get("family") == fam.name)
+        assert row["cells"][column]["action"] == "Add Parameter to Family"
+        [(label, _command)] = gui._family_cell_menu(table, rows_builder, index + 1, column)
+        assert label == f"Add {name} To {fam.name}"
+
+        box = table._family_extra_boxes[(fam.name, "Edit Parameters...")]
+        table._on_mouse_down(SimpleNamespace(x=box[0] + 4, y=box[1] + 4, state=0))
+        assert opened == [(fam.name, "Edit Parameters...")]
+    finally:
+        root.destroy()
+
+
 def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
     root = tk.Tk()
     root.withdraw()
@@ -1549,10 +1614,14 @@ def test_add_parameter_button_links_a_missing_schedule_column_to_the_family():
         table._on_mouse_down(SimpleNamespace(x=left + 10, y=top + 5, state=0))
 
         assert "ServiceClearance" in [param.name for param in gui.catalog.get_family("Family_K").params]
-        assert cells(table.rows, "Default Value", "Family_K")[column] == ("", "inherited", True)
+        assert cells(table.rows, "Type/Default Value", "Family_K")[column] == ("", "inherited", True)
         assert not any(
-            cell.get("action") for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
+            cell.get("action") == "Add Parameter to Family"
+            for row in table.rows if row.get("family") == "Family_K" for cell in row["cells"]
         )
+        # Its In This Family row now offers Remove there instead (user, 2026-12-28).
+        in_family = next(row for row in table.rows if row.get("family") == "Family_K")
+        assert in_family["label"] == "In This Family" and in_family["cells"][column]["action"] == "Remove"
         # Family_L still lacks ClearanceHeight, so its button stays.
         family_l_value = next(row for row in table.rows if row.get("family") == "Family_L")
         assert family_l_value["cells"][names.index("ClearanceHeight")]["action"] == "Add Parameter to Family"
@@ -1836,7 +1905,7 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
         schedule.rename_header_group(["Length", "Width"], "Dimensions")
         table.set_groups(schedule.header_groups)
 
-        assert cells(table.rows, "Default Value", "Family_A")[1] == ("Override Width", "set", True)
+        assert cells(table.rows, "Type/Default Value", "Family_A")[1] == ("Override Width", "set", True)
 
         # One click on Family_A's Width value edits it; type a new one and save.
         monkeypatch.setattr(gui, "_ask_override_scope", answering({}))
@@ -1859,7 +1928,7 @@ def test_schedule_popup_edits_columns_groups_headers_and_overrides_values(tmp_pa
 
         assert table._cell_editor is None
         assert gui.catalog.resolved_value(("Family_A", "Schedule A"), "Width") == "3.5"
-        assert cells(table.rows, "Default Value", "Family_A")[1] == ("3.5", "set", True)
+        assert cells(table.rows, "Type/Default Value", "Family_A")[1] == ("3.5", "set", True)
     finally:
         root.destroy()
 
@@ -2105,6 +2174,112 @@ def test_family_name_builder_builds_renames_and_saves_the_shared_format(monkeypa
         assert "left as they are" in asked[0]  # the family with nothing to name it by
         assert gui.catalog.families[2].name == blank_name
         assert "families in Revit aren't renamed" in asked[0]
+    finally:
+        root.destroy()
+
+
+def test_add_family_builds_its_name_copies_parameters_and_refuses_a_taken_name(monkeypatch):
+    gui = naming_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    errors = []
+    monkeypatch.setattr(gui_module.messagebox, "showerror", lambda title, message, **_kw: errors.append(message))
+    try:
+        source = next(fam for fam in gui.catalog.families if fam.custom_params)
+        window = gui._open_add_family_window()
+        for attribute, value in (("client", "IPS"), ("country", "United States"), ("category", "Detail Item"),
+                                 ("category_1", "Control"), ("category_2", "Device"), ("description", "Horn")):
+            window.variables[attribute].set(value)
+        assert window.name_var.get() == "IPS-US_CTRL_Device_Horn_2D"
+        window.copy_var.set(source.name)
+
+        # A name typed over stays when the fields change.
+        window.name_var.set(source.name)
+        window.variables["description"].set("Strobe")
+        assert window.name_var.get() == source.name
+        assert window.add() is None and "already exists" in errors[0]
+
+        window.name_var.set("Horn Strobe")
+        fam = window.add()
+        assert gui.catalog.get_family("Horn Strobe") is fam
+        assert (fam.client, fam.category, fam.description) == ("IPS", "Detail Item", "Strobe")
+        assert [p.name for p in fam.custom_params] == [p.name for p in source.custom_params]
+        assert "Horn Strobe" in set(gui.families_df["name"])
+    finally:
+        root.destroy()
+
+
+def test_family_parameters_column_and_window_add_and_remove_on_save(monkeypatch):
+    gui = make_test_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    asked = []
+    monkeypatch.setattr(gui_module.messagebox, "askyesno", lambda title, message, **_kw: asked.append(message) or True)
+    try:
+        fam = next(fam for fam in gui.catalog.families if fam.custom_params)
+        assert "parameters" in gui._get_table_columns("families")
+        before = [p.name for p in fam.custom_params]
+        assert gui._family_params_text(fam).startswith(f"{len(before)}: {before[0]}")
+
+        window = gui._open_family_params_window(fam)
+        other = window.lists["out"]["shown"][0]
+        assert other not in before and not any(name.startswith("IPS_GROUP_") for name in window.lists["out"]["shown"])
+        window.add([other])
+        window.remove([before[0]])
+        assert [p.name for p in fam.custom_params] == before  # nothing changes before Save
+
+        window.lists["in"]["search"].set(other)
+        assert window.lists["in"]["shown"] == [other]
+
+        assert window.save()
+        assert before[0] in asked[0]
+        names = [p.name for p in fam.custom_params]
+        assert other in names and before[0] not in names
+    finally:
+        root.destroy()
+
+
+def test_duplicate_family_copies_everything_and_can_join_its_schedules(monkeypatch):
+    """User, 2026-12-28: Duplicate Family... on the Families tab."""
+    gui = make_test_gui()
+    root = tk.Tk()
+    root.withdraw()
+    gui.root = root
+    warnings = []
+    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warnings.append(title))
+    try:
+        schedule = next(s for s in gui.catalog.schedules if any(f.custom_params for f in s.fams))
+        fam = next(f for f in schedule.fams if f.custom_params)
+        name = fam.custom_params[0].name
+        fam.override_param(name, value="42")
+        gui.family_tree = _FakeTree()
+        assert gui._duplicate_selected_family() is None and warnings == ["Select a Family"]
+        gui.family_tree = None
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy"
+        copied = dialog.duplicate()
+        names = [f.name for f in gui.catalog.families]
+        assert names.index(copied.name) == names.index(fam.name) + 1, "right after the original"
+        assert [p.name for p in copied.custom_params] == [p.name for p in fam.custom_params]
+        assert (copied.client, copied.category, copied.description) == (fam.client, fam.category, fam.description)
+        assert copied.overrides[name]["value"] == "42"
+        copied.override_param(name, value="7")
+        assert fam.overrides[name]["value"] == "42", "its own copy of the overrides"
+        assert copied not in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        assert dialog.name_var.get() == f"{fam.name} Copy 2"
+        dialog.schedules_var.set(True)
+        second = dialog.duplicate()
+        assert second in schedule.fams
+
+        dialog = gui.ask_duplicate_family(fam.name)
+        dialog.name_var.set(fam.name)
+        assert dialog.duplicate() is None and warnings[-1] == "Cannot Duplicate Family"
+        dialog.destroy()
     finally:
         root.destroy()
 
@@ -2685,7 +2860,7 @@ def test_schedule_settings_box_saves_filter_itemize_and_view_template(tmp_path, 
         form = find_window(root, f"Schedule Builder: {schedule.name}")
         box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
         labels = [w.cget("text") for w in descendants(box) if isinstance(w, ttk.Label)]
-        assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "Sorting/Grouping",
+        assert labels == ["Schedule Filter", "IPS_GROUP_Schedule_Name =", "No Other Filters", "Sorting/Grouping",
                           "Not Sorted; Itemized", "View Template", "Schedule Notes", "0 notes",
                           "Sheet Parts", "Not Split"]
         filter_entry, template_entry = [w for w in descendants(box) if isinstance(w, gui_module.PlaceholderEntry)]
@@ -3808,14 +3983,17 @@ def test_schedule_builder_default_header_edit_redraws_in_place(tmp_path, monkeyp
             assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert param.header_text == "NEW HEADER" and param.grid_column_width == 2.25
         assert gui._builder_session()["pending"]
-        # A rename (clicking the Name opens Swap; Rename Parameter Instead... renames) sets the columns
+        # A rename (clicking the Name opens Swap; Edit Parameter Instead... renames) sets the columns
         # again, in the same window; the column stays selected.
         monkeypatch.setattr(gui, "_confirm_param_rename", lambda old, new: True)
         table.selected_indices = {0}
         row = next(i for i, r in enumerate(table.rows) if r.get("param_field") == "name")
-        monkeypatch.setattr(table, "start_cell_edit", lambda r, c, current, on_commit, **kw: on_commit("Renamed Col"))
         picker = table.on_cell_double_click(row, 0)
-        find_button(picker, "Rename Parameter Instead...").invoke()
+        find_button(picker, "Edit Parameter Instead...").invoke()
+        root.update()
+        builder = find_window(root, "Parameter Name Builder")
+        builder.name_var.set("Renamed Col")
+        builder.save()
         root.update()
         assert find_window(root, "Schedule Builder: Schedule A") is form and table.winfo_exists()
         assert table.parameter_names[0] == "Renamed Col" and table.get_selected_parameter_names() == ["Renamed Col"]
@@ -4299,11 +4477,15 @@ def test_column_widths_from_revit_takes_only_the_accepted_typical_widths(tmp_pat
             {"parameter": first.name, "guid": None, "heading": "", "width_feet": 0.75 / 12, "hidden": False},
             {"parameter": second.name, "guid": None, "heading": "", "width_feet": 2 / 12, "hidden": False},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 1, "project": "Project", "schedules": [{"name": "S", "category": "", "columns": columns}]}
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        (tmp_path / "revit-sync").mkdir()
+        (tmp_path / "revit-sync" / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [],
+             "other_schedules": [{"name": "S", "category": "", "columns": columns}]}
         ), encoding="utf-8")
 
-        window = gui.open_width_review(tmp_path)
+        # Column Widths From Revit... opens Sync with Revit on its Column Widths tab.
+        window = gui.open_sync_from_revit("widths").tabs["widths"]
 
         assert {row["parameter"] for row in window.rows} == {first.name, second.name}
         assert window.accepted == set()  # nothing starts selected
@@ -4341,11 +4523,14 @@ def test_import_schedules_from_revit_makes_only_the_checked_schedules_under_thei
              "families": [], "schedule_name_values": [], "filters": [], "columns": columns},
             {"name": "Nothing Known", "category": "Walls", "columns": [columns[2]]},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        gui.checkpoint_path = tmp_path / "database.ddm.json"
+        (tmp_path / "revit-sync").mkdir()
+        (tmp_path / "revit-sync" / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         before = len(gui.catalog.schedules)
 
-        window = gui.open_schedule_import(tmp_path)
+        # Import From Revit... opens Sync with Revit on its New Schedules tab.
+        window = gui.open_sync_from_revit("new").tabs["new"]
 
         assert [candidate["name"] for candidate in window.candidates] == ["Revit A", "Revit B", "Nothing Known"]
         assert window.chosen == set()  # nothing starts checked
@@ -4502,8 +4687,8 @@ def test_header_groups_from_revit_copies_one_revit_schedules_groups_onto_a_sched
              "header_groups": [{"caption": "BOTH", "parameters": [first.name, second.name]}]},
             {"name": "No Groups", "columns": columns},
         ]
-        (tmp_path / "Project.widths.json").write_text(json.dumps(
-            {"version": 2, "project": "Project", "schedules": schedules}), encoding="utf-8")
+        (tmp_path / "Project.json").write_text(json.dumps(
+            {"version": 1, "project": "Project", "schedules": [], "other_schedules": schedules}), encoding="utf-8")
         applied = []
 
         window = gui.open_header_groups_from_revit(schedule, on_applied=lambda: applied.append(True), folder=tmp_path)
@@ -4533,7 +4718,7 @@ def test_a_family_can_be_given_no_formula_from_the_schedule_builder(monkeypatch)
     assert cells(rows, "Default Formula", "F1") == [("(No Formula)", "set", True)]
     assert cells(rows, "Default Formula", "F2") == [("1 + 1", "inherited", True)]
     # F1's value is editable again: it has no formula.
-    assert cells(rows, "Default Value", "F1")[0][0] != "Formula in Use"
+    assert cells(rows, "Type/Default Value", "F1")[0][0] != "Formula in Use"
 
     gui._override_all_families("S1", "Width", "(No Formula)", "formula")
     rows = gui._schedule_table_rows(schedule)
@@ -4556,5 +4741,63 @@ def test_the_formula_builder_offers_no_formula_for_a_family(monkeypatch):
         root.update()
         window = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
         assert not [w for w in descendants(window) if isinstance(w, ttk.Button) and w.cget("text") == "No Formula"]
+    finally:
+        root.destroy()
+
+
+def test_filter_window_works_like_revits(tmp_path, monkeypatch):
+    monkeypatch.setattr(gui_module, "DEFAULT_CHECKPOINT_PATH", tmp_path / "missing" / "database.ddm.json")
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        gui = DDMGUI(root)
+        schedule = gui.catalog.schedules[0]
+        gui._open_detail_window("schedule", schedule.name)
+        root.update()
+        form = find_window(root, f"Schedule Builder: {schedule.name}")
+        box = next(w for w in descendants(form) if isinstance(w, ttk.LabelFrame) and w.cget("text") == "Schedule Settings")
+        find_button(box, "Filter...").invoke()
+        root.update()
+        window = find_window(root, "Filter")
+        first, second = window.rules[0], window.rules[1]
+        columns = list(first["combo"].cget("values"))
+        assert columns[0] == "(none)" and columns[1:] == [
+            name for name in gui._get_schedule_parameter_names(schedule) if name in schedule.filterable_column_names()]
+        texts = {w.cget("text") for w in descendants(window) if isinstance(w, (ttk.Label, ttk.Checkbutton, ttk.Button))}
+        assert {"Filter by sheet", "Filter by:", "And:", "OK", "Cancel"} <= texts
+
+        # The filter value's rule comes first; the next rule is available, the one after waits for it.
+        assert first["combo"].instate(["!disabled"]) and first["condition_combo"].instate(["disabled"])
+        assert second["combo"].instate(["disabled"])
+        first["parameter"].set(columns[1])
+        assert first["condition"].get() == "equals" and first["value_combo"].instate(["!disabled"])
+        assert second["combo"].instate(["!disabled"])
+        first["value"].set("AHU-1")
+        second["parameter"].set(columns[2])
+        second["condition"].set("has a value")
+        assert second["value_combo"].instate(["disabled"])  # no value to compare with
+        window.by_sheet_var.set(True)
+        window.own_value.insert(0, "AIR HANDLERS")
+        window.ok()
+        root.update()
+
+        assert schedule.filters == [
+            {"parameter": columns[1], "condition": "Equal", "value": "AHU-1"},
+            {"parameter": columns[2], "condition": "HasValue", "value": ""},
+        ]
+        assert schedule.filter_by_sheet and schedule.filter_value == "AIR HANDLERS"
+        assert box.filters_label.cget("text") == (
+            f"{columns[1]} equals AHU-1 And {columns[2]} has a value; Filtered by Sheet")
+
+        # Reopened, it shows what was saved; (none) drops every rule below it.
+        find_button(box, "Filter...").invoke()
+        root.update()
+        window = find_window(root, "Filter")
+        assert window.rules[1]["condition"].get() == "has a value"
+        window.rules[0]["parameter"].set("(none)")
+        assert window.rules[1]["combo"].instate(["disabled"])
+        window.ok()
+        root.update()
+        assert schedule.filters == []
     finally:
         root.destroy()

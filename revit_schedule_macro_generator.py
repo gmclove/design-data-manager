@@ -35,6 +35,7 @@ from datetime import datetime
 from pathlib import Path
 
 from config.app_paths import BUNDLE_DIR
+from config.revit_property_pallet_definitions import REVIT_GROUP_TYPE_IDS
 from config.revit_unit_format_definitions import get_format_options_definition
 from revit_parameter_manager import COMMON_PARAM_NAMES, LINKER_PARAMETER, SCHEDULE_FILTER_PARAM
 
@@ -100,7 +101,9 @@ def schedule_specs(catalog):
     "columns": [{"parameter", "header", "width_feet", "hidden", "parts"}],
     "header_groups": [{"caption", "parameters"}]}``, plus ``"sorting"`` (``Schedule.sorting_dict``, its
     levels only on these columns) when the schedule is sorted or has grand totals, and ``"sheet_parts"``
-    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts. Notes explain each database schedule
+    (``[{"name", "columns": [shown columns]}]``) when it's split into sheet parts, and ``"filters"`` (``schedule_filter``
+    rules on these columns, after the filter value's own) and ``"filter_by_sheet"`` when it has them. Notes explain
+    each database schedule
     left out, and are shown in Revit when the macro runs.
     """
     specs = []
@@ -181,14 +184,20 @@ def schedule_specs(catalog):
         # Only a sorted schedule has "sorting", as the add-in writes it, so specs compare the same.
         if sorting["sort_group_fields"] or sorting["show_grand_total"]:
             spec["sorting"] = sorting
+        # Likewise filters: only when it has its own rules (on columns Revit gets) or filters by sheet.
+        filters = [dict(rule) for rule in schedule.filters if rule["parameter"] in sortable]
+        if filters:
+            spec["filters"] = filters
+        if schedule.filter_by_sheet:
+            spec["filter_by_sheet"] = True
         specs.append(spec)
     return specs, notes
 
 
 def generate_schedule_macro_source(catalog, source_name="the database", namespace=DEFAULT_NAMESPACE,
-                                   widths_folder="", sync_path="", schedule_data_path="") -> str:
+                                   sync_path="", schedule_data_path="") -> str:
     """The C# source of the ``CreateSchedulesFromDatabase`` macro for ``catalog``,
-    in ``namespace`` (the macro module's). ``ExportScheduleWidths`` writes to ``widths_folder``.
+    in ``namespace`` (the macro module's). ``SendSchedulesToDatabase`` writes to ``sync_path``.
 
     The macro carries the same schedules data Save writes for the add-in
     (``generate_schedule_data``), as JSON text, and reads it with the add-in's own reader
@@ -205,7 +214,6 @@ def generate_schedule_macro_source(catalog, source_name="the database", namespac
         _macro_template()
         .replace("/*SOURCE*/", source_name.replace("\n", " "))
         .replace("/*NAMESPACE*/", namespace)
-        .replace("/*WIDTHS_FOLDER*/", _csharp_string(widths_folder))
         .replace("/*SYNC_PATH*/", _csharp_string(sync_path))
         .replace("/*SCHEDULE_DATA_PATH*/", _csharp_string(str(schedule_data_path or "")))
         .replace("/*GENERATED_AT*/", datetime.now().strftime("%Y-%m-%d %H:%M"))
@@ -245,23 +253,86 @@ def linker_data(catalog):
     }
 
 
-def generate_schedule_data(catalog, source_name="the database", saved_at=None):
+def generate_schedule_data(catalog, source_name="the database", saved_at=None, shared_parameter_file=""):
     """The schedules file the Revit add-in builds from, as a dict (written as JSON by Save):
-    ``{"version", "source", "saved_at", "notes", "schedules": [<schedule_specs spec>], "linker"}``.
-    ``linker`` (see ``linker_data``) is optional: older add-ins ignore it."""
+    ``{"version", "source", "saved_at", "notes", "schedules": [<schedule_specs spec>], "linker",
+    "family_parameters", "family_schedules"}``. ``linker`` (see ``linker_data``), ``family_parameters`` (see
+    ``family_parameter_data``) and ``family_schedules`` (see ``family_schedule_data``) are optional: older add-ins
+    ignore them."""
     specs, notes = schedule_specs(catalog)
     if saved_at is None:
         saved_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     return {"version": SCHEDULE_DATA_VERSION, "source": source_name, "saved_at": saved_at,
-            "notes": notes, "schedules": specs, "linker": linker_data(catalog)}
+            "notes": notes, "schedules": specs, "linker": linker_data(catalog),
+            "family_parameters": family_parameter_data(catalog, shared_parameter_file),
+            "family_schedules": family_schedule_data(catalog, specs)}
 
 
-# Shape of the files ExportScheduleWidths writes (read by revit_widths and revit_schedule_import):
-# {"version", "project", "exported_at", "skipped_database_schedules",
-#  "schedules": [{"name", "category", "itemize", "sorting", "families", "schedule_name_values", "filters",
-#                 "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}]}]}
-# Version 1 files have only name, category and columns, without format_options.
-WIDTHS_EXPORT_VERSION = 2
+def family_schedule_data(catalog, specs):
+    """``{family name: [schedule GUID, ...]}`` for the schedules the macro builds (``specs``), in schedule order."""
+    built = {spec["guid"] for spec in specs}
+    found = {}
+    for schedule in catalog.schedules:
+        if schedule.guid not in built:
+            continue
+        for fam in schedule.fams:
+            found.setdefault(fam.name, [])
+            if schedule.guid not in found[fam.name]:
+                found[fam.name].append(schedule.guid)
+    return dict(sorted(found.items()))
+
+
+def family_parameter_data(catalog, shared_parameter_file=""):
+    """What the add-in needs to bring families in a project in line with the database (user, 2026-12-14):
+    the shared parameter file Save writes, and for each family its parameters as the family itself should
+    have them, after its own overrides::
+
+        {"shared_parameter_file": path,
+         "families": [{"name", "parameters": [{"name", "guid", "group", "instance", "value", "formula"}]}]}
+
+    ``group`` is the Revit GroupTypeId property name (``""`` for Other). ``formula`` is ``""`` for none, and
+    ``value`` is ``""`` for none or when a formula sets it. Families and parameters are sorted, so the
+    add-in can compare a family's entry with the one it last applied, as text."""
+    families = []
+    for fam in sorted(catalog.families, key=lambda fam: fam.name):
+        parameters = []
+        for param in sorted(fam.resolved_params(), key=lambda param: param.name):
+            if getattr(param, "is_combined", False):
+                continue
+            # The catalog's parameter holds the GUID the shared parameter file has. One the catalog doesn't
+            # have (a common IPS_GROUP_* template in a database without it) isn't in that file: left out.
+            source = catalog.get_param(param.name)
+            if source is None:
+                continue
+            formula = (param.formula or "").strip()
+            value = "" if formula or param.value is None else str(param.value)
+            parameters.append({
+                "name": param.name,
+                "guid": source.guid or "",
+                "group": REVIT_GROUP_TYPE_IDS.get((param.group_under or "").strip(), ""),
+                "instance": bool(param.instance_param),
+                "value": value,
+                "formula": formula,
+            })
+        families.append({"name": fam.name, "parameters": parameters})
+    return {"shared_parameter_file": str(shared_parameter_file or ""), "families": families}
+
+
+# A project snapshot (the add-in's Sync with DDM button, or the SendSchedulesToDatabase macro), read by
+# revit_sync (the database's schedules) and revit_project_schedules (the project's other schedules):
+# {"version", "project", "sent_at", "sent_by", "review", "schedules": [<the database's, per role>], "unlinked",
+#  "schedule_name_values", "synced", "timing", "slowest_schedules": [{"name", "kind", "ms"}],
+#  "other_schedules": [{"name", "category", "itemize", "sorting", "filters", "filter_by_sheet",
+#                       "filter_value", "view_template",
+#                       "columns": [{"parameter", "guid", "heading", "width_feet", "hidden", "format_options"?}],
+#                       "header_groups"}],
+#  "other_schedules_sent_at"}
+# "filters" are schedule_filter rules but the filter value's own (2026-12-22; before, words); the database's
+# schedules send them too. The elements a schedule lists ("families", "schedule_name_values") are no longer read
+# (2026-12-22: slow); older files have them.
+# The other schedules are described only when asked for (slow); otherwise the project's last ones are kept, with
+# "other_schedules_sent_at" saying when they were sent.
+# The latest send is <database>.revit-sync.json; each project's own copy is revit-sync/<project>.json.
 
 
 # Header line that marks a file as generated, so an older copy can be found and replaced.
@@ -319,7 +390,7 @@ def _macro_template():
     return (
         GENERATED_HEADER + """ from /*SOURCE*/. Saving the database rewrites this file;
 // don't edit it by hand. Build its macro module in the Macro Manager, then run
-// CreateSchedulesFromDatabase (or SendSchedulesToDatabase, ExportScheduleWidths). The routine itself is the Revit add-in's
+// CreateSchedulesFromDatabase (or SendSchedulesToDatabase). The routine itself is the Revit add-in's
 // (revit-addin/Shared in the Design Data Manager), copied in below.
 """ + "\n".join(usings) + """
 
@@ -357,7 +428,7 @@ namespace /*NAMESPACE*/
             }
             string from = data == null ? "the data built into this macro" : DdmScheduleDataPath;
             data ??= DdmScheduleData.Parse(string.Join("\\n", DdmDataLines));
-            return new DdmScheduleRoutine(data.Schedules, data.Notes)
+            return new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules)
             {
                 DataLabel = $"Built from {from}"
                     + (data.SavedAt.Length > 0 ? $", saved {data.SavedAt}" : "")
@@ -365,8 +436,6 @@ namespace /*NAMESPACE*/
             };
         }
 
-        // Where ExportScheduleWidths writes, one file per project, for the Design Data Manager to read.
-        private const string DdmWidthsFolder = /*WIDTHS_FOLDER*/;
         // Where SendSchedulesToDatabase writes, for the Design Data Manager's Review Revit Changes.
         private const string DdmSyncPath = /*SYNC_PATH*/;
 
@@ -382,21 +451,13 @@ namespace /*NAMESPACE*/
         }
 
         /// <summary>
-        /// Write the column widths of this project's schedules to a file, so the Design Data
-        /// Manager can find each parameter's typical width. Changes nothing in Revit.
-        /// </summary>
-        public void ExportScheduleWidths()
-        {
-            DdmRoutine().ExportScheduleWidths(ActiveUIDocument?.Document, DdmWidthsFolder);
-        }
-
-        /// <summary>
-        /// Write what this project's schedules look like to a file, so the Design Data Manager can
-        /// show how they differ from the database (Review Revit Changes). Changes nothing in Revit.
+        /// Send this project's schedules to the Design Data Manager (Sync with Revit): the database's
+        /// schedules, to review changes, and, if chosen (slow), the project's other schedules, to import and to
+        /// learn typical column widths. Changes nothing in Revit. The add-in's Sync with DDM button does the same.
         /// </summary>
         public void SendSchedulesToDatabase()
         {
-            DdmRoutine().SendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
+            DdmRoutine().AskAndSendSchedules(ActiveUIDocument?.Document, DdmSyncPath);
         }
     }
 }

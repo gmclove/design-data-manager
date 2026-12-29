@@ -1,25 +1,25 @@
 """Import Schedules From Revit: make database schedules from a Revit project's own schedules.
 
-The schedules come from the files the macro's ``ExportScheduleWidths`` writes (see
-``revit_widths``; version 2 files add each schedule's sorting, itemize, families, filters and
-schedule-name values, and each column's format). Each Revit schedule chosen becomes a new database
-schedule (user, 2026-12-04: option 1, not adopting the Revit schedule in place):
+The schedules come from the project snapshots Sync with Revit keeps (``revit_widths.load_project_snapshots``):
+each schedule's columns and formats, sorting, itemize, filters (with its "IPS_GROUP_Schedule_Name equals" value),
+view template and header groups. Each Revit schedule chosen becomes a new database schedule (user, 2026-12-04:
+option 1, not adopting the Revit schedule in place):
 
 - Columns match catalog parameters by shared parameter GUID (a rename keeps it), then by name.
   Columns with no match are listed and left out: a new parameter needs a data type and more that
   the export can't tell.
-- Families match catalog families by name.
-- The schedule still filters on IPS_GROUP_Schedule_Name. When every element the Revit schedule
-  lists already has the same value, that value becomes the schedule's filter value, so the built
-  schedule lists the same elements.
-- Revit's filters (Level equals L1 and so on) aren't imported; they're listed for the person
-  importing.
+- The schedule still filters on IPS_GROUP_Schedule_Name: Revit's own "equals X" rule gives the filter value.
+- Revit's other filter rules (Level equals L1 and so on) and Filter by sheet come across (2026-12-22), on the
+  columns that do; a rule on a left-out column is listed instead.
+- Families: since 2026-12-22 the add-in no longer reads the elements a schedule lists (slow), so new files
+  have none and they're added in the Schedule Builder. Older files' families match catalog families by name,
+  and when every element listed had the same schedule-name value, that became the filter value.
 - A heading, width or format that differs from the parameter's default becomes the schedule's own.
 - Header groups come across over the columns that do (files from 2026-12-10 on); a group over a
   left-out column is listed instead.
 """
 
-from revit_parameter_manager import Param
+from revit_parameter_manager import MAX_SCHEDULE_FILTERS, Param, filter_rule_text, schedule_filter
 from revit_widths import snap_width
 
 # How a column was matched to a catalog parameter.
@@ -57,11 +57,13 @@ def _width_inches(column):
 
 def schedule_candidates(catalog, exports):
     """One candidate per Revit schedule in ``exports`` (``[(path, data)]``, as
-    ``revit_widths.load_width_exports`` reads them), in project then schedule order::
+    ``revit_widths.load_project_snapshots`` reads them), in project then schedule order::
 
         {"key", "project", "name", "category", "taken", "columns", "unmatched", "families",
-         "unmatched_families", "filter_value", "itemize", "sorting", "dropped_sorts", "filters", "notes",
-         "importable"}
+         "unmatched_families", "filter_value", "itemize", "sorting", "dropped_sorts", "filters",
+         "filter_by_sheet", "dropped_filters", "notes", "importable"}
+
+    ``filters`` are ``schedule_filter`` rules on catalog columns; ``dropped_filters`` the rules left out, in words.
 
     Each of ``columns`` is ``{"revit_name", "parameter", "matched_by", "heading", "width", "hidden",
     "format_options"}``, ``parameter`` the catalog column's name or ``None``; ``unmatched`` lists the
@@ -131,8 +133,29 @@ def schedule_candidates(catalog, exports):
                 else:
                     header_groups.append({"caption": caption, "parameters": names})
 
+            # Filter rules on the matched columns (2026-12-22). Older files have them only in words.
+            filters, dropped_filters, old_filter_words = [], [], []
+            for rule in schedule.get("filters") or []:
+                if not isinstance(rule, dict):
+                    old_filter_words.append(str(rule))
+                    continue
+                try:
+                    rule = schedule_filter(**rule)
+                except (TypeError, ValueError):
+                    dropped_filters.append(str(rule))
+                    continue
+                parameter = revit_to_catalog.get(rule["parameter"])
+                if parameter is None or parameter in combined or len(filters) >= MAX_SCHEDULE_FILTERS - 1:
+                    dropped_filters.append(filter_rule_text(rule))
+                    continue
+                filters.append(dict(rule, parameter=parameter))
+
+            # Older files only: the schedule-name values of the elements it listed.
             values = [value for value in schedule.get("schedule_name_values") or [] if value]
-            filter_value = values[0] if len(values) == 1 else None
+            # Revit's own "IPS_GROUP_Schedule_Name equals X" filter, if it has one (2026-12-21); otherwise the
+            # one value its elements share.
+            revit_filter_value = (schedule.get("filter_value") or "").strip()
+            filter_value = revit_filter_value or (values[0] if len(values) == 1 else None)
 
             notes = []
             if unmatched:
@@ -141,18 +164,17 @@ def schedule_candidates(catalog, exports):
                 notes.append(f"Families not in the database: {', '.join(unmatched_families)}")
             if dropped_sorts:
                 notes.append(f"Sorting by left-out column(s) dropped: {', '.join(dropped_sorts)}")
-            if len(values) > 1:
+            if len(values) > 1 and not revit_filter_value:
                 notes.append(f"Its elements have {len(values)} different IPS_GROUP_Schedule_Name values "
                              f"({', '.join(values)}); the schedule's name is used")
             elif not values and schedule.get("families"):
                 notes.append("Its elements have no IPS_GROUP_Schedule_Name value yet; the schedule's name is used")
             if dropped_groups:
                 notes.append(f"Header groups over left-out columns not imported: {', '.join(dropped_groups)}")
-            if schedule.get("filters"):
-                notes.append(f"Revit filters not imported: {'; '.join(schedule['filters'])}")
-            if "families" not in schedule:
-                notes.append("Exported by an older macro: no families, sorting or formats. Save the "
-                             "database and run ExportScheduleWidths again for those.")
+            if dropped_filters:
+                notes.append(f"Filter rules on left-out columns not imported: {'; '.join(dropped_filters)}")
+            if old_filter_words:
+                notes.append(f"Revit filters not imported (sent by an older add-in): {'; '.join(old_filter_words)}")
 
             candidates.append({
                 "key": _key(project, name),
@@ -166,9 +188,12 @@ def schedule_candidates(catalog, exports):
                 "unmatched_families": unmatched_families,
                 "filter_value": filter_value,
                 "itemize": bool(schedule.get("itemize", True)),
+                "view_template": (schedule.get("view_template") or "").strip() or None,
                 "sorting": sorting,
                 "dropped_sorts": dropped_sorts,
-                "filters": list(schedule.get("filters") or []),
+                "filters": filters,
+                "filter_by_sheet": bool(schedule.get("filter_by_sheet")),
+                "dropped_filters": dropped_filters,
                 "header_groups": header_groups,
                 "notes": notes,
                 "importable": bool(columns),
@@ -191,7 +216,7 @@ def import_schedule(catalog, candidate, name=None):
     """Make a database schedule from ``candidate`` (one of ``schedule_candidates``) and return it.
 
     ``name`` defaults to a free version of the Revit name. Columns, families, hidden columns,
-    sorting and itemize come across; a heading, width or format different from the parameter's
+    sorting, filters and itemize come across; a heading, width or format different from the parameter's
     default becomes the schedule's own.
     """
     if not candidate["importable"]:
@@ -206,6 +231,8 @@ def import_schedule(catalog, candidate, name=None):
         itemize=candidate.get("itemize", True),
         filter_value=filter_value if filter_value and filter_value != name else None,
     )
+    if candidate.get("view_template"):
+        schedule.view_template = candidate["view_template"]
     by_name = {param.name: param for param in schedule.params}
     for column in columns:
         param = by_name.get(column["parameter"])
@@ -241,6 +268,7 @@ def import_schedule(catalog, candidate, name=None):
         show_grand_total_count=sorting.get("show_grand_total_count", True),
         grand_total_title=sorting.get("grand_total_title"),
     )
+    schedule.set_filters(candidate.get("filters") or [], candidate.get("filter_by_sheet", False))
     schedule.validate()
     return schedule
 

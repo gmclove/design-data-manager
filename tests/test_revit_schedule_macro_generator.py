@@ -18,7 +18,6 @@ from revit_schedule_macro_generator import (
     SCHEDULE_DATA_VERSION,
     SHARED_SOURCE_DIR,
     TRACKING_SCHEMA_GUID,
-    WIDTHS_EXPORT_VERSION,
     WORKING_SUFFIX,
     embedded_schedule_data,
     generate_schedule_data,
@@ -295,12 +294,14 @@ def test_schedules_revit_cant_name_or_that_clash_are_left_out_with_a_note():
     assert embedded_schedule_data(generate_schedule_macro_source(catalog))["notes"] == notes
 
 
-def test_the_macro_exports_schedule_widths_to_the_folder_it_is_given():
-    source = generate_schedule_macro_source(make_catalog(), widths_folder=r"C:\data\revit-widths")
-    assert "public void ExportScheduleWidths()" in source
-    assert 'private const string DdmWidthsFolder = "C:\\\\data\\\\revit-widths";' in source
-    # Without a folder the macro says to save the database first.
-    assert 'private const string DdmWidthsFolder = "";' in generate_schedule_macro_source(make_catalog())
+def test_the_macro_sends_to_the_sync_path_and_has_no_widths_export():
+    """Sync with Revit replaced ExportScheduleWidths (user, 2026-12-21)."""
+    source = generate_schedule_macro_source(make_catalog(), sync_path=r"C:\data\database.revit-sync.json")
+    assert "public void SendSchedulesToDatabase()" in source
+    # It asks first whether to send the project's other schedules too (slow, user 2026-12-22).
+    assert "DdmRoutine().AskAndSendSchedules(ActiveUIDocument?.Document, DdmSyncPath);" in source
+    assert 'private const string DdmSyncPath = "C:\\\\data\\\\database.revit-sync.json";' in source
+    assert "void ExportScheduleWidths" not in source and "DdmWidthsFolder" not in source
 
 
 def test_install_replaces_older_generated_macros_and_leaves_other_files(tmp_path):
@@ -360,7 +361,7 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
     status = schedule.status
     schedule.add_columns(["TAG"])
     assert schedule.status == status, "adding the combined column changes nothing else"
-    source = generate_schedule_macro_source(demo, namespace="GLoveMacros", widths_folder=r'C:\DDM "data"\revit-widths')
+    source = generate_schedule_macro_source(demo, namespace="GLoveMacros", sync_path=r'C:\DDM "data"\database.revit-sync.json')
     assert embedded_schedule_data(source) == generate_schedule_data(demo, "the database", saved_at="")
     (tmp_path / "Generated.cs").write_text(source, encoding="utf-8")
     (tmp_path / "ThisApplication.cs").write_text(MACRO_ENTRY_POINT, encoding="utf-8")
@@ -385,12 +386,15 @@ def test_demo_macro_compiles_against_the_revit_api(tmp_path):
 
 
 def test_the_schedules_file_for_the_addin_holds_the_macros_specs():
+    from revit_schedule_macro_generator import family_parameter_data, family_schedule_data
     catalog = make_catalog()
     data = generate_schedule_data(catalog, "db.ddm.json", saved_at="2026-11-09 12:00")
     specs, notes = schedule_specs(catalog)
     assert data == {"version": 1, "source": "db.ddm.json", "saved_at": "2026-11-09 12:00",
                     "notes": notes, "schedules": specs,
-                    "linker": {"parameter": "IPS_LINKER_ID", "guid": "", "families": {}}}
+                    "linker": {"parameter": "IPS_LINKER_ID", "guid": "", "families": {}},
+                    "family_parameters": family_parameter_data(catalog),
+                    "family_schedules": family_schedule_data(catalog, specs)}
     json.dumps(data)  # it's plain JSON
 
 
@@ -402,7 +406,6 @@ def test_the_shared_csharp_matches_the_python_constants():
     assert f'DdmModelPrefix = "{MODEL_PREFIX}";' in routine
     assert f'DdmWorkingSuffix = "{WORKING_SUFFIX}";' in routine
     assert f'new Guid("{TRACKING_SCHEMA_GUID}")' in routine
-    assert f"DdmWidthsVersion = {WIDTHS_EXPORT_VERSION};" in routine
     assert f"public const int Version = {SCHEDULE_DATA_VERSION};" in data
 
 
@@ -421,6 +424,31 @@ def test_schedule_data_carries_the_linker_families_with_guids(linker_catalog):
     }
     # Linking doesn't touch the schedule specs (or their last-sync records).
     assert data["schedules"] == schedule_specs(linker_catalog)[0]
+
+
+def test_schedule_data_lists_each_familys_schedules_outside_the_specs(linker_catalog):
+    """User, 2026-12-28: the add-in fills a blank schedule name for a family on exactly one schedule."""
+    one = linker_catalog.add_schedule("AHUs", family_names=["AHU 2D", "AHU 3D"])
+    two = linker_catalog.add_schedule("Everything", family_names=["AHU 2D"])
+    data = generate_schedule_data(linker_catalog, saved_at="2026-12-28 09:00")
+    assert data["family_schedules"]["AHU 2D"] == [one.guid, two.guid]
+    assert data["family_schedules"]["AHU 3D"] == [one.guid]
+    assert "Plain" not in data["family_schedules"]
+    # Not in the specs, so what was last synced still matches.
+    assert data["schedules"] == schedule_specs(linker_catalog)[0]
+    assert all("families" not in spec for spec in data["schedules"])
+
+
+def test_the_linker_never_copies_the_schedule_name(linker_catalog):
+    """User, 2026-12-28: data schedules show primaries only, so linked copies don't get the schedule name."""
+    from revit_parameter_manager import SCHEDULE_FILTER_PARAM
+    if linker_catalog.get_param(SCHEDULE_FILTER_PARAM) is None:
+        linker_catalog.add_param(SCHEDULE_FILTER_PARAM, "Text")
+    linker_catalog.add_section("Admin", [SCHEDULE_FILTER_PARAM], linker_tag_set=True)
+    assert SCHEDULE_FILTER_PARAM not in linker_catalog.linker_tag_parameter_names()
+    data = generate_schedule_data(linker_catalog, saved_at="2026-12-28 09:00")
+    for family in data["linker"]["families"].values():
+        assert SCHEDULE_FILTER_PARAM not in [tag["name"] for tag in family["tag_parameters"]]
 
 
 def test_number_columns_use_digit_grouping_unless_their_format_says_otherwise():
@@ -470,7 +498,7 @@ def test_the_macro_reads_the_latest_schedules_file_when_it_runs():
     assert 'DdmScheduleDataPath = "C:\\\\Users\\\\me\\\\Dropbox\\\\IPS\\\\ddm-data\\\\database.schedules.json";' in source
     assert "DdmScheduleData.Load(DdmScheduleDataPath)" in source
     assert "new DdmScheduleRoutine(DdmSchedules" not in source
-    assert source.count("DdmRoutine().") == 3
+    assert source.count("DdmRoutine().") == 2  # CreateSchedulesFromDatabase, SendSchedulesToDatabase
     # Without a path, only the data built in.
     assert 'DdmScheduleDataPath = "";' in generate_schedule_macro_source(Catalog())
 
@@ -483,3 +511,46 @@ def test_the_macro_says_which_data_and_build_it_used():
     assert "DataLabel = $\"Built from {from}\"" in source
     assert "/*GENERATED_AT*/" not in source
     assert ". Macro generated 20" in source
+
+
+def test_the_schedules_file_lists_each_familys_parameters_for_the_add_in():
+    """User, 2026-12-14: Apply after a save brings the project's families in line with the database."""
+    from revit_parameter_manager import NO_FORMULA
+    from revit_schedule_macro_generator import family_parameter_data, generate_schedule_data
+    catalog = Catalog()
+    catalog.add_param("Flow", "Number", group_under="Mechanical - Flow", value="12")
+    catalog.add_param("Rows", "Integer", formula="2 + 2", instance_param=False)
+    catalog.add_family("AHU", ["Flow", "Rows"])
+    catalog.add_family("FCU", ["Rows"])
+    catalog.apply_override(("FCU", None), "Rows", formula=NO_FORMULA, value="3")
+
+    data = family_parameter_data(catalog, "C:/db/database.txt")
+    assert data["shared_parameter_file"] == "C:/db/database.txt"
+    ahu = next(family for family in data["families"] if family["name"] == "AHU")
+    flow = next(p for p in ahu["parameters"] if p["name"] == "Flow")
+    rows = next(p for p in ahu["parameters"] if p["name"] == "Rows")
+    assert flow == {"name": "Flow", "guid": catalog.get_param("Flow").guid, "group": "MechanicalAirflow",
+                    "instance": True, "value": "12", "formula": ""}
+    assert (rows["formula"], rows["value"], rows["instance"]) == ("2 + 2", "", False)
+    fcu = next(family for family in data["families"] if family["name"] == "FCU")
+    assert next(p for p in fcu["parameters"] if p["name"] == "Rows")[ "formula"] == ""  # No Formula
+    assert next(p for p in fcu["parameters"] if p["name"] == "Rows")["value"] == "3"
+    # A common IPS_GROUP_* parameter the catalog doesn't have isn't in the shared parameter file: left out.
+    assert "IPS_GROUP_Schedule_Name" not in [p["name"] for p in ahu["parameters"]]
+    catalog.add_param("IPS_GROUP_Schedule_Name", "Text")
+    ahu = next(f for f in family_parameter_data(catalog)["families"] if f["name"] == "AHU")
+    common = next(p for p in ahu["parameters"] if p["name"] == "IPS_GROUP_Schedule_Name")
+    assert common["guid"] == catalog.get_param("IPS_GROUP_Schedule_Name").guid
+    assert generate_schedule_data(catalog, shared_parameter_file="x.txt")["family_parameters"] == family_parameter_data(catalog, "x.txt")
+
+
+def test_filters_go_to_revit_on_the_schedules_columns():
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    assert "filters" not in schedule_specs(catalog)[0][0] and "filter_by_sheet" not in schedule_specs(catalog)[0][0]
+    schedule.set_filters([{"parameter": "DDM_Notes", "condition": "Contains", "value": "AHU"}], filter_by_sheet=True)
+    spec = schedule_specs(catalog)[0][0]
+    assert spec["filters"] == [{"parameter": "DDM_Notes", "condition": "Contains", "value": "AHU"}]
+    assert spec["filter_by_sheet"] is True
+    embedded = embedded_schedule_data(generate_schedule_macro_source(catalog))["schedules"][0]
+    assert embedded["filters"] == spec["filters"] and embedded["filter_by_sheet"] is True

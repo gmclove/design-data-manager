@@ -130,7 +130,9 @@ request. Users' installation and update steps are in [INSTALL.md](INSTALL.md).
 **Releasing an update (maintainer):**
 1. Merge `dev` into `main`.
 2. Raise `APP_VERSION` in `config/app_paths.py`, e.g. `"0.2.0 Beta"`, and commit it on `main`. The
-   number must go up, or users won't be offered the update.
+   number must go up, or users won't be offered the update. Set the same version on `dev` too (and on
+   any open feature branch), so DDM run from source, and the Revit add-in's DDM button, show the
+   current version. The line is then identical on both branches, so later merges don't conflict on it.
 3. Build the `.exe` as above. It bundles the add-in.
 4. Push `main`.
 5. On GitHub, open **Releases > Draft a new release**:

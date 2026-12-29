@@ -128,6 +128,10 @@ def test_revit_unit_format_changes_are_reviewed_and_applied_as_schedule_override
     assert difference.kind == UNIT_FORMAT
     assert difference.parameter == "DDM_Airflow"
     assert difference.value == ("DDM_Airflow", column(sent, "DDM_Airflow")["format_options"])
+    # Shown in words, as the Schedule Builder shows formats (user, 2026-12-28), not as raw data.
+    assert difference.database_value.startswith("Project Units")
+    assert difference.revit_value.startswith("Feet") and "0.125" in difference.revit_value
+    assert "{" not in difference.revit_value
 
     applied, problems = apply_differences(catalog, [difference])
 
@@ -339,9 +343,10 @@ def test_only_the_finished_schedule_is_compared():
 def test_schedules_without_a_match_are_only_listed():
     catalog = make_catalog()
     gone = dict(sent_from(catalog), guid="not-in-the-database", name="Deleted")
+    # The project's own schedules (the old "unlinked" list) belong to New Schedules, not Changes (2026-12-21).
     differences = schedule_differences(catalog, file_with(sent_from(catalog), gone, unlinked=["Door Schedule"]))
-    assert kinds(differences) == [INFORMATION, INFORMATION]
-    assert [difference.schedule_name for difference in differences] == ["Deleted", "Door Schedule"]
+    assert kinds(differences) == [INFORMATION]
+    assert [difference.schedule_name for difference in differences] == ["Deleted"]
     assert not any(difference.can_apply for difference in differences)
 
 
@@ -481,7 +486,7 @@ def synced_file(catalog, sent):
 
 
 def test_with_a_last_sync_each_difference_says_which_side_changed_it():
-    from revit_sync import BOTH_CHANGED, REVIT_CHANGED
+    from revit_sync import BOTH_CHANGED, DATABASE_CHANGED, REVIT_CHANGED
 
     catalog = make_catalog()
     sent = sent_from(catalog)
@@ -500,11 +505,9 @@ def test_with_a_last_sync_each_difference_says_which_side_changed_it():
     assert by_kind[(HEADING, "DDM_Airflow")].origin == REVIT_CHANGED
     width = by_kind[(WIDTH, "DDM_Capacity")]
     assert width.origin == BOTH_CHANGED and width.note.startswith("Changed in Revit and in the database")
-    # Only the database hid it: not for review, but counted.
-    assert (HIDDEN, "DDM_Airflow") not in by_kind
-    info = [d for d in differences if d.kind == INFORMATION]
-    assert [d.note for d in info] == [
-        "Changed in the database since the last sync (1): Revit gets it when you save and apply in Revit."]
+    # Only the database hid it: a row of its own, marked as the database's change.
+    assert by_kind[(HIDDEN, "DDM_Airflow")].origin == DATABASE_CHANGED
+    assert not [d for d in differences if d.kind == INFORMATION]
 
 
 def test_sorting_changed_in_revit_can_be_accepted():
@@ -555,7 +558,7 @@ def test_an_older_add_in_or_last_sync_without_sorting_means_not_sorted():
     data = synced_file(catalog, sent)
     catalog.schedules[0].set_sorting([{"parameter": "DDM_Airflow"}])
     differences = schedule_differences(catalog, data)
-    assert [d.kind for d in differences] == [INFORMATION]  # only the database changed it
+    assert [(d.kind, d.origin) for d in differences] == [(SORTING, "database")]  # only the database changed it
 
 
 def test_without_a_last_sync_it_is_a_plain_comparison():
@@ -606,9 +609,93 @@ def test_a_section_header_group_changed_in_revit_is_a_problem():
     sent = sent_from(catalog)
     sent["header_groups"] = []
     applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
-    assert applied == [] and "section" in problems[0]
+    assert applied == [] and "come from a section" in problems[0]
     assert [g["caption"] for g in schedule.header_groups] == ["PERFORMANCE"]
 
+
+
+def _section_catalog():
+    """Two schedules using section Perf (Airflow, Capacity)."""
+    catalog = make_catalog()
+    section = catalog.add_section("Perf", ["DDM_Airflow", "DDM_Capacity"], caption="PERFORMANCE")
+    other = catalog.add_schedule("Other", field_names=["DDM_Airflow", "DDM_Capacity"])
+    catalog.schedules[0].apply_section(section)
+    other.apply_section(section)
+    return catalog, section, catalog.schedules[0], other
+
+
+def test_a_section_caption_changed_in_revit_becomes_the_schedules_own():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["header_groups"] = [{"caption": "AIR SIDE", "parameters": ["DDM_Airflow", "DDM_Capacity"]}]
+    differences = schedule_differences(catalog, file_with(sent))
+    [difference] = [d for d in differences if d.kind == HEADER_GROUPS]
+    assert "own caption" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == [] and applied
+    assert section.caption == "PERFORMANCE"
+    assert [g["caption"] for g in schedule.header_groups] == ["AIR SIDE"]
+    assert [g["caption"] for g in other.header_groups] == ["PERFORMANCE"]
+    assert schedule.section_uses  # still uses the section
+
+
+def test_a_section_order_changed_in_revit_updates_the_section_for_every_schedule():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["columns"] = [column(sent, "DDM_Capacity"), column(sent, "DDM_Airflow")] + [
+        item for item in sent["columns"] if item["parameter"] not in ("DDM_Airflow", "DDM_Capacity")]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ORDER]
+    assert "section 'Perf', used by 2 schedule(s)" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert section.members == ["DDM_Capacity", "DDM_Airflow"]
+    assert [p.name for p in other.params][:2] == ["DDM_Capacity", "DDM_Airflow"]
+    assert [p.name for p in schedule.params][:2] == ["DDM_Capacity", "DDM_Airflow"]
+
+
+def test_a_column_added_in_revit_inside_a_section_goes_after_it():
+    catalog, section, schedule, _other = _section_catalog()
+    sent = sent_from(catalog)
+    sent["columns"].insert(1, {"parameter": "DDM_Extra", "heading": "Extra", "width_feet": 1, "hidden": False})
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_ADDED]
+    assert "inside section 'Perf'" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert [p.name for p in schedule.params][:3] == ["DDM_Airflow", "DDM_Capacity", "DDM_Extra"]
+    assert section.members == ["DDM_Airflow", "DDM_Capacity"]
+
+
+def test_a_section_column_removed_in_revit_is_hidden_since_a_section_comes_whole():
+    catalog, section, schedule, other = _section_catalog()
+    schedule.override_param("DDM_Capacity", header_text="CAP")
+    sent = sent_from(catalog)
+    sent["columns"] = [item for item in sent["columns"] if item["parameter"] != "DDM_Capacity"]
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == COLUMN_REMOVED]
+    assert "hidden in this schedule" in difference.note
+
+    applied, problems = apply_differences(catalog, [difference])
+
+    assert problems == []
+    assert "DDM_Capacity" in [p.name for p in schedule.params] and "DDM_Capacity" in schedule.hidden_field_names
+    assert schedule.header_text_overrides["DDM_Capacity"] == "CAP"
+    assert "DDM_Capacity" not in other.hidden_field_names
+
+
+def test_a_section_header_changed_in_revit_is_the_schedules_own():
+    catalog, section, schedule, other = _section_catalog()
+    sent = sent_from(catalog)
+    column(sent, "DDM_Capacity")["heading"] = "CAP"
+    [difference] = [d for d in schedule_differences(catalog, file_with(sent)) if d.kind == HEADING]
+    assert difference.note.startswith("Section 'Perf': becomes this schedule's own header")
+    apply_differences(catalog, [difference])
+    assert schedule.header_text_overrides.get("DDM_Capacity") == "CAP"
+    assert "DDM_Capacity" not in other.header_text_overrides and not section.own_header_texts
 
 
 def test_a_revit_column_order_that_splits_a_header_group_is_refused():
@@ -640,3 +727,66 @@ def test_a_column_added_in_revit_inside_a_header_group_joins_it():
     assert problems == []
     assert schedule.field_names[:3] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
     assert schedule.header_groups[0]["parameter_names"] == ["DDM_Airflow", "DDM_Extra", "DDM_Capacity"]
+
+
+def test_filters_changed_in_revit_can_be_accepted():
+    from revit_sync import FILTERS
+    catalog = make_catalog()
+    schedule = catalog.schedules[0]
+    sent = sent_from(catalog)
+    sent["filters"], sent["filter_by_sheet"] = [], False
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    sent["filters"] = [{"parameter": "DDM_Airflow", "condition": "GreaterThan", "value": "500", "kind": "number"}]
+    sent["filter_by_sheet"] = True
+    differences = schedule_differences(catalog, file_with(sent))
+    assert [(d.kind, d.database_value, d.revit_value) for d in differences] == [
+        (FILTERS, "No Other Filters", "DDM_Airflow is greater than 500; Filtered by Sheet")]
+    applied, problems = apply_differences(catalog, differences)
+    assert problems == [] and applied
+    assert schedule.filters_dict() == {"filters": sent["filters"], "filter_by_sheet": True}
+    # Revit's spelling of the same number is no difference.
+    sent["filters"][0]["value"] = "500.0"
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+    # A rule on a column the database schedule lacks can't be accepted.
+    sent["filters"] = [{"parameter": "Level", "condition": "Equal", "value": "L1", "kind": "element"}]
+    applied, problems = apply_differences(catalog, schedule_differences(catalog, file_with(sent)))
+    assert applied == [] and len(problems) == 1 and "Level" in problems[0]
+
+
+def test_an_older_add_in_sending_filters_as_words_is_not_compared():
+    catalog = make_catalog()
+    sent = sent_from(catalog)
+    sent["filters"] = ["Level Equal L1"]  # before 2026-12-22, with no filter_by_sheet
+    assert schedule_differences(catalog, file_with(sent)) == []
+
+
+def test_sync_choices_plan_sends_whole_schedules_and_keeps_revit_takes():
+    from revit_sync import BOTH_CHANGED, DATABASE_CHANGED, REVIT_CHANGED, Difference
+    from sync_choices import LEAVE, USE_DDM, USE_REVIT, default_choice, needs_choice, sync_plan, take_revit_choices
+
+    revit = Difference("AHU", HEADING, "DDM_Airflow", "A", "B", schedule_guid="g1", origin=REVIT_CHANGED)
+    database = Difference("AHU", ITEMIZE, database_value="Yes", revit_value="No", schedule_guid="g1",
+                          origin=DATABASE_CHANGED)
+    both = Difference("PUMP", ITEMIZE, schedule_guid="g2", origin=BOTH_CHANGED)
+    never = Difference("FAN", ITEMIZE, schedule_guid="g3")
+    information = Difference("X", INFORMATION, can_apply=False)
+    assert [default_choice(d) for d in (revit, database, both, never, information)] == [
+        USE_REVIT, USE_DDM, LEAVE, LEAVE, LEAVE]
+    assert [needs_choice(d, LEAVE) for d in (revit, database, both, never, information)] == [
+        False, False, True, True, False]
+
+    plan = sync_plan([(revit, USE_REVIT), (database, USE_DDM), (both, LEAVE), (never, USE_DDM)])
+    assert plan.take == [revit]
+    assert plan.send == [("g1", "AHU"), ("g3", "FAN")]
+    plan = sync_plan([(revit, LEAVE), (database, USE_DDM)])
+    assert plan.also_sent == [revit]
+
+    # A schedule whose Revit change couldn't be taken isn't sent, so Revit keeps it.
+    catalog = make_catalog()
+    missing = Difference("Gone", HEADING, "DDM_Airflow", "A", "B", schedule_guid="gone", origin=REVIT_CHANGED)
+    applied, problems, send = take_revit_choices(
+        catalog, sync_plan([(missing, USE_REVIT), (Difference("Gone", ITEMIZE, schedule_guid="gone"), USE_DDM)]))
+    assert applied == [] and send == []
+    assert problems[-1] == "Gone: Revit isn't updated, since a change couldn't be taken from Revit."

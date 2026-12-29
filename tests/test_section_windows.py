@@ -66,10 +66,11 @@ def test_preview_changes_nothing_until_applied_and_only_accepted_schedules_chang
 
 	accept(preview, 'Fan')
 	section = app.catalog.get_section('Electrical')
-	assert columns(app, 'Fan') == ['Tag', 'Volts', 'Hertz'], 'only the columns it already had'
+	assert columns(app, 'Fan') == ['Tag', 'Volts', 'Phase', 'Hertz'], 'a section comes whole'
+	assert 'Phase' in app.catalog.get_schedule('Fan').hidden_field_names, "what it didn't have starts hidden"
 	assert columns(app, 'Pump') == ['Tag', 'Volts']
 	assert app.catalog.schedules_using(section) == [app.catalog.get_schedule('Fan')]
-	assert app.catalog.get_schedule('Fan').section_uses[0]['excluded'] == ['Phase']
+	assert app.catalog.get_schedule('Fan').section_uses[0]['excluded'] == []
 	assert not window.winfo_exists()
 
 
@@ -78,6 +79,7 @@ def test_adding_every_column_when_asked(app):
 	window.only_existing_var.set(False)
 	accept(window.preview(), 'Pump')
 	assert columns(app, 'Pump') == ['Tag'] + ELECTRICAL
+	assert not app.catalog.get_schedule('Pump').hidden_field_names, 'unticked: shown, as the section has them'
 
 
 def test_a_schedule_with_none_of_the_columns_gets_them_all(app):
@@ -217,7 +219,7 @@ def test_schedule_builder_says_which_sections_are_used_and_explains_a_refused_co
 
 	bar = app._build_schedule_edit_buttons(app.root, tank, Table, lambda: None)
 	labels = [child.cget('text') for child in bar.winfo_children() if child.winfo_class() == 'TLabel']
-	assert labels == ['Sections: Electrical']
+	assert labels == ['Sections: 1 (named in the Section row)']
 	picker = bar.add_parameters()
 	picker.search_var.set('Flow')
 	picker.listbox.selection_set(0)
@@ -648,15 +650,148 @@ def test_a_builder_move_inside_a_section_offers_to_reorder_the_section(app, monk
 	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
 	fan.apply_section(section)
 	pump.apply_section(section)
-	monkeypatch.setattr(app, '_ask_section_scope', lambda *args, **kw: 'section')
+	asked = []
+	monkeypatch.setattr(app, '_ask_move_in_section', lambda *args, **kw: asked.append(args) or 'inside')
 	from types import SimpleNamespace
 	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Hertz'], get_selected_family_names=lambda: [])
 	changed = []
 	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
 	bar.move(-1)
-	assert changed == [(['Hertz'],)]
-	assert section.members == ['Volts', 'Hertz', 'Phase']
-	assert columns(app, 'Pump')[-3:] == ['Volts', 'Hertz', 'Phase']
+	assert asked and changed == [(['Hertz'],)]
+	# Fan hides Phase (it didn't have it), so Hertz moves past the next column Fan shows: Volts.
+	assert 'Phase' in fan.hidden_field_names
+	assert section.members == ['Hertz', 'Volts', 'Phase']
+	assert columns(app, 'Pump')[-3:] == ['Hertz', 'Volts', 'Phase']
+
+
+def test_removing_a_section_column_in_the_builder_hides_it_or_takes_it_out_of_the_section(app, monkeypatch):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan, pump = app.catalog.get_schedule('Fan'), app.catalog.get_schedule('Pump')
+	fan.apply_section(section)
+	pump.apply_section(section)
+	monkeypatch.setattr(gui_module.messagebox, 'askyesno', lambda *a, **k: True)
+	from types import SimpleNamespace
+	answers = iter(['hide', 'section'])
+
+	def fake_wait(self, window=None):
+		target = window or self
+		target.choose(next(answers))
+
+	monkeypatch.setattr(tk.Misc, 'wait_window', fake_wait)
+	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Volts'], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	bar.remove_parameters()
+	assert 'Volts' in columns(app, 'Fan') and 'Volts' in fan.hidden_field_names
+	assert 'Volts' not in pump.hidden_field_names
+	bar.remove_parameters()
+	assert 'Volts' not in section.members
+	assert 'Volts' not in columns(app, 'Pump')
+
+
+def test_a_builder_move_takes_the_whole_section_past_the_next_section(app, monkeypatch):
+	electrical = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(electrical)
+	before = columns(app, 'Fan')
+	block = [name for name in before if name in ELECTRICAL]
+	other = before[:before.index(block[0])]
+	assert other, 'the test needs a column left of the section'
+	sizing = app.catalog.add_section('Sizing', [other[-1]])
+	fan.apply_section(sizing)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Sizing', 'Electrical']
+	from types import SimpleNamespace
+	changed = []
+
+	# The whole section selected moves past the whole neighbouring section, without asking.
+	table = SimpleNamespace(get_selected_parameter_names=lambda: list(block), get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
+	bar.move(-1)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Electrical', 'Sizing']
+	assert changed and set(changed[0][0]) == set(block)
+
+	# Part of it, choosing Move Whole Section: the whole section moves back.
+	monkeypatch.setattr(app, '_ask_move_in_section', lambda *args, **kw: 'whole')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: [block[0]], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: changed.append(args))
+	bar.move(1)
+	assert [s.name for s, _names in fan.section_blocks()] == ['Sizing', 'Electrical']
+	assert electrical.members == list(ELECTRICAL)
+
+
+def test_section_bands_show_each_section_over_its_columns(app):
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA')
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(section)
+	popup, table = open_builder_table(app, 'Fan')
+	assert [band['name'] for band in table.section_bands] == ['Electrical']
+	band = table.section_bands[0]
+	assert band['parameter_names'] == [name for name in columns(app, 'Fan') if name in ELECTRICAL]
+	assert 'Caption: ELEC DATA' in band['tooltip']
+	assert table.section_row_height and table.header_top >= table.section_row_height + table.group_row_height
+	table.select_section(band)
+	assert table.get_selected_parameter_names() == band['parameter_names']
+
+
+def test_nested_sections_show_one_row_per_level_in_the_builder_and_the_section_window(app):
+	"""User, 2026-12-28: sections inside sections, shown like the Header Group Level rows."""
+	electrical = app.catalog.add_section('Electrical', ['Volts', 'Phase'], caption='ELEC DATA')
+	motor = app.catalog.add_section('Motor', ['Hertz', {'section': electrical.guid}])
+	fan = app.catalog.get_schedule('Fan')
+	fan.apply_section(motor)
+	popup, table = open_builder_table(app, 'Fan')
+	bands = {band['name']: band for band in table.section_bands}
+	assert (bands['Motor']['level'], bands['Electrical']['level']) == (0, 1)
+	assert bands['Motor']['top'] and not bands['Electrical']['top']
+	assert bands['Electrical']['parameter_names'] == ['Volts', 'Phase']
+	assert table.section_levels == 2 and table.section_row_height == 2 * table.section_lane_height
+	# The header takes the innermost section's tint; a click on the lower row picks the inner section.
+	index = table.parameter_names.index('Volts')
+	assert table.section_of_index(index)[3]['name'] == 'Electrical'
+	assert table.section_of_index(index, 0)[3]['name'] == 'Motor'
+
+	window = app.open_section_window(motor)
+	app.root.update()
+	from ddm_override_table import OverrideTable
+	stack, found = [window], None
+	while stack and found is None:
+		widget = stack.pop()
+		found = widget if isinstance(widget, OverrideTable) else None
+		stack.extend(widget.winfo_children())
+	assert [(band['name'], band['level']) for band in found.section_bands] == [('Motor', 0), ('Electrical', 1)]
+	window.destroy()
+
+
+def test_create_new_in_the_builders_add_parameters_makes_a_parameter_and_adds_it(app, monkeypatch):
+	"""User, 2026-12-28: Create New... in the Schedule Builder's Add Parameters opens Add Parameter."""
+	monkeypatch.setattr(gui_module.messagebox, 'askyesnocancel', lambda *a, **k: True)
+	from types import SimpleNamespace
+	fan = app.catalog.get_schedule('Fan')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: ['Tag'], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	picker = bar.add_parameters()
+	buttons = [w for w in picker.winfo_children()[-1].winfo_children() if w.winfo_class() == 'TButton']
+	assert 'Create New...' in [str(w.cget('text')) for w in buttons]
+	window = picker.create_new()
+	window.name_var.set('Brand_New_Thing')
+	window.save()
+	assert app.catalog.get_param('Brand_New_Thing') is not None
+	assert columns(app, 'Fan')[:2] == ['Tag', 'Brand_New_Thing'], 'added after the selected column'
+
+
+def test_create_new_in_the_builders_add_families_makes_a_family_and_links_it(app):
+	"""User, 2026-12-28: Create New... in the Schedule Builder's Add Families opens Add Family."""
+	from types import SimpleNamespace
+	fan = app.catalog.get_schedule('Fan')
+	table = SimpleNamespace(get_selected_parameter_names=lambda: [], get_selected_family_names=lambda: [])
+	bar = app._build_schedule_edit_buttons(app.root, fan, lambda: table, lambda *args: None)
+	picker = bar.add_families()
+	buttons = [w for w in picker.winfo_children()[-1].winfo_children() if w.winfo_class() == 'TButton']
+	assert 'Create New...' in [str(w.cget('text')) for w in buttons]
+	window = picker.create_new()
+	window.name_var.set('Brand New Fan')
+	fam = window.add()
+	assert fam is not None and app.catalog.get_family('Brand New Fan') is fam
+	assert fam in fan.fams
 
 
 def test_a_builder_ungroup_of_a_section_group_offers_to_change_the_section(app, monkeypatch):
@@ -682,6 +817,31 @@ def all_widgets(root):
 		found.append(widget)
 		stack.extend(widget.winfo_children())
 	return found
+
+
+def test_edit_parameter_instead_renames_by_the_name_builder_and_the_draft_follows(app, monkeypatch):
+	"""User, 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder; the section window's draft
+	takes the new name (it kept the old one before), with its hidden state and header."""
+	section = app.catalog.add_section('Electrical', ELECTRICAL, caption='ELEC DATA', hidden_parameter_names=['Phase'],
+									  header_texts={'Phase': 'PH'})
+	window = app.open_section_window(section)
+	table = window.table()
+	picked = {}
+	monkeypatch.setattr(app, '_pick_names', lambda parent, title, choices, on_pick, *args, **kw: picked.update(
+		other=kw.get('other_buttons')))
+	name_row = next(index for index, row in enumerate(table.rows) if row.get('param_field') == 'name')
+	window.edit_cell(name_row, table.parameter_names.index('Phase'))
+	[(text, edit)] = picked['other']
+	assert text == 'Edit Parameter Instead...'
+	builder = edit()
+	assert builder.title() == 'Parameter Name Builder'
+	builder.name_var.set('Phases')
+	monkeypatch.setattr(app, '_confirm_param_rename', lambda old, new: True)
+	builder.save()
+	app.root.update()
+	assert app.catalog.get_param('Phases') is not None
+	assert window.names == ['Volts', 'Phases', 'Hertz']
+	assert window.hidden == {'Phases'} and window.headers == {'Phases': 'PH'}
 
 
 def test_the_section_window_edits_parameters_swaps_columns_and_renames_groups(app, monkeypatch):

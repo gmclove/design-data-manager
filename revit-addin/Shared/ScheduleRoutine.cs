@@ -29,10 +29,6 @@ namespace DesignDataManager.Schedules
         // The version of the snapshot SendSchedules writes (read by revit_sync.py).
         private const int DdmSyncVersion = 1;
 
-        // The version of the files ExportScheduleWidths writes. 2 added each schedule's sorting,
-        // itemize, families, filters and schedule-name values, and each column's format, for Import
-        // Schedules From Revit; readers of version 1 ignore them.
-        private const int DdmWidthsVersion = 2;
 
         // Which of a database schedule's three Revit schedules this is, in the project's record.
         private const string DdmModelRole = "Model";
@@ -45,11 +41,18 @@ namespace DesignDataManager.Schedules
         // The database's schedules, and the notes on database schedules left out.
         private readonly DdmSchedule[] DdmSchedules;
         private readonly string[] DdmGeneratorNotes;
+        // Which families are linked copies, and the schedules each family is on (user, 2026-12-28): for the
+        // schedule name on elements (DdmUpdateElementScheduleNames). Empty with an older schedules file.
+        private readonly DdmLinkerData DdmLinker;
+        private readonly Dictionary<string, string[]> DdmFamilySchedules;
 
-        public DdmScheduleRoutine(DdmSchedule[] schedules, string[] notes)
+        public DdmScheduleRoutine(DdmSchedule[] schedules, string[] notes, DdmLinkerData? linker = null,
+            Dictionary<string, string[]>? familySchedules = null)
         {
             DdmSchedules = schedules;
             DdmGeneratorNotes = notes;
+            DdmLinker = linker ?? DdmLinkerData.Empty;
+            DdmFamilySchedules = familySchedules ?? new Dictionary<string, string[]>();
         }
 
         /// <summary>
@@ -96,8 +99,11 @@ namespace DesignDataManager.Schedules
             var skipped = new List<string>();
             var problems = new List<string>(DdmGeneratorNotes);
             ElementId detailItems = new ElementId(BuiltInCategory.OST_DetailComponents);
+            List<DdmSchedule> chosen = specs.ToList();
+            // The elements first, so the schedules built next list the right ones.
+            string elementSummary = DdmUpdateElementScheduleNames(doc, tracker, chosen, problems);
 
-            foreach (DdmSchedule spec in specs)
+            foreach (DdmSchedule spec in chosen)
             {
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmModelRole, DdmModelPrefix + spec.Name, ElementId.InvalidElementId, spec, true, overrideExisting, created, updated, renamed, skipped, problems);
                 DdmBuildSchedule(doc, tracker, namePrompt, DdmWorkingRole, spec.Name + DdmWorkingSuffix, detailItems, spec, false, overrideExisting, created, updated, renamed, skipped, problems);
@@ -113,6 +119,10 @@ namespace DesignDataManager.Schedules
             }
 
             string message = $"Created {created.Count} schedule(s), updated {updated.Count}.";
+            if (elementSummary.Length > 0)
+            {
+                message += "\n\n" + elementSummary;
+            }
             if (renamed.Count > 0)
             {
                 message += $"\n\nRenamed {renamed.Count} to the database's name:\n" + DdmShortList(renamed);
@@ -131,6 +141,164 @@ namespace DesignDataManager.Schedules
                 message += "\n\n" + DataLabel;
             }
             return message;
+        }
+
+        /// <summary>
+        /// Keep the schedule name on elements right for <paramref name="specs"/> (user, 2026-12-28), in one
+        /// transaction, before the schedules are built:
+        /// 1. Renames: a schedule whose filter value changed since the last sync takes its elements along; every
+        ///    element with the old value gets the new one.
+        /// 2. Primaries only: a linked Detail Item (a tag-only copy on another diagram) has a database schedule's
+        ///    name cleared, so data schedules list only primaries. 3D model elements keep theirs (the "3D - name"
+        ///    schedules list them), and so does a linked family that is itself on a database schedule.
+        /// 3. New elements: a primary with a blank schedule name gets the schedule of a family on exactly one.
+        /// Returns the summary lines (blank when nothing changed); elements it can't change go to problems.
+        /// </summary>
+        private string DdmUpdateElementScheduleNames(Document doc, DdmTracker tracker, List<DdmSchedule> specs, List<string> problems)
+        {
+            // Old filter value -> new, from the last sync; a value two schedules both left is ambiguous: left alone.
+            var moves = new Dictionary<string, string>(StringComparer.Ordinal);
+            var ambiguous = new HashSet<string>(StringComparer.Ordinal);
+            foreach (DdmSchedule spec in specs)
+            {
+                string old = DdmSyncedFilterValue(tracker.Synced(spec.Guid));
+                if (old.Length == 0 || old == spec.FilterValue || spec.FilterValue.Length == 0)
+                {
+                    continue;
+                }
+                if (moves.ContainsKey(old))
+                {
+                    ambiguous.Add(old);
+                }
+                moves[old] = spec.FilterValue;
+            }
+            foreach (string old in ambiguous)
+            {
+                moves.Remove(old);
+                problems.Add($"Elements named for schedule '{old}' weren't moved: two schedules were called that.");
+            }
+            // The database's schedule names, now and before: only those are cleared from linked copies.
+            var databaseNames = new HashSet<string>(DdmSchedules.Select(spec => spec.FilterValue).Where(name => name.Length > 0),
+                StringComparer.Ordinal);
+            databaseNames.UnionWith(moves.Keys);
+            // Schedules being built, by GUID: a blank is filled only for a family on exactly one of the database's
+            // schedules, and only when that one is among them.
+            var building = new Dictionary<string, string>();
+            foreach (DdmSchedule spec in specs)
+            {
+                building[spec.Guid] = spec.FilterValue;
+            }
+            ElementId detailItems = new ElementId(BuiltInCategory.OST_DetailComponents);
+
+            var sets = new List<(Parameter Parameter, string Value)>();
+            int renamedCount = 0, clearedCount = 0, filledCount = 0, readOnly = 0;
+            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                Parameter? parameter = instance.LookupParameter(DdmFilterParameter);
+                if (parameter == null || parameter.StorageType != StorageType.String)
+                {
+                    continue;
+                }
+                string value = parameter.AsString() ?? "";
+                string family = instance.Symbol?.FamilyName ?? "";
+                bool linked = DdmLinker.Families.TryGetValue(family, out DdmLinkerFamily? info) && !info.IsPrimary;
+                bool detailItem = instance.Category != null && instance.Category.Id == detailItems;
+                // A linked family that is itself on a database schedule (such as the distribution boxes on
+                // utility diagrams) keeps its elements' schedule name: that schedule lists them.
+                bool scheduledItself = DdmFamilySchedules.ContainsKey(family);
+                string? wanted = null;
+                int kind = 0;  // 1 renamed, 2 cleared, 3 filled
+                if (linked && detailItem && !scheduledItself)
+                {
+                    if (value.Length > 0 && databaseNames.Contains(value))
+                    {
+                        wanted = "";
+                        kind = 2;
+                    }
+                }
+                else if (value.Length > 0 && moves.TryGetValue(value, out string? moved))
+                {
+                    wanted = moved;
+                    kind = 1;
+                }
+                else if (value.Length == 0 && !linked && DdmFamilySchedules.TryGetValue(family, out string[]? guids)
+                    && guids.Length == 1 && building.TryGetValue(guids[0], out string? only) && only.Length > 0)
+                {
+                    wanted = only;
+                    kind = 3;
+                }
+                if (wanted == null)
+                {
+                    continue;
+                }
+                if (parameter.IsReadOnly)
+                {
+                    readOnly++;
+                    continue;
+                }
+                sets.Add((parameter, wanted));
+                if (kind == 1)
+                {
+                    renamedCount++;
+                }
+                else if (kind == 2)
+                {
+                    clearedCount++;
+                }
+                else
+                {
+                    filledCount++;
+                }
+            }
+            if (sets.Count > 0)
+            {
+                using var tx = new Transaction(doc, "Schedule names on elements");
+                tx.Start();
+                foreach ((Parameter parameter, string value) in sets)
+                {
+                    parameter.Set(value);
+                }
+                tx.Commit();
+            }
+            if (readOnly > 0)
+            {
+                problems.Add($"{readOnly} element(s) kept their schedule name: the parameter is read-only on them.");
+            }
+            var lines = new List<string>();
+            if (renamedCount > 0)
+            {
+                lines.Add($"Moved {renamedCount} element(s) to their schedule's new name: "
+                    + string.Join(", ", moves.Select(pair => $"'{pair.Key}' to '{pair.Value}'")) + ".");
+            }
+            if (clearedCount > 0)
+            {
+                lines.Add($"Cleared the schedule name on {clearedCount} linked detail item(s), so schedules list primaries only.");
+            }
+            if (filledCount > 0)
+            {
+                lines.Add($"Gave {filledCount} new element(s) their family's schedule.");
+            }
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>The filter value in a last-synced spec (its JSON), or "" when there's none.</summary>
+        private static string DdmSyncedFilterValue(string? synced)
+        {
+            if (string.IsNullOrEmpty(synced))
+            {
+                return "";
+            }
+            try
+            {
+                using JsonDocument json = JsonDocument.Parse(synced);
+                return json.RootElement.TryGetProperty("filter_value", out JsonElement value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString() ?? ""
+                    : "";
+            }
+            catch (JsonException)
+            {
+                return "";
+            }
         }
 
         // --- a save in the Design Data Manager --------------------------------------------
@@ -168,13 +336,30 @@ namespace DesignDataManager.Schedules
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 string? synced = tracker.Synced(spec.Guid);
-                if (synced == null || synced == DdmScheduleData.SpecJson(spec))
+                if (synced == DdmScheduleData.SpecJson(spec))
                 {
                     continue;
                 }
                 ViewSchedule? finished = DdmFindSchedule(doc, tracker, DdmTracker.Key(spec, DdmFinishedRole), spec.Name);
                 if (finished == null)
                 {
+                    continue;
+                }
+                if (synced == null)
+                {
+                    // Built before sync records (an older macro) or by hand under the database's name: no last
+                    // sync to tell which side changed (2026-12-14: these were never listed). Offer the database's.
+                    if (DdmMatches(doc, finished, spec, compareComments: false)
+                        && DdmCommentsMatchAllRoles(doc, tracker, spec)
+                        && DdmOtherRolesMatch(doc, tracker, spec))
+                    {
+                        check.AlreadyInRevit.Add(spec);
+                    }
+                    else
+                    {
+                        check.ToApply.Add(spec);
+                        check.NotYetSynced.Add(spec);
+                    }
                     continue;
                 }
                 DdmSchedule baseline = DdmScheduleData.ParseSpec(synced);
@@ -273,8 +458,93 @@ namespace DesignDataManager.Schedules
                 spec.Sorting.GrandTotalTitle);
             return JsonSerializer.Serialize(DdmScheduleData.SortingJson(wantedSorting))
                 == JsonSerializer.Serialize(DdmScheduleData.SortingJson(DdmReadSorting(doc, definition)))
+                && DdmFilterMatches(doc, definition, schedulable, spec)
+                && DdmFilterRulesMatch(doc, definition, spec, names)
+                && DdmViewTemplateMatches(doc, schedule, spec)
                 && DdmHeaderGroupsMatch(doc, schedule, spec)
                 && (!compareComments || DdmCommentsMatch(schedule, spec));
+        }
+
+        /// <summary>
+        /// Whether the schedule filters on the database's filter value (2026-12-14: a filter-only change used to
+        /// count as already in Revit). A project where the filter parameter can't be scheduled has no filter.
+        /// </summary>
+        private static bool DdmFilterMatches(
+            Document doc, ScheduleDefinition definition, IList<SchedulableField> schedulable, DdmSchedule spec)
+        {
+            string value = DdmFilterValue(doc, definition);
+            if (value.Length > 0)
+            {
+                return value == spec.FilterValue;
+            }
+            return DdmFindField(doc, schedulable, DdmFilterParameter) == null;
+        }
+
+        /// <summary>
+        /// Whether the schedule has the database's other Filter tab rules and Filter by sheet (2026-12-22), leaving
+        /// out rules on columns Revit can't schedule here (the build does too).
+        /// </summary>
+        private static bool DdmFilterRulesMatch(Document doc, ScheduleDefinition definition, DdmSchedule spec, HashSet<string> names)
+        {
+            if (DdmIsFilteredBySheet(definition) != spec.FilterBySheet)
+            {
+                return false;
+            }
+            List<string> wanted = spec.Filters.Where(rule => names.Contains(rule.Parameter)).Select(DdmFilterKey).ToList();
+            List<string> current = DdmReadFilters(doc, definition).Select(DdmFilterKey).ToList();
+            return wanted.SequenceEqual(current);
+        }
+
+        /// <summary>A rule as compared: Yes/No as 1/0 and numbers as numbers, as revit_sync's normalized_filters does.</summary>
+        private static string DdmFilterKey(DdmFilter rule)
+        {
+            string value = DdmFilterValueless(rule.Condition) ? "" : rule.Value.Trim();
+            if (string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                value = "1";
+            }
+            else if (string.Equals(value, "no", StringComparison.OrdinalIgnoreCase))
+            {
+                value = "0";
+            }
+            else if (double.TryParse(value, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double number))
+            {
+                value = number.ToString("G9", System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return rule.Parameter + "\u001f" + rule.Condition + "\u001f" + value;
+        }
+
+        private static bool DdmFilterValueless(string condition) =>
+            condition == "HasValue" || condition == "HasNoValue" || condition == "HasParameter";
+
+        private static bool DdmIsFilteredBySheet(ScheduleDefinition definition)
+        {
+            try
+            {
+                return definition.IsFilteredBySheet;
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether the schedule has the database's view template (2026-12-14). One the project doesn't have can't
+        /// be applied, so then no template matches.
+        /// </summary>
+        private static bool DdmViewTemplateMatches(Document doc, ViewSchedule schedule, DdmSchedule spec)
+        {
+            string current = DdmViewTemplateName(doc, schedule);
+            if (current == spec.ViewTemplate)
+            {
+                return true;
+            }
+            bool available = spec.ViewTemplate.Length > 0 && new FilteredElementCollector(doc)
+                .OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Any(view => view.IsTemplate && view.Name == spec.ViewTemplate);
+            return !available && current.Length == 0;
         }
 
         /// <summary>
@@ -577,13 +847,87 @@ namespace DesignDataManager.Schedules
                 : field.GetSchedulableField().GetName(doc);
         }
 
+        /// <summary>What to send to the Design Data Manager (Sync with DDM, or before opening it).</summary>
+        public enum DdmSendChoice
+        {
+            Cancel,
+            Nothing,
+            DatabaseSchedules,
+            AllSchedules,
+        }
+
+        /// <summary>
+        /// Sync with DDM: ask whether to send the database's schedules only, or the project's other schedules too,
+        /// then send. The other schedules are slow (user, 2026-12-22: 140 took 25 minutes in a big cloud model,
+        /// while 52 database schedules took a minute), so they're only sent on request. Returns whether it sent.
+        /// </summary>
+        public bool AskAndSendSchedules(Document? doc, string syncPath, bool review = false)
+        {
+            if (doc == null)
+            {
+                TaskDialog.Show(DdmTitle, "No active Revit document is open.");
+                return false;
+            }
+            DdmSendChoice choice = AskWhatToSend(doc, beforeOpening: false);
+            if (choice != DdmSendChoice.DatabaseSchedules && choice != DdmSendChoice.AllSchedules)
+            {
+                return false;
+            }
+            return SendSchedules(doc, syncPath, review: review, includeOthers: choice == DdmSendChoice.AllSchedules);
+        }
+
+        /// <summary>
+        /// Ask what to send. <paramref name="beforeOpening"/> (the Design Data Manager button, user 2026-12-22)
+        /// also offers opening it without sending, the default.
+        /// </summary>
+        public DdmSendChoice AskWhatToSend(Document doc, bool beforeOpening)
+        {
+            int others = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Count(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule);
+            var dialog = new TaskDialog(beforeOpening ? "Design Data Manager" : "Sync with DDM")
+            {
+                MainInstruction = beforeOpening
+                    ? "Sync this project's schedules before opening the Design Data Manager?"
+                    : "Sync this project's schedules with the Design Data Manager",
+                MainContent = "Revit sends its schedules, then Sync with Revit shows every change both ways to choose from. "
+                    + "Revit can't be used while it sends.",
+                CommonButtons = TaskDialogCommonButtons.Cancel,
+            };
+            if (beforeOpening)
+            {
+                dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Open without syncing",
+                    "Opens it straight away. Sync with Revit shows the last sync.");
+                dialog.DefaultButton = TaskDialogResult.CommandLink3;
+            }
+            string then = beforeOpening ? ", then open" : "";
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Database schedules" + then,
+                $"The database's {DdmSchedules.Length} schedules as they are here, for Changes in Sync with Revit. "
+                + "Usually a minute or two.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Database schedules and the project's other schedules" + then,
+                $"Also every other schedule in the project (about {others} in all), for New Schedules and Column Widths. "
+                + "Slower: a few minutes in a big model. The file lists the slowest schedules.");
+            switch (dialog.Show())
+            {
+                case TaskDialogResult.CommandLink1:
+                    return DdmSendChoice.DatabaseSchedules;
+                case TaskDialogResult.CommandLink2:
+                    return DdmSendChoice.AllSchedules;
+                case TaskDialogResult.CommandLink3:
+                    return DdmSendChoice.Nothing;
+                default:
+                    return DdmSendChoice.Cancel;
+            }
+        }
+
         /// <summary>
         /// Write what this project's database schedules look like to <paramref name="syncPath"/>, so the
         /// Design Data Manager can show what changed in Revit. Changes nothing in Revit. With
-        /// <paramref name="quiet"/>, it reports only problems (the add-in sends before opening the app).
-        /// Returns whether the file was written.
+        /// <paramref name="quiet"/>, it reports only problems. With <paramref name="includeOthers"/>, the
+        /// project's other schedules are described too (slow); otherwise the last ones sent for this project are
+        /// kept. Returns whether the file was written.
         /// </summary>
-        public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false)
+        public bool SendSchedules(Document? doc, string syncPath, bool quiet = false, bool review = false,
+            bool includeOthers = false)
         {
             if (doc == null)
             {
@@ -612,6 +956,16 @@ namespace DesignDataManager.Schedules
             var found = new List<object>();
             var foundIds = new HashSet<ElementId>();
             var missing = new List<string>();
+            // Revit reads schedule table cells (the header groups) only in an open transaction;
+            // nothing is changed, and it's rolled back.
+            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
+            reading?.Start();
+            // How long each step took, in the file, to find what's slow in a big project (2026-12-21).
+            var timing = new Dictionary<string, long>();
+            // Each schedule's time, to find the slow ones (2026-12-22).
+            var perSchedule = new List<(string Name, string Kind, long Ms)>();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var each = new System.Diagnostics.Stopwatch();
             foreach (DdmSchedule spec in DdmSchedules)
             {
                 foreach (var (role, name) in DdmRoles(spec))
@@ -624,14 +978,56 @@ namespace DesignDataManager.Schedules
                         continue;
                     }
                     foundIds.Add(schedule.Id);
+                    each.Restart();
                     found.Add(DdmDescribeSchedule(doc, schedule, spec, role));
+                    perSchedule.Add((schedule.Name, "database", each.ElapsedMilliseconds));
                 }
             }
-            List<string> unlinked = projectSchedules
-                .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule && !foundIds.Contains(view.Id))
-                .Select(view => view.Name)
-                .OrderBy(name => name)
-                .ToList();
+            timing["database_schedules_ms"] = clock.ElapsedMilliseconds;
+            clock.Restart();
+            string projectFile = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            string projectFolder = Path.Combine(Path.GetDirectoryName(syncPath) ?? "", "revit-sync");
+            string projectPath = Path.Combine(projectFolder, projectFile + ".json");
+            // The project's other schedules in full (user, 2026-12-21), to import as database schedules and to
+            // learn typical column widths. Only on request (2026-12-22: about 10 s each in a big model, before their
+            // rows stopped being read); otherwise
+            // the ones this project last sent are kept, so New Schedules and Column Widths don't lose them.
+            object otherSchedules;
+            int otherCount;
+            string? othersSentAt;
+            if (includeOthers)
+            {
+                var described = new List<object>();
+                foreach (ViewSchedule view in projectSchedules
+                    .Where(other => !other.IsTemplate && !other.IsTitleblockRevisionSchedule && !other.IsInternalKeynoteSchedule && !foundIds.Contains(other.Id))
+                    .OrderBy(other => other.Name))
+                {
+                    each.Restart();
+                    object? schedule = DdmDescribeOther(doc, view);
+                    perSchedule.Add((view.Name, "other", each.ElapsedMilliseconds));
+                    if (schedule != null)
+                    {
+                        described.Add(schedule);
+                    }
+                }
+                timing["other_schedules_ms"] = clock.ElapsedMilliseconds;
+                clock.Restart();
+                otherSchedules = described;
+                otherCount = described.Count;
+                othersSentAt = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            }
+            else
+            {
+                (System.Text.Json.Nodes.JsonArray kept, othersSentAt) = DdmKeptOtherSchedules(projectPath);
+                otherSchedules = kept;
+                otherCount = kept.Count;
+            }
+            List<object> scheduleNameValues = DdmScheduleNameValues(doc, new DdmElementIndex(doc));
+            timing["schedule_name_values_ms"] = clock.ElapsedMilliseconds;
+            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
+            {
+                reading.RollBack();
+            }
 
             try
             {
@@ -643,17 +1039,26 @@ namespace DesignDataManager.Schedules
                     sent_by = Environment.UserName,
                     review,
                     schedules = found,
-                    unlinked,
+                    other_schedules = otherSchedules,
+                    // When the other schedules were described (null: never sent from this project).
+                    other_schedules_sent_at = othersSentAt,
                     // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
-                    schedule_name_values = DdmScheduleNameValues(doc),
+                    schedule_name_values = scheduleNameValues,
+                    other_schedule_count = otherCount,
+                    timing,
+                    // The 25 slowest schedules, slowest first.
+                    slowest_schedules = perSchedule.OrderByDescending(item => item.Ms).Take(25)
+                        .Select(item => new { name = item.Name, kind = item.Kind, ms = item.Ms }).ToList(),
                     // What was last synced, per schedule GUID, for a three-way comparison.
                     synced = tracker.AllSynced().ToDictionary(
                         pair => pair.Key, pair => System.Text.Json.Nodes.JsonNode.Parse(pair.Value)),
                 }, new JsonSerializerOptions { WriteIndented = true });
-                // Through a temporary file, so the app never reads a half-written one.
-                string temporary = syncPath + ".tmp";
-                File.WriteAllText(temporary, json);
-                File.Move(temporary, syncPath, true);
+                // Through a temporary file, so the app never reads a half-written one. The latest send is what
+                // the review opens on; each project also keeps its own copy, in the revit-sync folder next to
+                // it, so the app can learn from every project's schedules.
+                DdmWriteThrough(syncPath, json);
+                Directory.CreateDirectory(projectFolder);
+                DdmWriteThrough(projectPath, json);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -663,7 +1068,11 @@ namespace DesignDataManager.Schedules
 
             if (!quiet)
             {
-                string message = $"Sent {found.Count} schedule(s) to:\n{syncPath}\n\nIn the Design Data Manager, click Review Revit Changes.";
+                long seconds = timing.Values.Sum() / 1000;
+                string message = includeOthers
+                    ? $"Sent {found.Count} database schedule(s) and {otherCount} of the project's own schedule(s) in {seconds} s to:\n{syncPath}"
+                    : $"Sent {found.Count} database schedule(s) in {seconds} s to:\n{syncPath}";
+                message += "\n\nIn the Design Data Manager, click Sync with Revit.";
                 if (missing.Count > 0)
                 {
                     message += $"\n\nNot in this project ({missing.Count}):\n" + DdmShortList(missing);
@@ -672,6 +1081,84 @@ namespace DesignDataManager.Schedules
             }
             return true;
         }
+
+        /// <summary>The other schedules this project last sent, and when; none if it never sent them.</summary>
+        private static (System.Text.Json.Nodes.JsonArray Schedules, string? SentAt) DdmKeptOtherSchedules(string projectPath)
+        {
+            try
+            {
+                if (File.Exists(projectPath)
+                    && System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(projectPath)) is System.Text.Json.Nodes.JsonObject last
+                    && last["other_schedules"] is System.Text.Json.Nodes.JsonArray schedules
+                    && schedules.Count > 0)
+                {
+                    string? sentAt = last["other_schedules_sent_at"]?.GetValue<string>() ?? last["sent_at"]?.GetValue<string>();
+                    last.Remove("other_schedules");  // detached, so it can go in the new file
+                    return (schedules, sentAt);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
+                || ex is InvalidOperationException || ex is FormatException)
+            {
+                // Unreadable: start again without them.
+            }
+            return (new System.Text.Json.Nodes.JsonArray(), null);
+        }
+
+        private static void DdmWriteThrough(string path, string text)
+        {
+            string temporary = path + ".tmp";
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, path, true);
+        }
+
+        /// <summary>
+        /// One of the project's own schedules (not built from the database), for import and typical widths: its
+        /// category, families, filters, columns, sorting and header groups. Null when it has no parameter columns.
+        /// Reading header groups needs an open transaction.
+        /// </summary>
+        private static object? DdmDescribeOther(Document doc, ViewSchedule view)
+        {
+            List<object> columns = DdmDescribeWidths(doc, view.Definition);
+            if (columns.Count == 0)
+            {
+                return null;
+            }
+            // 2026-12-22: the elements it lists (their families and schedule-name values) aren't read any more;
+            // that made Revit work out every row, about 10 s a schedule in a big model. Its filters say instead
+            // which elements it lists.
+            return new
+            {
+                name = view.Name,
+                category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
+                itemize = view.Definition.IsItemized,
+                sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
+                filters = DdmScheduleData.FiltersJson(DdmReadFilters(doc, view.Definition)),
+                filter_by_sheet = DdmIsFilteredBySheet(view.Definition),
+                filter_value = DdmFilterValue(doc, view.Definition),
+                view_template = DdmViewTemplateName(doc, view),
+                columns,
+                header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
+            };
+        }
+
+        /// <summary>The value of an "IPS_GROUP_Schedule_Name equals X" filter, or "" when there's none.</summary>
+        private static string DdmFilterValue(Document doc, ScheduleDefinition definition)
+        {
+            for (int index = 0; index < definition.GetFilterCount(); index++)
+            {
+                ScheduleFilter filter = definition.GetFilter(index);
+                if (filter.FilterType == ScheduleFilterType.Equal && filter.IsStringValue
+                    && DdmFieldName(doc, definition.GetField(filter.FieldId)) == DdmFilterParameter)
+                {
+                    return filter.GetStringValue();
+                }
+            }
+            return "";
+        }
+
+        private static string DdmViewTemplateName(Document doc, ViewSchedule view) =>
+            view.ViewTemplateId == ElementId.InvalidElementId ? "" : doc.GetElement(view.ViewTemplateId)?.Name ?? "";
 
         private static object DdmDescribeSchedule(Document doc, ViewSchedule schedule, DdmSchedule spec, string role)
         {
@@ -721,6 +1208,11 @@ namespace DesignDataManager.Schedules
                 comments_error = comments.Error,
                 unavailable,
                 header_groups = DdmReadHeaderGroups(schedule, field => DdmFieldName(doc, field)),
+                // Read back so the review sees them changed in Revit (2026-12-21: export gaps).
+                filters = DdmScheduleData.FiltersJson(DdmReadFilters(doc, definition)),
+                filter_by_sheet = DdmIsFilteredBySheet(definition),
+                filter_value = DdmFilterValue(doc, definition),
+                view_template = DdmViewTemplateName(doc, schedule),
             };
         }
 
@@ -758,106 +1250,6 @@ namespace DesignDataManager.Schedules
                 schedulesByName.TryGetValue(name, out named);
             }
             return named != null && !tracker.IsAnothersSchedule(named, key) ? named : null;
-        }
-
-        /// <summary>
-        /// Write the column widths of this project's schedules to a file, so the Design Data
-        /// Manager can find each parameter's typical width. Changes nothing in Revit. Schedules this
-        /// macro builds from the database are left out: they only repeat the database's widths.
-        /// </summary>
-        public void ExportScheduleWidths(Document? doc, string widthsFolder)
-        {
-            if (doc == null)
-            {
-                TaskDialog.Show(DdmTitle, "No active Revit document is open.");
-                return;
-            }
-            if (widthsFolder.Length == 0)
-            {
-                TaskDialog.Show(DdmTitle, "This macro doesn't know where the database is. Save the database in the Design Data Manager and build the macro again.");
-                return;
-            }
-
-            var tracker = new DdmTracker(doc, DdmSchedules);
-            HashSet<string> recorded = tracker.RecordedIds();
-            var databaseNames = new HashSet<string>(DdmSchedules.SelectMany(
-                spec => DdmRoles(spec).Select(role => role.Name)));
-            var schedules = new List<object>();
-            int skipped = 0;
-            int columnCount = 0;
-            IEnumerable<ViewSchedule> views = new FilteredElementCollector(doc)
-                .OfClass(typeof(ViewSchedule))
-                .Cast<ViewSchedule>()
-                .Where(view => !view.IsTemplate && !view.IsTitleblockRevisionSchedule && !view.IsInternalKeynoteSchedule)
-                .OrderBy(view => view.Name);
-            // Revit reads schedule table cells (the header groups) only in an open transaction;
-            // nothing is changed, and it's rolled back.
-            using var reading = doc.IsModifiable ? null : new Transaction(doc, "Read schedules");
-            reading?.Start();
-            foreach (ViewSchedule view in views)
-            {
-                if (recorded.Contains(view.UniqueId) || databaseNames.Contains(view.Name))
-                {
-                    skipped++;
-                    continue;
-                }
-                List<object> columns = DdmDescribeWidths(doc, view.Definition);
-                if (columns.Count == 0)
-                {
-                    continue;
-                }
-                columnCount += columns.Count;
-                var elements = DdmScheduledElements(doc, view);
-                schedules.Add(new
-                {
-                    name = view.Name,
-                    category = Category.GetCategory(doc, view.Definition.CategoryId)?.Name ?? "Multi-Category",
-                    itemize = view.Definition.IsItemized,
-                    sorting = DdmScheduleData.SortingJson(DdmReadSorting(doc, view.Definition)),
-                    families = elements.Families,
-                    schedule_name_values = elements.ScheduleNames,
-                    filters = DdmDescribeFilters(doc, view.Definition),
-                    columns,
-                    header_groups = DdmReadHeaderGroups(view, field => field.GetName()),
-                });
-            }
-
-            if (reading != null && reading.GetStatus() == TransactionStatus.Started)
-            {
-                reading.RollBack();
-            }
-
-            string fileName = string.Concat(doc.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            string target = Path.Combine(widthsFolder, fileName + ".widths.json");
-            try
-            {
-                Directory.CreateDirectory(widthsFolder);
-                string json = JsonSerializer.Serialize(new
-                {
-                    version = DdmWidthsVersion,
-                    project = doc.Title,
-                    exported_at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"),
-                    skipped_database_schedules = skipped,
-                    schedules,
-                    // Which IPS_GROUP_Schedule_Name values the project's elements carry, per family.
-                    schedule_name_values = DdmScheduleNameValues(doc),
-                }, new JsonSerializerOptions { WriteIndented = true });
-                // Through a temporary file, so the app never reads a half-written one.
-                string temporary = target + ".tmp";
-                File.WriteAllText(temporary, json);
-                File.Move(temporary, target, true);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                TaskDialog.Show(DdmTitle, $"Couldn't write {target}:\n{ex.Message}");
-                return;
-            }
-
-            TaskDialog.Show(DdmTitle,
-                $"Exported the column widths of {schedules.Count} schedule(s), {columnCount} columns, to:\n{target}"
-                + $"\n\nLeft out {skipped} schedule(s) the Design Data Manager builds."
-                + "\n\nIn the Design Data Manager, click Column Widths From Revit on the Parameters tab, or "
-                + "Import From Revit on the Schedules tab to make database schedules of these.");
         }
 
         /// <summary>A schedule's parameter columns: name, shared parameter GUID, heading, width, hidden, format.</summary>
@@ -915,43 +1307,75 @@ namespace DesignDataManager.Schedules
         }
 
         /// <summary>
-        /// The family names of the elements a schedule lists, and their values of the schedule
-        /// filter parameter, each sorted and without repeats.
+        /// Each element's family and IPS_GROUP_Schedule_Name value, worked out once per send however many
+        /// schedules list it (2026-12-21: sending looked them up again for every schedule, which was slow). The
+        /// value is read by the shared parameter's GUID when the project has it, else by name; on the element,
+        /// else on its type.
         /// </summary>
-        private static (List<string> Families, List<string> ScheduleNames) DdmScheduledElements(Document doc, ViewSchedule view)
+        private sealed class DdmElementIndex
         {
-            var families = new SortedSet<string>(StringComparer.Ordinal);
-            var scheduleNames = new SortedSet<string>(StringComparer.Ordinal);
-            IEnumerable<Element> elements;
-            try
+            private readonly Document _doc;
+            private readonly Guid? _guid;
+            private readonly Dictionary<ElementId, (string Family, string Value, bool Has)> _elements =
+                new Dictionary<ElementId, (string, string, bool)>();
+            private readonly Dictionary<ElementId, (string Family, string Value, bool Has)> _types =
+                new Dictionary<ElementId, (string, string, bool)>();
+
+            public DdmElementIndex(Document doc)
             {
-                elements = new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().ToElements();
+                _doc = doc;
+                _guid = new FilteredElementCollector(doc).OfClass(typeof(SharedParameterElement))
+                    .Cast<SharedParameterElement>()
+                    .Where(element => element.Name == DdmFilterParameter)
+                    .Select(element => (Guid?)element.GuidValue)
+                    .FirstOrDefault();
             }
-            catch (Autodesk.Revit.Exceptions.ArgumentException)
+
+            private Parameter? FilterParameterOf(Element element) =>
+                _guid != null ? element.get_Parameter(_guid.Value) : element.LookupParameter(DdmFilterParameter);
+
+            private (string Family, string Value, bool Has) Type(ElementId typeId)
             {
-                // Some schedules (sheet lists, key schedules) can't list their elements this way.
-                return (new List<string>(), new List<string>());
+                if (typeId == ElementId.InvalidElementId)
+                {
+                    return ("", "", false);
+                }
+                if (!_types.TryGetValue(typeId, out var known))
+                {
+                    if (_doc.GetElement(typeId) is ElementType type)
+                    {
+                        Parameter? parameter = FilterParameterOf(type);
+                        known = (type.FamilyName ?? "", parameter?.AsString() ?? "", parameter != null);
+                    }
+                    else
+                    {
+                        known = ("", "", false);
+                    }
+                    _types[typeId] = known;
+                }
+                return known;
             }
-            foreach (Element element in elements)
+
+            /// <summary>The element's family, its schedule-name value, and whether it has that parameter at all.</summary>
+            public (string Family, string Value, bool Has) Get(ElementId id)
             {
-                string? family = element is FamilyInstance instance
-                    ? instance.Symbol?.FamilyName
-                    : (doc.GetElement(element.GetTypeId()) as ElementType)?.FamilyName;
-                if (!string.IsNullOrEmpty(family))
+                if (_elements.TryGetValue(id, out var known))
                 {
-                    families.Add(family!);
+                    return known;
                 }
-                string? value = element.LookupParameter(DdmFilterParameter)?.AsString();
-                if (string.IsNullOrEmpty(value) && doc.GetElement(element.GetTypeId()) is ElementType type)
+                Element? element = _doc.GetElement(id);
+                if (element == null)
                 {
-                    value = type.LookupParameter(DdmFilterParameter)?.AsString();
+                    return ("", "", false);
                 }
-                if (!string.IsNullOrEmpty(value))
-                {
-                    scheduleNames.Add(value!);
-                }
+                var type = Type(element.GetTypeId());
+                string family = element is FamilyInstance instance ? instance.Symbol?.FamilyName ?? type.Family : type.Family;
+                Parameter? parameter = FilterParameterOf(element);
+                string value = parameter?.AsString() ?? "";
+                known = (family, value.Length > 0 ? value : type.Value, parameter != null || type.Has);
+                _elements[id] = known;
+                return known;
             }
-            return (families.ToList(), scheduleNames.ToList());
         }
 
         /// <summary>
@@ -959,23 +1383,19 @@ namespace DesignDataManager.Schedules
         /// instance, else its type), with how many elements of each family have it, so the Design
         /// Data Manager can tell which schedule each family's elements are set up for:
         /// <c>[{"value", "family", "count"}]</c>, by value then family. Blank values are counted as "".
+        /// Only instances that have the parameter count.
         /// </summary>
-        private static List<object> DdmScheduleNameValues(Document doc)
+        private static List<object> DdmScheduleNameValues(Document doc, DdmElementIndex index)
         {
             var counts = new SortedDictionary<(string Value, string Family), int>();
-            foreach (FamilyInstance instance in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            foreach (ElementId id in new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).ToElementIds())
             {
-                Parameter? parameter = instance.LookupParameter(DdmFilterParameter) ?? instance.Symbol?.LookupParameter(DdmFilterParameter);
-                if (parameter == null)
+                (string family, string value, bool has) = index.Get(id);
+                if (!has)
                 {
                     continue;
                 }
-                string value = parameter.AsString() ?? "";
-                if (value.Length == 0 && instance.Symbol?.LookupParameter(DdmFilterParameter)?.AsString() is string typeValue)
-                {
-                    value = typeValue;
-                }
-                var key = (value, instance.Symbol?.FamilyName ?? "");
+                var key = (value, family);
                 counts[key] = counts.TryGetValue(key, out int count) ? count + 1 : 1;
             }
             return counts.Select(pair => (object)new { value = pair.Key.Value, family = pair.Key.Family, count = pair.Value }).ToList();
@@ -1065,34 +1485,210 @@ namespace DesignDataManager.Schedules
                 .Select(group => (group.Caption, group.Parameters)).ToList();
         }
 
-        /// <summary>A schedule's filters in words ("Level equals L1"), for the person importing it.</summary>
-        private static List<string> DdmDescribeFilters(Document doc, ScheduleDefinition definition)
+        /// <summary>
+        /// The schedule's Filter tab rules but the filter value's own (the first "IPS_GROUP_Schedule_Name equals X";
+        /// <see cref="DdmFilterValue"/>), in order (user, 2026-12-22). Numbers are in the project's units, Yes/No as
+        /// Yes or No, and elements (a level, a phase) by name.
+        /// </summary>
+        private static List<DdmFilter> DdmReadFilters(Document doc, ScheduleDefinition definition)
         {
-            var filters = new List<string>();
+            var rules = new List<DdmFilter>();
+            bool skippedOwn = false;
             for (int index = 0; index < definition.GetFilterCount(); index++)
             {
                 ScheduleFilter filter = definition.GetFilter(index);
                 ScheduleField field = definition.GetField(filter.FieldId);
-                string value = "";
+                string parameter = DdmFieldName(doc, field);
+                if (!skippedOwn && filter.FilterType == ScheduleFilterType.Equal && filter.IsStringValue
+                    && parameter == DdmFilterParameter)
+                {
+                    skippedOwn = true;
+                    continue;
+                }
+                string condition = filter.FilterType.ToString();
+                var invariant = System.Globalization.CultureInfo.InvariantCulture;
                 if (filter.IsStringValue)
                 {
-                    value = filter.GetStringValue();
+                    rules.Add(new DdmFilter(parameter, condition, filter.GetStringValue(), "text"));
                 }
                 else if (filter.IsIntegerValue)
                 {
-                    value = filter.GetIntegerValue().ToString();
+                    int value = filter.GetIntegerValue();
+                    string text = DdmFieldSpec(field)?.Equals(SpecTypeId.Boolean.YesNo) == true
+                        ? (value != 0 ? "Yes" : "No") : value.ToString(invariant);
+                    rules.Add(new DdmFilter(parameter, condition, text, "integer"));
                 }
                 else if (filter.IsDoubleValue)
                 {
-                    value = filter.GetDoubleValue().ToString("G");
+                    double value = filter.GetDoubleValue();
+                    ForgeTypeId? spec = DdmFieldSpec(field);
+                    if (spec != null && UnitUtils.IsMeasurableSpec(spec))
+                    {
+                        value = UnitUtils.ConvertFromInternalUnits(value, doc.GetUnits().GetFormatOptions(spec).GetUnitTypeId());
+                    }
+                    rules.Add(new DdmFilter(parameter, condition, value.ToString("0.##########", invariant), "number"));
                 }
                 else if (filter.IsElementIdValue)
                 {
-                    value = doc.GetElement(filter.GetElementIdValue())?.Name ?? filter.GetElementIdValue().ToString();
+                    ElementId id = filter.GetElementIdValue();
+                    rules.Add(new DdmFilter(parameter, condition, doc.GetElement(id)?.Name ?? "", "element"));
                 }
-                filters.Add($"{field.GetName()} {filter.FilterType} {value}".TrimEnd());
+                else
+                {
+                    // Has a value, has no value: nothing to compare with.
+                    rules.Add(new DdmFilter(parameter, condition, ""));
+                }
             }
-            return filters;
+            return rules;
+        }
+
+        /// <summary>The column's data type, or null when Revit can't say (some built-in fields).</summary>
+        private static ForgeTypeId? DdmFieldSpec(ScheduleField field)
+        {
+            try
+            {
+                ForgeTypeId spec = field.GetSpecTypeId();
+                return spec == null || spec.Empty() ? null : spec;
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Adds the spec's Filter tab rules after the filter value's own, and sets Filter by sheet (user,
+        /// 2026-12-22). A rule on a column Revit didn't get, or with a value Revit won't take, is skipped and listed.
+        /// </summary>
+        private static void DdmApplyFilters(Document doc, ScheduleDefinition definition, DdmSchedule spec,
+            Dictionary<string, ScheduleFieldId> fieldIds, string viewName, List<string> problems)
+        {
+            foreach (DdmFilter rule in spec.Filters)
+            {
+                string described = $"{rule.Parameter} {rule.Condition} {rule.Value}".TrimEnd();
+                if (!fieldIds.TryGetValue(rule.Parameter, out ScheduleFieldId? fieldId))
+                {
+                    problems.Add($"{viewName}: filter '{described}' skipped: '{rule.Parameter}' isn't a column here.");
+                    continue;
+                }
+                if (!Enum.TryParse(rule.Condition, out ScheduleFilterType type))
+                {
+                    problems.Add($"{viewName}: filter '{described}' skipped: this Revit has no condition '{rule.Condition}'.");
+                    continue;
+                }
+                bool added = false;
+                string reason = "Revit won't take that value for this column";
+                foreach (ScheduleFilter filter in DdmFilterCandidates(doc, definition.GetField(fieldId), fieldId, type, rule))
+                {
+                    try
+                    {
+                        definition.AddFilter(filter);
+                        added = true;
+                        break;
+                    }
+                    catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.ArgumentException
+                        || ex is Autodesk.Revit.Exceptions.InvalidOperationException)
+                    {
+                        reason = ex.Message;
+                    }
+                }
+                if (!added)
+                {
+                    problems.Add($"{viewName}: filter '{described}' skipped: {reason}");
+                }
+            }
+            try
+            {
+                if (definition.IsFilteredBySheet != spec.FilterBySheet)
+                {
+                    definition.IsFilteredBySheet = spec.FilterBySheet;
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException ex)
+            {
+                if (spec.FilterBySheet)
+                {
+                    problems.Add($"{viewName}: Filter by sheet not set. {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// The ways to give Revit a rule's value, best first: its recorded kind, else the column's data type, else
+        /// as text and then as an element named that. Numbers are in the project's units.
+        /// </summary>
+        private static IEnumerable<ScheduleFilter> DdmFilterCandidates(
+            Document doc, ScheduleField field, ScheduleFieldId fieldId, ScheduleFilterType type, DdmFilter rule)
+        {
+            if (DdmFilterValueless(rule.Condition))
+            {
+                yield return new ScheduleFilter(fieldId, type);
+                yield break;
+            }
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            ForgeTypeId? spec = DdmFieldSpec(field);
+            string kind = rule.Kind;
+            if (kind.Length == 0 && spec != null)
+            {
+                if (spec.Equals(SpecTypeId.Boolean.YesNo) || spec.Equals(SpecTypeId.Int.Integer))
+                {
+                    kind = "integer";
+                }
+                else if (UnitUtils.IsMeasurableSpec(spec))
+                {
+                    kind = "number";
+                }
+            }
+            string value = rule.Value.Trim();
+            if (kind == "integer")
+            {
+                int? number = string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase) ? 1
+                    : string.Equals(value, "no", StringComparison.OrdinalIgnoreCase) ? 0
+                    : int.TryParse(value, System.Globalization.NumberStyles.Integer, invariant, out int parsed) ? parsed : (int?)null;
+                if (number != null)
+                {
+                    yield return new ScheduleFilter(fieldId, type, number.Value);
+                }
+            }
+            else if (kind == "number")
+            {
+                if (double.TryParse(value, System.Globalization.NumberStyles.Float, invariant, out double number))
+                {
+                    if (spec != null && UnitUtils.IsMeasurableSpec(spec))
+                    {
+                        number = UnitUtils.ConvertToInternalUnits(number, doc.GetUnits().GetFormatOptions(spec).GetUnitTypeId());
+                    }
+                    yield return new ScheduleFilter(fieldId, type, number);
+                }
+            }
+            if (kind != "element")
+            {
+                yield return new ScheduleFilter(fieldId, type, rule.Value);
+            }
+            ElementId? element = DdmElementNamed(doc, rule.Value);
+            if (element != null)
+            {
+                yield return new ScheduleFilter(fieldId, type, element);
+            }
+        }
+
+        /// <summary>An element a filter can name (a level, a phase, a global parameter, else anything), or null.</summary>
+        private static ElementId? DdmElementNamed(Document doc, string name)
+        {
+            if (name.Length == 0)
+            {
+                return null;
+            }
+            foreach (System.Type kind in new[] { typeof(Level), typeof(Phase), typeof(GlobalParameter) })
+            {
+                Element? found = new FilteredElementCollector(doc).OfClass(kind).FirstOrDefault(element => element.Name == name);
+                if (found != null)
+                {
+                    return found.Id;
+                }
+            }
+            return new FilteredElementCollector(doc).WhereElementIsNotElementType().FirstOrDefault(element => element.Name == name)?.Id
+                ?? new FilteredElementCollector(doc).WhereElementIsElementType().FirstOrDefault(element => element.Name == name)?.Id;
         }
 
         private static string DdmShortList(List<string> names)
@@ -1430,6 +2026,7 @@ namespace DesignDataManager.Schedules
                     {
                         definition.AddFilter(new ScheduleFilter(filterField.FieldId, ScheduleFilterType.Equal, spec.FilterValue));
                     }
+                    DdmApplyFilters(doc, definition, spec, fieldIds, viewName, problems);
                     DdmApplySorting(definition, spec.Sorting, fieldIds, viewName, problems);
 
                     foreach (DdmHeaderGroup group in spec.HeaderGroups)
@@ -1986,5 +2583,7 @@ namespace DesignDataManager.Schedules
         public List<DdmSchedule> ChangedInBoth { get; } = new List<DdmSchedule>();
         // Revit already shows the database's version (accepted from Revit): just mark them synced.
         public List<DdmSchedule> AlreadyInRevit { get; } = new List<DdmSchedule>();
+        // In ToApply too: in the project, but never synced with the database here, and different from it.
+        public List<DdmSchedule> NotYetSynced { get; } = new List<DdmSchedule>();
     }
 }

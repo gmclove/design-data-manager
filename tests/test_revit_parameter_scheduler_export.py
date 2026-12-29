@@ -187,3 +187,51 @@ def test_a_familys_no_formula_overrides_the_parameters_formula():
     lines = generate_rfps_content(families, links, parameters).split("\r\n")
     rows = [dict(zip(RFPS_COLUMNS, line.split("\t"))) for line in lines[1:] if line]
     assert [row["Formula"] for row in rows] == ["", "Height * 2"]
+
+
+def test_a_type_value_set_in_a_schedule_is_the_familys_and_reaches_the_rf_tools_export():
+    """User, 2026-12-28: type values weren't coming through. A Type parameter's value is the family type's, so a
+    value set on a schedule's family row goes to the family itself, and the export takes it."""
+    from ddm_tables import families_table, links_table, params_table
+    from revit_parameter_manager import Catalog
+
+    catalog = Catalog()
+    catalog.add_param("DDM_Abbrev", "Text", instance_param=False, value="xxx")
+    catalog.add_param("DDM_Tag", "Text", instance_param=True)
+    catalog.add_family("Fume Hood", ["DDM_Abbrev", "DDM_Tag"])
+    schedule = catalog.add_schedule("Fume Hoods", family_names=["Fume Hood"])
+
+    catalog.apply_override(("Fume Hood", "Fume Hoods"), "DDM_Abbrev", value="FH")
+    catalog.apply_override(("Fume Hood", "Fume Hoods"), "DDM_Tag", value="T1")
+    fam = catalog.get_family("Fume Hood")
+    assert fam.overrides["DDM_Abbrev"] == {"value": "FH"}, "the Type value went to the family"
+    assert "DDM_Abbrev" not in schedule.family_overrides.get("Fume Hood", {})
+    assert schedule.family_overrides["Fume Hood"]["DDM_Tag"] == {"value": "T1"}, "an Instance value stays the schedule's"
+
+    content = generate_rfps_content(families_table(catalog), links_table(catalog), params_table(catalog))
+    rows = {row["Name"]: row for row in csv.DictReader(io.StringIO(content), delimiter="\t")}
+    assert rows["DDM_Abbrev"]["Value"] == "FH" and rows["DDM_Abbrev"]["InstanceOrType"] == "Type"
+
+
+def test_older_schedule_values_on_type_parameters_move_to_their_families_when_loaded():
+    from revit_parameter_manager import Catalog
+
+    catalog = Catalog()
+    catalog.add_param("DDM_Abbrev", "Text", instance_param=False, value="xxx")
+    catalog.add_family("Arm", ["DDM_Abbrev"])
+    catalog.add_family("Canopy", ["DDM_Abbrev"])
+    catalog.get_family("Canopy").override_param("DDM_Abbrev", value="CAN")
+    first = catalog.add_schedule("Hoods", family_names=["Arm", "Canopy"])
+    # As an older database saved them: Schedule Default Values on a Type parameter.
+    first.override_family_param("Arm", "DDM_Abbrev", value="ARM")
+    first.override_family_param("Canopy", "DDM_Abbrev", value="CH")
+    assert first.resolved_family_param(catalog.get_family("Arm"), "DDM_Abbrev").value == "xxx", \
+        "a schedule's value on a Type parameter isn't used"
+
+    loaded = Catalog.from_dict(catalog.to_dict())
+    assert loaded.get_family("Arm").overrides["DDM_Abbrev"] == {"value": "ARM"}
+    # The family already had another value: it keeps it, and the schedule's stays where it was.
+    assert loaded.get_family("Canopy").overrides["DDM_Abbrev"] == {"value": "CAN"}
+    hoods = loaded.get_schedule("Hoods")
+    assert "Arm" not in hoods.family_overrides
+    assert hoods.family_overrides["Canopy"]["DDM_Abbrev"] == {"value": "CH"}

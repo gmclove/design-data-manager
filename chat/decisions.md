@@ -121,6 +121,40 @@ Standing rules that every design has to meet. Check new work against them.
 - **The starting sections went in a separate file, not the live database** (my call, a change from the
   approved plan): format 4 would stop any copy of the app without this work opening the database.
 
+- **A section comes whole** (user, 2026-12-23; branch `complete-sections`). A schedule using a section has
+  all of its columns and hides the ones it doesn't want; nothing is left out (`use['excluded']` stays empty,
+  kept so older apps read the file). Recommended choices taken: columns brought back from older databases
+  come back hidden (`Catalog.complete_section_blocks`, on load); columns a schedule gains from a section it
+  partly has start hidden (`plan_section(gained_hidden=True)`; a schedule new to the section takes the
+  section's hidden columns); Remove Parameter on a section column asks Hide in This Schedule or Remove From
+  Section. A section column removed by any other route (Revit sync, `remove_columns`) comes back hidden with
+  its settings; removing all of a section's columns at once ends the use. Moves inside a section from a
+  schedule pass the next column that schedule shows. This replaces "One section per standard, and a schedule
+  can leave columns out" and "Preview adds only columns a schedule already has" above.
+- **Who owns what: sections and schedules** (user, 2026-12-23; also in the app's Override Rules). The section owns
+  its columns, their order, its caption and header groups, its column headers, and which new columns start
+  hidden. The schedule owns where the section sits, which section columns it shows or hides, its own headers,
+  widths, unit formats and captions. Revit changes stay in the schedule (a removed column is hidden; a header,
+  width, hidden setting or caption becomes the schedule's own; a column added inside a section goes after it),
+  except an order change inside a section: keeping Revit's changes the section for every schedule using it.
+- **A section moves as one** (user, 2026-12-23). Move Left/Right with any of a section's columns selected moves the
+  whole section past the next unit: another section, a header group of the schedule's own, or one column
+  (`Schedule.column_units`, `move_sections`). Part of one section selected asks: Move Whole Section, or Move
+  Inside Section (every schedule). The Schedule Builder shows a Section row (one band per section the schedule
+  links to; sections inside it are listed on hover).
+
+- **A Type parameter's value is the family's, for now** (user, 2026-12-28). A schedule can't give a Type parameter a
+  value of its own: it goes to the family (one value per family), so the RF Tools export takes it. Interim: family
+  types are planned for the database (see plan.md), and this may have to be undone when each type holds its own
+  values.
+
+- **The add-in keeps the schedule name on elements right** (user, 2026-12-28). Before building, it moves elements
+  to a schedule's new filter value (from the last-synced spec's `filter_value`), clears database schedule names
+  from linked Detail Items (not 3D model elements, which the "3D - name" schedules list, and not a linked family
+  that's itself on a schedule), and fills blanks for families on exactly one schedule (`family_schedules` in the
+  schedules file, outside the specs). The schedule name is never a Linker tag parameter. Interim until the
+  multi-line `IPS_LINKER_ScheduleFilter` rework (plan.md).
+
 ## Model
 - **Model objects are the source of truth; the GUI should be a view on them.** The `Catalog`
   object owns params, families and schedules (no more class-level `_instances` registries).
@@ -146,7 +180,7 @@ Standing rules that every design has to meet. Check new work against them.
   family, so a schedule shows them read-only (`Schedule.FAMILY_OVERRIDABLE_ATTRIBUTES`).
   Formula and Group Under overrides offer only the Parameter checkbox (schedules can't hold them).
 - **Override windows are one table each** (`OverrideTable`), from the user's mockup: columns are
-  parameters; rows are the schedule's Group Level N..1 and Column Header (schedule window
+  parameters; rows are the schedule's Header Group Level N..1 and Column Header (schedule window
   only), a Parameter block (Name, Default Value, Formula, Group Under; read-only), then one block
   per family (Default Value, Formula, Group Under). Values set at that level are black,
   inherited ones gray, columns a family doesn't have are shaded. Double-click a value to
@@ -397,3 +431,6 @@ User's rules for GUI text (prompts, checkboxes, window sections, column headings
 - **Section header groups can be renamed per schedule** (user, 2026-12-14). The Builder offers This Schedule
   Only or Update Section. A schedule's own caption is keyed to the section's caption and columns, so a
   section rename of that group replaces it, since the section owner chose a new name for everyone.
+- **Families follow the database through old versions, not in-place edits** (user, 2026-12-14). On Apply a
+  differing family is renamed "Name - OLD date" with its instances, and a clean copy is loaded under the DDM
+  name. Instance change-over stays manual for now; automating it is future work.

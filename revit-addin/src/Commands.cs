@@ -32,7 +32,7 @@ namespace DesignDataManager.Revit
                 TaskDialog.Show("Build Schedules", $"Couldn't read the schedules file:\n{path}\n\n{ex.Message}");
                 return Result.Failed;
             }
-            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes)
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules)
             {
                 DataLabel = $"Built from {path}, saved {data.SavedAt}. Add-in "
                     + $"{typeof(BuildSchedulesCommand).Assembly.GetName().Version}.",
@@ -43,8 +43,9 @@ namespace DesignDataManager.Revit
     }
 
     /// <summary>
-    /// Design Data Manager: send this project's schedules to the app and open it on Review Revit
-    /// Changes. If the app is already open, it notices the snapshot and opens the review itself.
+    /// Design Data Manager: open the app, or bring it to the front if it's already open. In a project it first
+    /// asks whether to sync (user, 2026-12-22); opening without syncing is the default, since sending every
+    /// schedule once kept Revit busy for 26 minutes.
     /// </summary>
     [Transaction(TransactionMode.Manual)]
     public sealed class OpenAppCommand : IExternalCommand
@@ -85,46 +86,135 @@ namespace DesignDataManager.Revit
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             UIApplication application = commandData.Application;
-            string? launchError = StartApp(out Result launchFailure);
-
             Document? doc = application.ActiveUIDocument?.Document;
             string? syncPath = AddinSettings.RevitSyncPath();
-            if (doc != null && !doc.IsFamilyDocument && syncPath != null)
+            // Nothing to send outside a project, or before the database has been saved once.
+            if (doc != null && !doc.IsFamilyDocument && syncPath != null
+                && !AskAndSend(application, doc, syncPath))
             {
-                string? dataPath = AddinSettings.FindScheduleData(application.MainWindowHandle);
-                if (dataPath != null)
-                {
-                    try
-                    {
-                        DdmScheduleData data = DdmScheduleData.Load(dataPath);
-                        // Revit requires a modifiable transaction to read schedule table cells.
-                        using var tx = new Transaction(doc, "Read Design Data schedules");
-                        tx.Start();
-                        try
-                        {
-                            new DdmScheduleRoutine(data.Schedules, data.Notes).SendSchedules(
-                                doc, syncPath, quiet: true, review: true);
-                        }
-                        finally
-                        {
-                            if (tx.GetStatus() == TransactionStatus.Started)
-                            {
-                                tx.RollBack();
-                            }
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
-                    {
-                        TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was sent for review:\n{ex.Message}");
-                    }
-                }
+                return Result.Cancelled;
             }
+            if (AddinSettings.AppIsRunning())
+            {
+                Foreground.Bring(AddinSettings.AppWindow());
+                return Result.Succeeded;
+            }
+            string? launchError = StartApp(out Result launchFailure);
             if (launchError != null)
             {
                 TaskDialog.Show("Design Data Manager", launchError);
                 return launchFailure;
             }
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// Ask whether to send first, and send if chosen. Returns false on Cancel; a failed send still opens the
+        /// app (the send says what went wrong).
+        /// </summary>
+        private static bool AskAndSend(UIApplication application, Document doc, string syncPath)
+        {
+            string? dataPath = AddinSettings.FindScheduleData(application.MainWindowHandle);
+            if (dataPath == null)
+            {
+                return true;
+            }
+            DdmScheduleData data;
+            try
+            {
+                data = DdmScheduleData.Load(dataPath);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                TaskDialog.Show("Design Data Manager", $"Couldn't read the schedules file, so nothing was synced:\n{ex.Message}");
+                return true;
+            }
+            var routine = new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules);
+            DdmScheduleRoutine.DdmSendChoice choice = routine.AskWhatToSend(doc, beforeOpening: true);
+            if (choice == DdmScheduleRoutine.DdmSendChoice.Cancel)
+            {
+                return false;
+            }
+            if (choice != DdmScheduleRoutine.DdmSendChoice.Nothing)
+            {
+                // review: the app opens Sync with Revit on it.
+                routine.SendSchedules(doc, syncPath, review: true,
+                    includeOthers: choice == DdmScheduleRoutine.DdmSendChoice.AllSchedules);
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Sync with DDM: send this project's schedules to the app and open its Sync with Revit window, where each
+    /// change in either direction is chosen (user, 2026-12-23: one button and one window for both ways). It asks
+    /// first whether to include the project's other schedules, which are slow.
+    /// </summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class SyncWithAppCommand : IExternalCommand
+    {
+        private const string Title = "Sync with DDM";
+
+        /// <summary>
+        /// The open project, where to send and the database's schedules; null (after saying why) if one is missing.
+        /// </summary>
+        internal static (Document Doc, string SyncPath, DdmScheduleRoutine Routine)? Prepare(UIApplication application, string title)
+        {
+            Document? doc = application.ActiveUIDocument?.Document;
+            if (doc == null || doc.IsFamilyDocument)
+            {
+                TaskDialog.Show(title, "Open a project first.");
+                return null;
+            }
+            string? syncPath = AddinSettings.RevitSyncPath();
+            if (syncPath == null)
+            {
+                TaskDialog.Show(title, "Revit doesn't know where the database is yet. Save it in the Design Data Manager first.");
+                return null;
+            }
+            string? dataPath = AddinSettings.FindScheduleData(application.MainWindowHandle);
+            if (dataPath == null)
+            {
+                return null;
+            }
+            try
+            {
+                DdmScheduleData data = DdmScheduleData.Load(dataPath);
+                return (doc, syncPath, new DdmScheduleRoutine(data.Schedules, data.Notes, data.Linker, data.FamilySchedules));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+            {
+                TaskDialog.Show(title, $"Couldn't read the schedules file, so nothing was synced:\n{ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Open the app (it notices the send and opens Sync with Revit).</summary>
+        internal static Result Open(string title)
+        {
+            string? launchError = OpenAppCommand.StartApp(out Result launchFailure);
+            if (launchError != null)
+            {
+                TaskDialog.Show(title, launchError);
+                return launchFailure;
+            }
+            return Result.Succeeded;
+        }
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            var prepared = Prepare(commandData.Application, Title);
+            if (prepared == null)
+            {
+                return Result.Cancelled;
+            }
+            (Document doc, string syncPath, DdmScheduleRoutine routine) = prepared.Value;
+            // review: the app opens Sync with Revit on it.
+            if (!routine.AskAndSendSchedules(doc, syncPath, review: true))
+            {
+                return Result.Cancelled;
+            }
+            return Open(Title);
         }
     }
 }

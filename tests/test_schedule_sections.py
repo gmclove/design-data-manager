@@ -72,11 +72,19 @@ def test_applying_gathers_existing_columns_at_the_first_ones_place_in_section_or
 	assert columns(schedule) == ['Tag'] + ELECTRICAL + ['Flow', 'Notes']
 
 
-def test_excluded_columns_stay_out(catalog, electrical):
+def test_a_section_comes_whole(catalog, electrical):
+	# User, 2026-12-23: a schedule gets every column of a section and hides what it doesn't want.
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
-	schedule.apply_section(electrical, excluded=['MCA'])
-	assert columns(schedule) == ['Tag', 'Volts', 'Phase', 'Hertz', 'FLA']
-	assert schedule.section_uses[0]['excluded'] == ['MCA']
+	schedule.apply_section(electrical, excluded=['MCA'])  # no longer leaves anything out
+	assert columns(schedule) == ['Tag'] + ELECTRICAL
+	assert schedule.section_uses[0]['excluded'] == []
+
+
+def test_columns_a_schedule_gains_from_a_section_it_partly_has_start_hidden(catalog, electrical):
+	schedule = catalog.add_schedule('Fan', field_names=['Tag', 'Volts', 'Phase'])
+	schedule.apply_section(electrical)
+	assert columns(schedule) == ['Tag'] + ELECTRICAL
+	assert schedule.hidden_field_names == {'Hertz', 'FLA', 'MCA'}
 
 
 def test_a_section_can_go_after_a_chosen_column(catalog, electrical):
@@ -120,14 +128,9 @@ def test_a_parameter_can_only_be_in_one_section_per_schedule(catalog, electrical
 	schedule.apply_section(electrical)
 	with pytest.raises(ValueError, match="already has Volts in section 'Electrical'"):
 		schedule.plan_section(other)
-	schedule.apply_section(other, excluded=['Volts'])
-	assert 'Tag' in columns(schedule)
-
-
-def test_a_section_can_leave_no_columns(catalog, electrical):
-	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
-	with pytest.raises(ValueError, match='no columns'):
-		schedule.plan_section(electrical, excluded=ELECTRICAL)
+	# A section comes whole, so leaving Volts out of Other isn't a way round it.
+	with pytest.raises(ValueError, match="already has Volts"):
+		schedule.plan_section(other, excluded=['Volts'])
 
 
 # --- existing header groups ----------------------------------------------
@@ -196,12 +199,16 @@ def test_a_section_moves_only_as_a_whole(catalog, electrical):
 	assert columns(schedule) == ['Tag'] + ELECTRICAL + ['Flow']
 
 
-def test_removing_a_column_excludes_it_and_keeps_the_group_on_the_rest(catalog, electrical):
+def test_removing_one_section_column_hides_it_instead(catalog, electrical):
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
 	schedule.apply_section(electrical)
+	schedule.override_param('Phase', header_text='PH')
 	schedule.remove_columns(['Phase'])
-	assert schedule.section_uses[0]['excluded'] == ['Phase']
-	assert groups(schedule) == {'ELEC DATA': ['Volts', 'Hertz', 'FLA', 'MCA']}
+	assert columns(schedule) == ['Tag'] + ELECTRICAL
+	assert 'Phase' in schedule.hidden_field_names
+	assert schedule.header_text_overrides['Phase'] == 'PH'  # its settings stay
+	assert schedule.section_uses[0]['excluded'] == []
+	assert groups(schedule) == {'ELEC DATA': ELECTRICAL}
 	assert schedule.status == 'Ready'
 
 
@@ -225,10 +232,27 @@ def test_a_new_column_cant_land_inside_a_section(catalog, electrical):
 
 def test_removing_every_column_ends_the_use(catalog, electrical):
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
-	schedule.apply_section(electrical, excluded=['FLA', 'MCA', 'Hertz'])
-	schedule.remove_columns(['Volts', 'Phase'])
+	schedule.apply_section(electrical)
+	schedule.remove_columns(ELECTRICAL)
+	assert columns(schedule) == ['Tag']
 	assert schedule.section_uses == []
 	assert schedule.header_groups == []
+
+
+def test_an_older_database_gets_the_columns_it_left_out_back_hidden(catalog, electrical):
+	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
+	schedule.apply_section(electrical)
+	data = json.loads(json.dumps(catalog.to_dict()))
+	fan = next(item for item in data['schedules'] if item['name'] == 'Fan')
+	fan['field_names'] = ['Tag', 'Volts', 'Phase', 'FLA']
+	fan['section_uses'][0]['excluded'] = ['Hertz', 'MCA']
+	for group in fan.get('header_groups', []):
+		group['parameter_names'] = ['Volts', 'Phase', 'FLA']
+	loaded = Catalog.from_dict(data).get_schedule('Fan')
+	assert columns(loaded) == ['Tag'] + ELECTRICAL
+	assert {'Hertz', 'MCA'} <= loaded.hidden_field_names
+	assert loaded.section_uses[0]['excluded'] == []
+	assert groups(loaded) == {'ELEC DATA': ELECTRICAL}
 
 
 def test_columns_put_out_of_order_elsewhere_show_on_the_schedule(catalog, electrical):
@@ -278,7 +302,8 @@ def test_changing_a_section_changes_every_schedule_using_it(catalog, electrical)
 	assert columns(fan) == ['Tag', 'Phase', 'Volts', 'FLA', 'MCA', 'Notes']
 	assert groups(fan) == {'ELECTRICAL': ['Phase', 'Volts', 'FLA', 'MCA', 'Notes']}
 	assert fan.hidden_field_names == {'Notes'}
-	assert columns(pump) == ['Flow', 'Phase', 'Volts', 'FLA', 'Notes'], 'keeps leaving out MCA'
+	assert columns(pump) == ['Flow', 'Phase', 'Volts', 'FLA', 'MCA', 'Notes'], 'a section comes whole'
+	assert 'Notes' in pump.hidden_field_names, 'a column added to the section starts hidden'
 	assert columns(other) == ['Notes']
 	assert fan.status == 'Ready' and pump.status == 'Ready'
 
@@ -339,7 +364,7 @@ def test_renaming_a_parameter_follows_through_sections(catalog):
 	assert section.hidden_parameter_names == {'PH'}
 	assert columns(fan) == ['Tag', 'V', 'PH', 'Hertz']
 	assert groups(fan) == {'C': ['V', 'PH', 'Hertz']}
-	assert pump.section_uses[0]['excluded'] == ['V']
+	assert columns(pump) == ['Tag', 'V', 'PH', 'Hertz']
 	assert fan.status == 'Ready'
 
 
@@ -373,7 +398,8 @@ def test_sections_survive_a_save_and_load(catalog, electrical, tmp_path):
 	assert section.caption == 'ELEC DATA'
 	assert section.parameter_names == ELECTRICAL
 	schedule = loaded.get_schedule('Fan')
-	assert schedule.section_uses == [{'section_guid': electrical.guid, 'excluded': ['MCA']}]
+	assert schedule.section_uses == [{'section_guid': electrical.guid, 'excluded': []}]
+	assert columns(schedule) == ['Tag'] + ELECTRICAL
 	assert schedule.header_groups[0]['section_guid'] == electrical.guid
 	assert loaded.to_dict() == catalog.to_dict()
 	# Still linked: a change reaches it.
@@ -463,8 +489,8 @@ def test_a_section_without_a_caption_keeps_every_included_band(catalog, electric
 	schedule = catalog.add_schedule('Fan', field_names=['Flow'])
 	schedule.apply_section(both)
 	assert groups(schedule) == {'ELEC DATA': ELECTRICAL, 'ADMIN': ['Linker']}
-	schedule.remove_columns(['Phase'])
-	assert groups(schedule)['ELEC DATA'] == ['Volts', 'Hertz', 'FLA', 'MCA']
+	schedule.remove_columns(['Phase'])  # hidden instead: a section comes whole
+	assert groups(schedule)['ELEC DATA'] == ELECTRICAL and 'Phase' in schedule.hidden_field_names
 	assert groups(schedule)['ADMIN'] == ['Linker']
 	assert schedule.plan_section(both).changes_anything is False
 
@@ -477,9 +503,9 @@ def test_hidden_columns_come_from_each_level(catalog):
 
 def test_a_schedule_using_the_top_section_gets_every_level(catalog, pump, motor):
 	schedule = catalog.add_schedule('Pumps', field_names=['Tag'])
-	schedule.apply_section(pump, excluded=['MCA'])
-	assert columns(schedule) == ['Tag', 'Flow', 'Height', 'Volts', 'Phase', 'Hertz', 'FLA', 'Width']
-	assert groups(schedule) == {'MOTOR DATA': ['Height', 'Volts', 'Phase', 'Hertz', 'FLA', 'Width']}
+	schedule.apply_section(pump)
+	assert columns(schedule) == ['Tag', 'Flow', 'Height', 'Volts', 'Phase', 'Hertz', 'FLA', 'MCA', 'Width']
+	assert groups(schedule) == {'MOTOR DATA': ['Height', 'Volts', 'Phase', 'Hertz', 'FLA', 'MCA', 'Width']}
 	assert schedule.status == 'Ready'
 
 
@@ -511,7 +537,7 @@ def test_a_change_flows_up_through_every_level(catalog, electrical, motor, pump)
 	other = catalog.add_schedule('Other', field_names=['Tag'])
 	direct.apply_section(electrical)
 	through_motor.apply_section(motor)
-	through_pump.apply_section(pump, excluded=['MCA'])
+	through_pump.apply_section(pump)
 	assert catalog.schedules_using(electrical) == [direct, through_motor, through_pump]
 
 	proposed = electrical.edited(parameter_names=['Hertz', 'Volts', 'MCA', 'Linker'], caption='ELEC')
@@ -527,7 +553,8 @@ def test_a_change_flows_up_through_every_level(catalog, electrical, motor, pump)
 	assert groups(direct) == {'ELEC': ['Hertz', 'Volts', 'MCA', 'Linker']}
 	assert columns(through_motor) == ['Tag', 'Height', 'Hertz', 'Volts', 'MCA', 'Linker', 'Width']
 	assert groups(through_motor)['MOTOR DATA'][0] == 'Height'
-	assert columns(through_pump) == ['Tag', 'Flow', 'Height', 'Hertz', 'Volts', 'Linker', 'Width'], 'still leaves out MCA'
+	assert columns(through_pump) == ['Tag', 'Flow', 'Height', 'Hertz', 'Volts', 'MCA', 'Linker', 'Width']
+	assert 'Linker' in through_pump.hidden_field_names, 'a column added to a section starts hidden'
 	assert columns(other) == ['Tag']
 	assert all(schedule.status == 'Ready' for schedule in (direct, through_motor, through_pump))
 
@@ -548,13 +575,15 @@ def test_a_schedule_not_accepted_stops_using_its_top_section_only(catalog, elect
 
 def test_applying_a_section_takes_over_one_inside_it(catalog, electrical, motor):
 	schedule = catalog.add_schedule('Fan', field_names=['Tag'])
-	schedule.apply_section(electrical, excluded=['MCA'])
+	schedule.apply_section(electrical)
+	schedule.set_field_hidden('MCA', True)
 	change = schedule.plan_section(motor)
 	assert change.absorbs == [electrical]
-	assert 'MCA' not in change.block, 'keeps what it left out'
+	assert change.block == motor.parameter_names, 'a section comes whole'
 	schedule.apply_section_change(change)
 	assert [use['section_guid'] for use in schedule.section_uses] == [motor.guid]
-	assert groups(schedule) == {'MOTOR DATA': ['Height', 'Volts', 'Phase', 'Hertz', 'FLA', 'Width']}
+	assert groups(schedule) == {'MOTOR DATA': motor.parameter_names}
+	assert {'MCA', 'Height', 'Width'} <= schedule.hidden_field_names, 'keeps what it hid; gains start hidden'
 	assert schedule.status == 'Ready'
 
 
@@ -759,12 +788,14 @@ def test_a_schedule_can_reorder_its_section_for_every_schedule(catalog, electric
 	fan = catalog.add_schedule('Fan', field_names=['Tag'])
 	pump = catalog.add_schedule('Pump', field_names=['Tag'])
 	fan.apply_section(electrical)
-	pump.apply_section(electrical, excluded=['Phase'])
+	pump.apply_section(electrical)
+	pump.set_field_hidden('Phase', True)
 	assert catalog.move_in_section(electrical, ['Hertz'], -1) is True
 	assert electrical.members == ['Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
 	assert columns(fan) == ['Tag', 'Volts', 'Hertz', 'Phase', 'FLA', 'MCA']
-	# A move from Pump, which leaves Phase out, passes a column Pump shows.
-	assert catalog.move_in_section(electrical, ['Hertz'], 1, shown=set(columns(pump))) is True
+	# A move from Pump, which hides Phase, passes a column Pump shows.
+	shown = set(columns(pump)) - pump.hidden_field_names
+	assert catalog.move_in_section(electrical, ['Hertz'], 1, shown=shown) is True
 	assert electrical.members == ['Volts', 'Phase', 'FLA', 'Hertz', 'MCA']
 	assert catalog.move_in_section(electrical, ['Volts'], -1) is False
 	with pytest.raises(ValueError, match='lists itself'):
@@ -775,15 +806,16 @@ def test_a_schedule_can_rename_or_remove_its_sections_header_groups(catalog):
 	coil = catalog.add_section('Coil', ['Flow', 'Height', 'Width'], caption='COIL',
 							   header_groups=[{'caption': 'SIZE', 'parameter_names': ['Height', 'Width']}])
 	fan = catalog.add_schedule('Fan', field_names=['Tag'])
-	fan.apply_section(coil, excluded=['Width'])
+	fan.apply_section(coil)
+	fan.set_field_hidden('Width', True)
 	section, group = catalog.section_group_source(coil, 'SIZE', ['Height'])
 	assert section is coil and group['caption'] == 'SIZE'
 	catalog.change_section_group(section, group, 'DIMENSIONS')
-	assert groups(fan) == {'COIL': ['Flow', 'Height'], 'DIMENSIONS': ['Height']}
+	assert groups(fan) == {'COIL': ['Flow', 'Height', 'Width'], 'DIMENSIONS': ['Height', 'Width']}
 	section, group = catalog.section_group_source(coil, 'COIL', ['Flow', 'Height'])
 	assert group is None
 	catalog.change_section_group(section, None, '')
-	assert groups(fan) == {'DIMENSIONS': ['Height']}
+	assert groups(fan) == {'DIMENSIONS': ['Height', 'Width']}
 
 
 # --- moving columns into and out of header groups (user, 2026-12-11) -------
@@ -880,12 +912,13 @@ def test_a_schedules_own_section_caption_round_trips_through_the_csv(catalog, el
 def test_a_header_group_added_to_a_section_reaches_every_schedule(catalog, electrical):
 	fan = catalog.add_schedule('Fan', field_names=['Tag'])
 	pump = catalog.add_schedule('Pump', field_names=['Tag'])
-	fan.apply_section(electrical, excluded=['Phase'])
+	fan.apply_section(electrical)
+	fan.set_field_hidden('Phase', True)
 	pump.apply_section(electrical)
 	catalog.add_section_group(electrical, 'POWER', ['Volts', 'Hertz'])
-	# Fan leaves Phase out, but the section's group spans it, so Pump gets all three.
+	# Fan hides Phase, but the section's group spans it, so both get all three.
 	assert {'caption': 'POWER', 'parameter_names': ['Volts', 'Phase', 'Hertz']} in electrical.header_groups
-	assert groups(fan)['POWER'] == ['Volts', 'Hertz']
+	assert groups(fan)['POWER'] == ['Volts', 'Phase', 'Hertz']
 	assert groups(pump)['POWER'] == ['Volts', 'Phase', 'Hertz']
 
 

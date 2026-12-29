@@ -15,7 +15,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from revit_parameter_manager import COMMON_PARAM_NAMES, SCHEDULE_FILTER_PARAM, normalized_sorting, sorting_summary
+from revit_parameter_manager import (
+    COMMON_PARAM_NAMES, SCHEDULE_FILTER_PARAM, filters_summary, normalized_filters, normalized_sorting, sorting_summary,
+)
+from config.revit_unit_format_definitions import describe_unit_format
 from revit_schedule_macro_generator import schedule_specs
 
 SYNC_FORMAT_VERSION = 1
@@ -47,13 +50,14 @@ WIDTH = "width"
 HIDDEN = "hidden"
 ITEMIZE = "itemize"
 SORTING = "sorting"
+FILTERS = "filters"
 COMMENTS = "comments"
 HEADER_GROUPS = "header_groups"
 INFORMATION = "information"
 # Columns change first, so settings can then apply to a column that was just added.
 UNIT_FORMAT = "unit_format"
 APPLY_ORDER = (NAME, COLUMN_REMOVED, COLUMN_ADDED, COLUMN_ORDER, UNIT_FORMAT, HEADING, WIDTH, HIDDEN, HEADER_GROUPS, ITEMIZE,
-               SORTING, COMMENTS)
+               SORTING, FILTERS, COMMENTS)
 CHANGE_LABELS = {
     NAME: "Name",
     COLUMN_REMOVED: "Column Removed in Revit",
@@ -65,6 +69,7 @@ CHANGE_LABELS = {
     UNIT_FORMAT: "Unit Format",
     ITEMIZE: "Itemize Every Instance",
     SORTING: "Sorting/Grouping",
+    FILTERS: "Filter",
     COMMENTS: "Schedule Notes",
     HEADER_GROUPS: "Header Groups",
     INFORMATION: "Information",
@@ -89,8 +94,8 @@ class Difference:
     schedule_guid: Optional[str] = None
     # What to apply: the new value, in the catalog's terms.
     value: Any = field(default=None, repr=False)
-    # Which side changed it since the project's last sync: REVIT_CHANGED or BOTH_CHANGED; blank
-    # when the project has no last sync for the schedule (a plain comparison).
+    # Which side changed it since the project's last sync: REVIT_CHANGED, DATABASE_CHANGED or BOTH_CHANGED;
+    # blank when the project has no last sync for the schedule (a plain comparison).
     origin: str = ""
     actor: Optional[str] = None
     timestamp: Optional[str] = None
@@ -222,7 +227,19 @@ def _other_schedule_note(schedule_name, finished, other, spec_names):
     )
 
 
-def _setting_differences(spec, roles):
+def _format_text(options, dtype=None):
+    """A column's number format in words, as the Schedule Builder shows it (user, 2026-12-28: the Changes rows
+    showed raw data): "Inches, in, 0.01, ..."; none, or Revit's "use project settings", is Project Units."""
+    if not options or options.get("use_default"):
+        return "Project Units"
+    text = describe_unit_format(dtype, options)
+    if not options.get("unit_type_id"):
+        # Project units with a setting of its own, such as digit grouping on number columns.
+        return "Project Units" + (f", {text}" if text else "")
+    return text or "Project Units"
+
+
+def _setting_differences(spec, roles, dtype_of=lambda _parameter: None):
     """Headers and widths that differ from the database, on any of the Revit schedules. Schedules
     with the same value share a row, which says where the value is unless it's all of them."""
     database_columns = {column["parameter"]: column for column in spec["columns"]}
@@ -275,10 +292,10 @@ def _setting_differences(spec, roles):
             if len(values) > 1:
                 notes.append("Revit's schedules have different values here. If you accept more than one, the last listed wins.")
             difference_value = actual_format if actual_format is not None else {"use_default": True}
+            dtype = dtype_of(parameter)
             differences.append(Difference(
                 spec["name"], UNIT_FORMAT, parameter,
-                json.dumps(wanted or {"use_default": True}, sort_keys=True),
-                json.dumps(actual_format or {"use_default": True}, sort_keys=True),
+                _format_text(wanted, dtype), _format_text(actual_format, dtype),
                 " ".join(notes), True, spec["guid"], (parameter, difference_value),
             ))
     return differences
@@ -311,13 +328,31 @@ def _apply_header_groups(schedule, revit_groups):
     section_groups = [group for group in schedule.header_groups if group.get("section_guid")]
     from_sections = set(shown_header_groups(
         [{"caption": group["caption"], "parameters": group["parameter_names"]} for group in section_groups], shown))
-    missing = from_sections - {(caption, tuple(columns)) for caption, columns in revit_groups}
+    revit_set = {(caption, tuple(columns)) for caption, columns in revit_groups}
+    missing = from_sections - revit_set
+    # A section's group that Revit shows over the same columns with another caption: that caption becomes
+    # this schedule's own (user, 2026-12-23: Revit changes to a section stay in the schedule).
+    recaptioned = {}
+    for caption, columns in sorted(missing):
+        other = next((revit_caption for revit_caption, revit_columns in revit_groups
+                      if tuple(revit_columns) == columns and (revit_caption, tuple(revit_columns)) not in from_sections),
+                     None)
+        if other:
+            recaptioned[(caption, columns)] = other
+    missing -= set(recaptioned)
     if missing:
-        raise ValueError("header group(s) {} come from a section; change the section instead.".format(
-            ", ".join(sorted(caption for caption, _columns in missing))))
+        raise ValueError("header group(s) {} come from a section and Revit doesn't show them; change the section "
+                         "instead.".format(", ".join(sorted(caption for caption, _columns in missing))))
+    for (caption, columns), new_caption in recaptioned.items():
+        group = next(group for group in section_groups
+                     if group["caption"] == caption and tuple(name for name in shown if name in group["parameter_names"])
+                     == columns)
+        schedule.set_section_group_caption(group["parameter_names"], new_caption)
+    section_groups = [group for group in schedule.header_groups if group.get("section_guid")]
+    taken = set(revit_set & from_sections) | {(new, columns) for (_old, columns), new in recaptioned.items()}
     wanted = []
     for caption, columns in revit_groups:
-        if (caption, tuple(columns)) in from_sections:
+        if (caption, tuple(columns)) in taken:
             continue
         first, last = order.index(columns[0]), order.index(columns[-1])
         wanted.append((caption, order[first:last + 1]))  # the hidden columns between come along
@@ -352,6 +387,17 @@ def _schedule_differences(catalog, spec, finished):
                 # Same order, different headers, footers, blank lines or totals.
                 database_text += " (Other Settings Differ)"
             add(SORTING, database_value=database_text, revit_value=revit_text, value=revit_sorting)
+    # The Filter tab's other rules and Filter by sheet (2026-12-22); older add-ins send them only as words.
+    if "filter_by_sheet" in finished:
+        database_filters = spec.get("filters") or []
+        revit_filters = finished.get("filters") or []
+        if (normalized_filters(revit_filters, finished["filter_by_sheet"])
+                != normalized_filters(database_filters, spec.get("filter_by_sheet", False))):
+            database_text = filters_summary(database_filters, spec.get("filter_by_sheet", False))
+            revit_text = filters_summary(revit_filters, finished["filter_by_sheet"])
+            add(FILTERS, database_value=database_text, revit_value=revit_text,
+                value={"filters": [dict(rule) for rule in revit_filters],
+                       "filter_by_sheet": bool(finished["filter_by_sheet"])})
 
     # Older add-ins don't send header groups: nothing to compare.
     if "header_groups" in finished:
@@ -404,10 +450,49 @@ def _schedule_differences(catalog, spec, finished):
     return differences
 
 
+# What keeping Revit's does to a column in a section (user, 2026-12-23).
+SECTION_NOTES = {
+    COLUMN_REMOVED: "hidden in this schedule, since a section comes whole; the next build puts it back hidden",
+    COLUMN_ADDED: "goes after the section, as this schedule's own",
+    HEADING: "becomes this schedule's own header",
+    WIDTH: "this schedule's own width",
+    HIDDEN: "hidden or shown in this schedule only",
+    UNIT_FORMAT: "this schedule's own format",
+}
+
+
+def _note_sections(catalog, guid, differences):
+    """Say which section a row's column is in, and what keeping Revit's does there."""
+    schedule = next((item for item in catalog.schedules if item.guid == guid), None)
+    if schedule is None or not schedule.section_uses:
+        return
+    for difference in differences:
+        note = ""
+        if difference.kind == COLUMN_ORDER:
+            note = section_order_note(catalog, schedule, difference.value)
+        elif difference.kind == COLUMN_ADDED:
+            after = difference.value["order"][:difference.value["order"].index(difference.parameter)]
+            block = next((block for _section, block in schedule.section_blocks() if after and after[-1] in block
+                          and after[-1] != block[-1]), None)
+            if block:
+                section = catalog.section_of_column(schedule, block[0])
+                note = f"Revit put it inside section '{section.name}': it {SECTION_NOTES[COLUMN_ADDED]}"
+        elif difference.kind in SECTION_NOTES and difference.parameter:
+            section = catalog.section_of_column(schedule, difference.parameter)
+            if section is not None:
+                note = f"Section '{section.name}': {SECTION_NOTES[difference.kind]}"
+        elif difference.kind == HEADER_GROUPS and any(group.get("section_guid") for group in schedule.header_groups):
+            note = "A section's group with another caption in Revit gets it as this schedule's own caption"
+        if note:
+            difference.note = f"{difference.note} {note}.".strip() if difference.note else note + "."
+
+
 # Which side changed a difference since the last sync.
 REVIT_CHANGED = "revit"
+DATABASE_CHANGED = "database"
 BOTH_CHANGED = "both"
-BOTH_CHANGED_NOTE = "Changed in Revit and in the database since the last sync: accept to take Revit's, or leave it to keep the database's."
+BOTH_CHANGED_NOTE = "Changed in Revit and in the database since the last sync: choose which to keep."
+ORIGIN_LABELS = {REVIT_CHANGED: "Revit", DATABASE_CHANGED: "DDM", BOTH_CHANGED: "Both", "": "Not synced yet"}
 
 
 def schedule_differences(catalog, data):
@@ -415,9 +500,8 @@ def schedule_differences(catalog, data):
 
     When the project remembers what was last synced for a schedule (``data["synced"]``: schedule
     GUID to the spec last applied or accepted), each difference says which side changed it:
-    changed in Revit only (``REVIT_CHANGED``), or on both sides (``BOTH_CHANGED``, with a note).
-    Differences only the database made are left out, since the add-in applies them to Revit when
-    the database is saved; one information row per schedule counts them.
+    changed in Revit only (``REVIT_CHANGED``), in the database only (``DATABASE_CHANGED``: Revit gets
+    it when the schedule is sent to Revit), or on both sides (``BOTH_CHANGED``, with a note).
     """
     specs, _notes = schedule_specs(catalog)
     differences = _differences(catalog, specs, data)
@@ -427,29 +511,19 @@ def schedule_differences(catalog, data):
     baseline_specs = [synced[spec["guid"]] for spec in specs if spec["guid"] in synced]
     since_sync = {difference.key: difference for difference in _differences(catalog, baseline_specs, data, notes=False)}
 
-    result, database_only = [], {}
     for difference in differences:
         if difference.schedule_guid not in synced or not difference.can_apply:
-            result.append(difference)
             continue
         before = since_sync.get(difference.key)
         if before is None:
             # Revit still has what was last synced: only the database changed this.
-            database_only.setdefault(difference.schedule_guid, []).append(difference)
-            continue
-        if before.database_value == difference.database_value:
+            difference.origin = DATABASE_CHANGED
+        elif before.database_value == difference.database_value:
             difference.origin = REVIT_CHANGED
         else:
             difference.origin = BOTH_CHANGED
             difference.note = " ".join(part for part in (BOTH_CHANGED_NOTE, difference.note) if part)
-        result.append(difference)
-    for guid, changes in database_only.items():
-        result.append(Difference(
-            changes[0].schedule_name, INFORMATION, can_apply=False, schedule_guid=guid,
-            note=f"Changed in the database since the last sync ({len(changes)}): Revit gets "
-                 f"{'it' if len(changes) == 1 else 'them'} when you save and apply in Revit.",
-        ))
-    return result
+    return differences
 
 
 def _differences(catalog, specs, data, notes=True):
@@ -465,7 +539,9 @@ def _differences(catalog, specs, data, notes=True):
         roles = sent.get(spec["guid"])
         if not roles:
             continue
-        differences.extend(_setting_differences(spec, roles))
+        start = len(differences)
+        differences.extend(_setting_differences(spec, roles, lambda parameter: getattr(
+            catalog.get_column(parameter), "dtype", None)))
         differences.extend(_comment_differences(spec, roles, data))
         finished = roles.get(FINISHED_ROLE)
         if finished is None:
@@ -479,6 +555,7 @@ def _differences(catalog, specs, data, notes=True):
         differences.extend(_schedule_differences(catalog, spec, finished))
         if not notes:
             continue
+        _note_sections(catalog, spec["guid"], differences[start:])
         spec_names = {column["parameter"] for column in spec["columns"]}
         for role in OTHER_ROLES:
             if role in roles:
@@ -495,11 +572,8 @@ def _differences(catalog, specs, data, notes=True):
                 names, INFORMATION, can_apply=False, revit_value=names,
                 note="No longer in the database.",
             ))
-    for name in data.get("unlinked", ()):
-        differences.append(Difference(
-            name, INFORMATION, can_apply=False, revit_value=name,
-            note="Not linked to a database schedule.",
-        ))
+    # The project's other schedules (``other_schedules``; older add-ins sent their names as ``unlinked``) are
+    # Sync with Revit's New Schedules tab, so they aren't listed again here (2026-12-21).
     return differences
 
 
@@ -511,8 +585,47 @@ def _current_columns(schedule):
     return names
 
 
+def _section_order_changes(catalog, schedule, revit_order):
+    """``[(section, new members)]``: the sections (at any depth) whose own order Revit changed in this
+    schedule. Columns Revit doesn't show keep their place next to the one before them."""
+    position = {name: index for index, name in enumerate(revit_order)}
+    changes = []
+
+    def visit(section):
+        keys, last = [], -1.0
+        for member in section.members:
+            if isinstance(member, dict):
+                inner = catalog.get_section_by_guid(member["section"])
+                found = [position[name] for name in (inner.parameter_names if inner else ()) if name in position]
+                if inner is not None:
+                    visit(inner)
+            else:
+                found = [position[member]] if member in position else []
+            last = min(found) if found else last + 0.001
+            keys.append(last)
+        members = [member for _key, _index, member in sorted(
+            (key, index, member) for index, (key, member) in enumerate(zip(keys, section.members)))]
+        if members != list(section.members):
+            changes.append((section, members))
+
+    for section, _use in schedule._used_sections():
+        visit(section)
+    return changes
+
+
+def section_order_note(catalog, schedule, revit_order):
+    """For a column order row: the sections whose order Revit changed, and how many schedules each reaches."""
+    changes = _section_order_changes(catalog, schedule, revit_order) if schedule is not None else []
+    return "; ".join(
+        f"Keeping Revit's changes the order in section '{section.name}', used by "
+        f"{len(catalog.schedules_using(section))} schedule(s)" for section, _members in changes)
+
+
 def _reorder(schedule, revit_order):
     position = {name: index for index, name in enumerate(revit_order)}
+    # An order changed inside a section changes the section, for every schedule using it (user, 2026-12-23).
+    for section, members in _section_order_changes(schedule.catalog, schedule, revit_order):
+        schedule.catalog.update_section(section, members=members)
     current = _current_columns(schedule)
     # Sorting is stable: a column Revit doesn't have keeps its place among those at the end.
     order = sorted(current, key=lambda name: position.get(name, len(position)))
@@ -550,8 +663,13 @@ def _apply_one(catalog, schedule, difference):
         position = added.index(parameter)
         if position > 0 and schedule.field_names is not None:
             # Like adding it in the Builder: it joins a header group it lands inside, and a section
-            # column goes back into its section's order.
-            schedule.add_columns([parameter], after=added[position - 1])
+            # column goes back into its section's order. One its section doesn't list goes just after the
+            # section, as the schedule's own (user, 2026-12-23).
+            after = added[position - 1]
+            for _section, block in schedule.section_blocks():
+                if after in block and parameter not in block and after != block[-1]:
+                    after = block[-1]
+            schedule.add_columns([parameter], after=after)
         else:
             schedule.set_field_names(added)
         schedule.override_param(parameter, header_text=value["heading"], grid_column_width=value["inches"])
@@ -576,6 +694,9 @@ def _apply_one(catalog, schedule, difference):
             value["sort_group_fields"], value["show_grand_total"], value["show_grand_total_title"],
             value["show_grand_total_count"], value["grand_total_title"],
         )
+    elif kind == FILTERS:
+        # Raises if Revit filters by a column the database schedule doesn't have.
+        schedule.set_filters(value["filters"], value["filter_by_sheet"])
     elif kind == HEADER_GROUPS:
         _apply_header_groups(schedule, value)
     elif kind == COMMENTS:

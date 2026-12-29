@@ -1,7 +1,6 @@
 """Import Schedules From Revit: pick a Revit project's own schedules and make database schedules of them.
 
-The schedules come from the files the macro's ``ExportScheduleWidths`` writes (see
-``revit_schedule_import``).
+The schedules come from the project snapshots Sync with Revit keeps (see ``revit_schedule_import``).
 """
 
 import tkinter as tk
@@ -15,6 +14,7 @@ from revit_schedule_import import (
     revit_header_group_sources,
     schedule_candidates,
 )
+from revit_parameter_manager import filters_summary
 from table_view import CheckTable, HeaderSort, select_bar
 from ddm_windows import owned
 TITLE = "Import Schedules From Revit"
@@ -23,20 +23,8 @@ TITLE = "Import Schedules From Revit"
 class ScheduleImportWindows:
     """Mixin for ``DDMGUI``: the Import Schedules From Revit window."""
 
-    def open_schedule_import(self, folder=None):
-        """Import From Revit...: read the exports in ``folder`` (by default the ``revit-widths``
-        folder next to the database) and open the import window."""
-        found = self._choose_revit_exports(TITLE, "schedule exports", folder)
-        if found is None:
-            return None
-        exports, folder = found
-        return self._schedule_import_window(exports, folder)
-
-    def _schedule_import_window(self, exports, folder):
-        parent = getattr(self, "root", None)
-        window = tk.Toplevel(parent)
-        window.title(TITLE)
-        owned(window, parent)
+    def _schedule_import_window(self, exports, folder, container=None):
+        window, close, in_tab = self._revit_window(TITLE, container)
         candidates = schedule_candidates(self.catalog, exports)
         by_key = {candidate["key"]: candidate for candidate in candidates}
         names = {candidate["key"]: free_schedule_name(self.catalog, candidate["name"]) for candidate in candidates}
@@ -48,15 +36,16 @@ class ScheduleImportWindows:
         ttk.Label(
             top, wraplength=1000, justify="left",
             text=(f"From {folder}. Each schedule checked becomes a new database schedule with the columns "
-                  "that are in the database (matched by shared parameter GUID, then name), its families, "
-                  "headings, widths, hidden columns, formats, sorting and header groups. Columns not in the database and "
-                  "Revit's filters are left out; see the notes. The new schedule lists the elements whose "
-                  "IPS_GROUP_Schedule_Name is its filter value."),
+                  "that are in the database (matched by shared parameter GUID, then name), its "
+                  "headings, widths, hidden columns, formats, sorting, filters and header groups. Columns not in the "
+                  "database, and filter rules on them, are left out; see the notes. The new schedule lists the "
+                  "elements whose IPS_GROUP_Schedule_Name is its filter value and that pass its other filter rules. "
+                  "Add its families in the Schedule Builder."),
         ).pack(anchor="w", pady=(2, 0))
 
         bottom = ttk.Frame(window)
         bottom.pack(side="bottom", fill="x", padx=12, pady=(6, 12))
-        if hasattr(self, "add_undo_controls"):
+        if hasattr(self, "add_undo_controls") and not in_tab:
             self.add_undo_controls(window, bottom, refresh=self._close_on_undo(window, "Import Schedules From Revit")).pack(side="left")
         details = ttk.LabelFrame(window, text="Selected Schedule")
         details.pack(side="bottom", fill="x", padx=12, pady=(6, 0))
@@ -117,7 +106,8 @@ class ScheduleImportWindows:
             name_var.set(names[candidate["key"]])
             lines = [f"Columns: {', '.join(column['parameter'] for column in candidate['columns']) or 'none'}",
                      f"Families: {', '.join(candidate['families']) or 'none'}",
-                     f"Filter value: {candidate['filter_value'] or 'the schedule name'}"]
+                     f"Filter value: {candidate['filter_value'] or 'the schedule name'}",
+                     f"Other filters: {filters_summary(candidate['filters'], candidate.get('filter_by_sheet'))}"]
             notes.configure(text="\n".join(lines + candidate["notes"]))
 
         def rename(_event=None):
@@ -154,7 +144,7 @@ class ScheduleImportWindows:
                     "build them in Revit to replace the old ones.")
             if problems:
                 messagebox.showwarning(TITLE, "Not imported:\n" + "\n".join(problems), parent=window)
-            window.destroy()
+            close()
             return made
 
         tree.bind("<<TreeviewSelect>>", on_select)
@@ -164,10 +154,12 @@ class ScheduleImportWindows:
         picks.pack(side="left")
         import_button = ttk.Button(bottom, text="Import Checked", command=do_import, style="Action.TButton")
         import_button.pack(side="right")
-        ttk.Button(bottom, text="Close", command=window.destroy).pack(side="right", padx=(0, 6))
-        window.bind("<Escape>", lambda _event: window.destroy())
+        if not in_tab:
+            ttk.Button(bottom, text="Close", command=close).pack(side="right", padx=(0, 6))
+            window.bind("<Escape>", lambda _event: close())
         refresh()
-        self._fit_window(window, bottom, "1250x680", margin=24)
+        if not in_tab:
+            self._fit_window(window, bottom, "1250x680", margin=24)
 
         # For tests.
         window.tree, window.candidates, window.chosen, window.names = tree, candidates, chosen, names
@@ -182,7 +174,7 @@ class ScheduleImportWindows:
         groups onto ``schedule``, changing nothing else (user, 2026-12-11). Reads the same exports as
         Import Schedules From Revit; ``on_applied`` runs after a copy."""
         title = "Header Groups From Revit"
-        found = self._choose_revit_exports(title, "schedule exports", folder)
+        found = self._choose_revit_exports(title, "project snapshots", folder)
         if found is None:
             return None
         exports, folder = found
@@ -191,9 +183,7 @@ class ScheduleImportWindows:
         if not sources:
             messagebox.showinfo(
                 title,
-                f"None of the Revit schedules exported to\n{folder}\nhas header groups.\n\nExports from before "
-                "2026-12-10 don't include them: rebuild the macro (Save here, then build it in Revit) and run "
-                "ExportScheduleWidths again.",
+                f"None of the Revit schedules sent to\n{folder}\nhas header groups.",
                 parent=parent,
             )
             return None

@@ -75,15 +75,33 @@ def get_database_output_paths(database_path):
     }
 
 
-def get_revit_widths_folder(database_path):
-    """Where the macro's ExportScheduleWidths writes, one file per Revit project: a ``revit-widths``
-    folder next to the database. Revit writes these files, so they aren't Save outputs."""
-    return Path(database_path).parent / "revit-widths"
+def get_revit_snapshots_folder(database_path):
+    """Where Sync with Revit keeps one snapshot per Revit project: a ``revit-sync`` folder next to the
+    database (user, 2026-12-21). Revit writes these files, so they aren't Save outputs."""
+    return Path(database_path).parent / "revit-sync"
 
 def get_revit_sync_path(database_path):
     """Where the add-in (or the SendSchedulesToDatabase macro) writes a snapshot of a Revit project's
     schedules for this database. Not a Save output."""
     return get_database_output_paths(database_path)["macro"].with_suffix(".revit-sync.json")
+
+
+def get_revit_apply_path(database_path):
+    """Where Sync with Revit writes which schedules Revit should take the database's version of (Send to
+    Revit); the add-in asks first, applies them when it sees the save and removes the file."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".revit-apply.json")
+
+
+def get_family_read_request_path(database_path):
+    """Where the Families tab of Sync with Revit asks the add-in to read families' parameters (user,
+    2026-12-23); the add-in reads them, writes ``get_revit_families_path`` and removes this file."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".family-read.json")
+
+
+def get_revit_families_path(database_path):
+    """Where the add-in writes the families it read for the Families tab: each family's parameters as the
+    project has them. Not a Save output."""
+    return get_database_output_paths(database_path)["macro"].with_suffix(".revit-families.json")
 
 
 def get_linker_table_path(database_path):

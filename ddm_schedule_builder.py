@@ -1,5 +1,5 @@
 """The Schedule Builder: its window, held edits (Apply/Discard), column and family editing, Schedule
-Settings, the Sorting/Grouping window and the unit format editor. Moved out of ddm_gui.py
+Settings, the Filter and Sorting/Grouping windows and the unit format editor. Moved out of ddm_gui.py
 (consolidation #6, 2026-12-07) as a mixin, like the app's other windows."""
 
 import copy
@@ -8,14 +8,16 @@ from tkinter import messagebox, ttk
 from typing import List, Optional, Sequence
 
 from config.revit_unit_format_definitions import describe_unit_format
+from ddm_clipboard import context_menu
 from ddm_dropdown import SearchableCombobox
 from ddm_override_table import PROJECT_UNITS, OverrideTable, PlaceholderEntry
 from ddm_tables import text as cell_text
 from ddm_unit_format import open_unit_format_editor
 from ddm_windows import grab, owned
 from revit_parameter_manager import (
-    MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, Catalog, Param, can_have_unit_format,
-    normalized_sorting, totals_option,
+    MAX_SCHEDULE_FILTERS, MAX_SORT_GROUP_FIELDS, SCHEDULE_FILTER_PARAM, TOTALS_OPTIONS, VALUELESS_FILTER_CONDITIONS,
+    Catalog, Param, can_have_unit_format, filter_condition_label, filter_conditions_for, normalized_filters,
+    normalized_sorting, schedule_filter, totals_option,
 )
 
 
@@ -181,10 +183,29 @@ class ScheduleBuilderWindows:
             filter_entry.insert(0, schedule.filter_value)
         filter_entry.grid(row=0, column=2, sticky="ew", pady=2)
 
+        # The rest of Revit's Filter tab (2026-12-22): its other rules and Filter by sheet, in its own window.
+        filters_row = ttk.Frame(box)
+        filters_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        filters_label = ttk.Label(filters_row, text=schedule.filters_summary())
+
+        def filters_saved():
+            filters_label.configure(text=schedule.filters_summary())
+            filter_entry.delete(0, "end")
+            if schedule.filter_value:
+                filter_entry.insert(0, schedule.filter_value)
+            filter_entry._show_if_empty()
+
+        ttk.Button(
+            filters_row, text="Filter...",
+            command=lambda: self._open_filter_window(box.winfo_toplevel(), schedule, filters_saved),
+        ).pack(side="left")
+        filters_label.pack(side="left", padx=(8, 0))
+        box.filters_label = filters_label  # for tests
+
         # Sorting/Grouping (with Itemize Every Instance) is its own window, as in Revit.
-        ttk.Label(box, text="Sorting/Grouping", style="Section.TLabel").grid(row=1, column=0, sticky="w")
+        ttk.Label(box, text="Sorting/Grouping", style="Section.TLabel").grid(row=2, column=0, sticky="w")
         sorting_row = ttk.Frame(box)
-        sorting_row.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        sorting_row.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         sorting_label = ttk.Label(sorting_row, text=schedule.sorting_summary())
         ttk.Button(
             sorting_row, text="Sorting/Grouping...",
@@ -194,15 +215,15 @@ class ScheduleBuilderWindows:
         sorting_label.pack(side="left", padx=(8, 0))
         box.sorting_label = sorting_label  # for tests
 
-        ttk.Label(box, text="View Template", style="Section.TLabel").grid(row=2, column=0, sticky="w")
+        ttk.Label(box, text="View Template", style="Section.TLabel").grid(row=3, column=0, sticky="w")
         template_entry = PlaceholderEntry(box, placeholder="None (Name of a Revit Schedule View Template)")
         if schedule.view_template:
             template_entry.insert(0, schedule.view_template)
-        template_entry.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        template_entry.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
 
-        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=3, column=0, sticky="w")
+        ttk.Label(box, text="Schedule Notes", style="Section.TLabel").grid(row=4, column=0, sticky="w")
         notes_row = ttk.Frame(box)
-        notes_row.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        notes_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         notes_count = ttk.Label(notes_row)
         notes_count.pack(side="left", padx=(8, 0))
 
@@ -223,9 +244,9 @@ class ScheduleBuilderWindows:
         update_notes_count()
 
         # A schedule too wide for a sheet: split into parts kept in step with it.
-        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=4, column=0, sticky="w")
+        ttk.Label(box, text="Sheet Parts", style="Section.TLabel").grid(row=5, column=0, sticky="w")
         parts_row = ttk.Frame(box)
-        parts_row.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
+        parts_row.grid(row=5, column=1, columnspan=2, sticky="ew", padx=(12, 0), pady=2)
         parts_label = ttk.Label(parts_row, text=schedule.sheet_parts_summary())
         ttk.Button(
             parts_row, text="Sheet Parts...",
@@ -248,6 +269,168 @@ class ScheduleBuilderWindows:
             entry.bind("<FocusOut>", save, add="+")
         box.save = save  # for tests
         return box
+
+    def _set_schedule_filters(self, schedule_name: str, filter_value: str, filters: list, filter_by_sheet: bool):
+        """Set a schedule's Filter tab: the filter value (blank means its name), its other rules and Filter by sheet."""
+        schedule = self._get_schedule(schedule_name)
+        schedule.set_filters(filters, filter_by_sheet)
+        filter_value = cell_text(filter_value)
+        schedule.filter_value = None if not filter_value or filter_value == schedule.name else filter_value
+        self.validate_all()
+
+    def _open_filter_window(self, parent, schedule, on_saved=None):
+        """The Filter window, laid out and worded like Revit's Filter tab (user, 2026-12-22).
+
+        Filter by sheet, then eight rules of column, condition and value. The first is always
+        IPS_GROUP_Schedule_Name equals the filter value (its value can be set here); the others filter by the
+        schedule's columns, hidden ones too. A rule is available once the one above it filters by something,
+        and its value once its condition takes one. OK saves; Cancel doesn't.
+        """
+        none = "(none)"
+        columns = [name for name in self._get_schedule_parameter_names(schedule)
+                   if name in set(schedule.filterable_column_names())]
+
+        def dtype_of(name):
+            return getattr(self.catalog.get_column(name), "dtype", None)
+
+        def condition_labels(name, current=None):
+            labels = [filter_condition_label(condition) for condition in filter_conditions_for(dtype_of(name))]
+            if current and current not in labels:
+                labels.append(current)  # one Revit has that this column wouldn't offer: kept
+            return labels
+
+        window = tk.Toplevel(parent)
+        window.title("Filter")
+        owned(window, parent, fixed_size=True)
+        grab(window)
+        body = ttk.Frame(window, padding=(12, 12, 12, 0))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        by_sheet_var = tk.BooleanVar(value=schedule.filter_by_sheet)
+        ttk.Checkbutton(body, text="Filter by sheet", variable=by_sheet_var).grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
+
+        # The first rule: the filter value's own. Its column and condition can't change.
+        ttk.Label(body, text="Filter by:").grid(row=1, column=0, sticky="w", pady=2)
+        own_combo = SearchableCombobox(body, values=[SCHEDULE_FILTER_PARAM], width=34)
+        own_combo.set(SCHEDULE_FILTER_PARAM)
+        own_combo.state(["disabled"])
+        own_combo.grid(row=1, column=1, sticky="ew", padx=(8, 8), pady=2)
+        own_condition = SearchableCombobox(body, values=[filter_condition_label("Equal")], width=26)
+        own_condition.set(filter_condition_label("Equal"))
+        own_condition.state(["disabled"])
+        own_condition.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=2)
+        own_value = PlaceholderEntry(body, placeholder=schedule.name, width=30)
+        if schedule.filter_value:
+            own_value.insert(0, schedule.filter_value)
+        own_value.grid(row=1, column=3, sticky="ew", pady=2)
+
+        rules = []
+        for index in range(MAX_SCHEDULE_FILTERS - 1):
+            saved = schedule.filters[index] if index < len(schedule.filters) else None
+            parameter = saved["parameter"] if saved else none
+            rule = {
+                "saved": saved,
+                "parameter": tk.StringVar(value=parameter),
+                "condition": tk.StringVar(value=filter_condition_label(saved["condition"]) if saved else
+                                          filter_condition_label("Equal")),
+                "value": tk.StringVar(value=saved["value"] if saved else ""),
+            }
+            row = index + 2
+            rule["label"] = ttk.Label(body, text="And:")
+            rule["label"].grid(row=row, column=0, sticky="w", pady=2)
+            rule["combo"] = SearchableCombobox(body, textvariable=rule["parameter"], values=[none] + columns,
+                                               state="readonly", width=34)
+            rule["combo"].grid(row=row, column=1, sticky="ew", padx=(8, 8), pady=2)
+            rule["condition_combo"] = SearchableCombobox(
+                body, textvariable=rule["condition"], state="readonly", width=26,
+                values=condition_labels(parameter, rule["condition"].get()) if saved else [])
+            rule["condition_combo"].grid(row=row, column=2, sticky="ew", padx=(0, 8), pady=2)
+            rule["value_combo"] = ttk.Combobox(body, textvariable=rule["value"], width=30)
+            rule["value_combo"].grid(row=row, column=3, sticky="ew", pady=2)
+            rules.append(rule)
+
+        def enable(widget, on, readonly=False):
+            widget.state(["!disabled"] if on else ["disabled"])
+            if on and readonly:
+                widget.state(["readonly"])
+
+        def column_changed(rule):
+            # A new column: its data type's conditions, keeping the condition when it still applies.
+            name = rule["parameter"].get()
+            labels = condition_labels(name) if name != none else []
+            rule["condition_combo"].configure(values=labels)
+            if labels and rule["condition"].get() not in labels:
+                rule["condition"].set(labels[0])
+            rule["value_combo"].configure(values=["Yes", "No"] if dtype_of(name) == "Yes/No" else [])
+            refresh()
+
+        def refresh(*_args):
+            # As in Revit: a rule is available once the one above filters by something; its condition once it
+            # filters by something itself; its value once the condition takes one.
+            available = True
+            for rule in rules:
+                chosen = available and rule["parameter"].get() != none
+                enable(rule["label"], available)
+                enable(rule["combo"], available, readonly=True)
+                enable(rule["condition_combo"], chosen, readonly=True)
+                condition = schedule_filter("x", rule["condition"].get())["condition"] if chosen else None
+                enable(rule["value_combo"], chosen and condition not in VALUELESS_FILTER_CONDITIONS)
+                available = chosen
+
+        for rule in rules:
+            rule["parameter"].trace_add("write", lambda *_args, rule=rule: column_changed(rule))
+            rule["condition"].trace_add("write", refresh)
+            name = rule["parameter"].get()
+            rule["value_combo"].configure(values=["Yes", "No"] if dtype_of(name) == "Yes/No" else [])
+        refresh()
+
+        def chosen_filters():
+            filters = []
+            for rule in rules:
+                parameter = rule["parameter"].get()
+                if parameter == none:
+                    break  # the rules below a (none) are unavailable, as in Revit
+                saved = rule["saved"]
+                # A rule read from Revit keeps how Revit holds its value while it stays on the same column.
+                kind = saved.get("kind") if saved and saved["parameter"] == parameter else None
+                filters.append(schedule_filter(parameter, rule["condition"].get(), rule["value"].get(), kind))
+            return filters
+
+        def ok():
+            try:
+                filters = chosen_filters()
+            except ValueError as exc:
+                messagebox.showerror("Filter", str(exc), parent=window)
+                return
+            value = own_value.get().strip()
+            value = "" if value == schedule.name else value
+            unchanged = (
+                normalized_filters(filters, by_sheet_var.get())
+                == normalized_filters(schedule.filters, schedule.filter_by_sheet)
+                and [rule.get("kind") for rule in filters] == [rule.get("kind") for rule in schedule.filters]
+                and value == (schedule.filter_value or "")
+            )
+            if not unchanged:
+                try:
+                    self._set_schedule_filters(schedule.name, value, filters, by_sheet_var.get())
+                except ValueError as exc:
+                    messagebox.showerror("Filter", str(exc), parent=window)
+                    return
+            window.destroy()
+            if not unchanged and on_saved is not None:
+                on_saved()
+
+        buttons = ttk.Frame(window, padding=(12, 8, 12, 12))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text="OK", command=ok, style="Action.TButton").pack(side="right", padx=(0, 8))
+        window.bind("<Escape>", lambda _event: window.destroy())
+        window.rules = rules  # for tests
+        window.by_sheet_var, window.own_value = by_sheet_var, own_value
+        window.ok = ok
+        return window
 
     def _set_schedule_sorting(self, schedule_name: str, sorting: dict, itemize: bool):
         """Set a schedule's Sorting/Grouping: its Sort by and Then by levels, grand totals and Itemize."""
@@ -523,10 +706,20 @@ class ScheduleBuilderWindows:
                 f"Added to the right of {after}." if after
                 else "Added at the right end (select a column first to add to its right)."
             )
-            return self._pick_names(
+
+            def create_new():
+                # Create New... (user, 2026-12-28): the Add Parameter window; the new parameter joins the schedule.
+                window = self._open_param_name_builder(on_added=lambda param: add([param.name]))
+                if window is not None:
+                    owned(window, bar.winfo_toplevel())
+                return window
+
+            picker = self._pick_names(
                 bar.winfo_toplevel(), f"Add Parameters to {schedule.name}", choices, add, hint,
-                disabled_names=columns,
+                disabled_names=columns, other_buttons=[("Create New...", create_new)],
             )
+            picker.create_new = create_new  # for tests
+            return picker
 
         def remove_parameters():
             names = selected("parameter")
@@ -536,6 +729,15 @@ class ScheduleBuilderWindows:
                     parent=bar,
                 )
                 return
+            # A section comes whole (user, 2026-12-23): its columns are hidden here, or taken out of the section.
+            in_sections = [name for name in names if self.catalog.section_of_column(schedule, name) is not None]
+            if in_sections:
+                if not self._remove_section_columns(bar.winfo_toplevel(), schedule, in_sections):
+                    return
+                names = [name for name in names if name not in in_sections]
+                if not names:
+                    on_change(in_sections)
+                    return
             if not messagebox.askyesno(
                 "Remove Parameters",
                 "Remove these columns from the schedule? Their column settings and Schedule Default "
@@ -550,36 +752,13 @@ class ScheduleBuilderWindows:
             names = selected("parameter")
             if not names:
                 messagebox.showinfo(
-                    "Move Parameters", "Select the columns to move first: click their headers or names.",
-                    parent=bar,
+                    "Move Parameters", "Select the columns to move first: click their headers or names, or a "
+                    "section's band.", parent=bar,
                 )
                 return
-            try:
-                moved = self._move_schedule_parameters(schedule.name, names, step)
-            except ValueError as exc:
-                # A move inside one section can only be made in the section: offer that.
-                sections = {self.catalog.section_of_column(schedule, name) for name in names}
-                section = sections.pop() if len(sections) == 1 else None
-                if section is None or not set(names) <= set(section.own_parameter_names):
-                    messagebox.showwarning("Move Parameters", str(exc), parent=bar)
-                    return
-                if self._ask_section_scope(
-                    bar.winfo_toplevel(), "Move Section Columns",
-                    f"These columns are in section '{section.name}', which sets their order. Move them in the "
-                    f"section, for every schedule using it?", section, schedule_only=False,
-                ) != "section":
-                    return
-                result = {}
-
-                def change():
-                    result["moved"] = self.catalog.move_in_section(
-                        section, names, step, shown={param.name for param in schedule.params})
-
-                if self._section_edit(bar, "Move Section Columns", change) and result.get("moved"):
-                    on_change(names)
-                return
+            moved = self._move_selection(bar.winfo_toplevel(), schedule, names, step)
             if moved:
-                on_change(names)
+                on_change(moved)
 
         def add_families():
             linked = {fam.name for fam in schedule.fams}
@@ -592,7 +771,17 @@ class ScheduleBuilderWindows:
                 self._link_schedule_families(schedule.name, names)
                 on_change()
 
-            return self._pick_names(bar.winfo_toplevel(), f"Add Families to {schedule.name}", choices, add)
+            def create_new():
+                # Create New... (user, 2026-12-28): the Add Family window; the new family joins the schedule.
+                window = self._open_add_family_window(on_added=lambda fam: add([fam.name]))
+                if window is not None:
+                    owned(window, bar.winfo_toplevel())
+                return window
+
+            picker = self._pick_names(bar.winfo_toplevel(), f"Add Families to {schedule.name}", choices, add,
+                                      other_buttons=[("Create New...", create_new)])
+            picker.create_new = create_new  # for tests
+            return picker
 
         def remove_families():
             names = selected("family")
@@ -627,7 +816,8 @@ class ScheduleBuilderWindows:
 
         def refresh_sections():
             used = [section.name for section, _use in schedule._used_sections()]
-            sections_label.configure(text="Sections: " + ", ".join(used) if used else "")
+            # The Section row names them; here, just how many (user, 2026-12-23: the list ran off the window).
+            sections_label.configure(text=f"Sections: {len(used)} (named in the Section row)" if used else "")
 
         refresh_sections()
         bar.refresh_sections = refresh_sections
@@ -665,8 +855,227 @@ class ScheduleBuilderWindows:
                 "hidden setting and width. Its header override and Schedule Default Values go.")
         return self._pick_names(
             parent, f"Swap {old_name} for Another Parameter", choices, swap, hint, single=True, action="Swap",
-            other_buttons=[("Rename Parameter Instead...", rename)], disabled_names=columns,
+            other_buttons=[("Edit Parameter Instead...", rename)], disabled_names=columns,
         )
+
+    # --- sections shown in the Schedule Builder (user, 2026-12-23) -----------------
+
+    def _section_colour(self, section):
+        """A section keeps its colour wherever it moves or shows: picked by its place in the database's list."""
+        return next((index for index, item in enumerate(self.catalog.sections) if item.guid == section.guid), 0)
+
+    def _nested_section_bands(self, section, present, level=0, hidden=(), top=True, name=None, members=None):
+        """Bands for ``section`` and, a level down each, the sections inside it (user, 2026-12-28: nested
+        sections shown like the group levels). ``present``: the columns the table has. ``members`` stands in
+        for the section's own (an unsaved draft in the section window); ``name`` for its name."""
+        names = [item for item in (section.parameter_names if members is None else self._members_names(members))
+                 if item in present]
+        if not names:
+            return []
+        inner = [self.catalog.get_section_by_guid(member["section"])
+                 for member in (section.members if members is None else members) if isinstance(member, dict)]
+        inner = [item for item in inner if item is not None]
+        title = name or section.name
+        lines = [f"Section: {title} ({len(names)} columns)"]
+        if level:
+            lines.append(f"Inside the section above it (level {level + 1}).")
+        if section.caption and members is None:
+            lines.append(f"Caption: {section.caption}")
+        if inner:
+            lines.append("Includes: " + ", ".join(item.name for item in inner))
+        if hidden is not None:
+            shown_hidden = [item for item in names if item in hidden]
+            if shown_hidden:
+                lines.append(f"Hidden here: {len(shown_hidden)} of {len(names)}")
+        lines.append("Click to select it; right-click for more." if top else "Click to select its columns.")
+        bands = [{"name": title, "parameter_names": names, "tooltip": "\n".join(lines), "guid": section.guid,
+                  "colour": self._section_colour(section), "level": level, "top": top}]
+        for item in inner:
+            bands += self._nested_section_bands(item, present, level + 1, hidden, top=False)
+        return bands
+
+    def _members_names(self, members):
+        names = []
+        for member in members:
+            if isinstance(member, dict):
+                inner = self.catalog.get_section_by_guid(member["section"])
+                names += inner.parameter_names if inner is not None else []
+            else:
+                names.append(member)
+        return names
+
+    def _schedule_section_bands(self, schedule):
+        """The Schedule Builder's Section rows: one band per section the schedule uses, over its columns, and
+        the sections inside each on the rows below. Hovering names a section's caption, the sections inside it
+        and how many of its columns are hidden here."""
+        present = {param.name for param in schedule.params}
+        bands = []
+        for section, _names in schedule.section_blocks():
+            bands += self._nested_section_bands(section, present, hidden=schedule.hidden_field_names)
+        return bands
+
+    def _section_band_menu(self, form, schedule, band, x_root, y_root, refresh, reopen):
+        """Right-click on a section band: open the section, show or hide its columns here, or stop using it."""
+        section = self.catalog.get_section_by_guid(band["guid"])
+        if section is None:
+            return None
+        names = list(band["parameter_names"])
+        hidden = [name for name in names if name in schedule.hidden_field_names]
+
+        def set_hidden(value):
+            for name in names:
+                schedule.set_field_hidden(name, value)
+            self.validate_all()
+            refresh()
+
+        def open_section():
+            window = self.open_section_window(section, on_saved=lambda _section: reopen())
+            owned(window, form)
+            return window
+
+
+        def stop_using(remove):
+            what = ("Remove section '{0}' and its {1} columns from '{2}'?" if remove else
+                    "Stop using section '{0}' in '{2}'? Its {1} columns stay as the schedule's own, and section "
+                    "edits no longer reach them.").format(section.name, len(band["parameter_names"]), schedule.name)
+            if not messagebox.askyesno("Remove Section" if remove else "Stop Using Section", what, parent=form):
+                return
+            (schedule.remove_section if remove else schedule.detach_section)(section)
+            self.validate_all()
+            refresh()
+
+        linked = band.get("top", True)
+        menu = context_menu(form, [
+            (f"Open Section '{section.name}'...", open_section),
+            (f"Show All {len(names)} Columns Here", (lambda: set_hidden(False)) if hidden else None),
+            ("Hide All Its Columns Here", (lambda: set_hidden(True)) if len(hidden) < len(names) else None),
+            # The schedule links to the outermost section only: change a section inside it there.
+            ("Stop Using Section (Keep Columns)...", (lambda: stop_using(False)) if linked else None),
+            ("Remove Section From Schedule...", (lambda: stop_using(True)) if linked else None),
+        ])
+        form.section_menu = menu  # for tests
+        menu.tk_popup(x_root, y_root)
+        return menu
+
+    def _move_selection(self, parent, schedule, names, step):
+        """Move Left / Move Right (user, 2026-12-23): a section moves as one. Columns of the schedule's
+        own move one place; a selection touching a section moves the whole section past the next section,
+        header group or column. Part of one section selected: ask whether to move the whole section, or
+        those columns inside the section (for every schedule using it). Returns the names to keep
+        selected, or ``None`` when nothing moved."""
+        blocks = schedule.section_blocks()
+        touched = [(section, block) for section, block in blocks if set(names) & set(block)]
+        if not touched:
+            try:
+                return names if self._move_schedule_parameters(schedule.name, names, step) else None
+            except ValueError as exc:
+                messagebox.showwarning("Move Parameters", str(exc), parent=parent)
+                return None
+        whole = [name for _section, block in touched for name in block]
+        partial = [(section, block) for section, block in touched if not set(block) <= set(names)]
+        if len(touched) == 1 and partial:
+            section = touched[0][0]
+            inner = self.catalog.section_of_column(schedule, names[0])
+            if set(names) <= set(touched[0][1]) and inner is not None and all(
+                    self.catalog.section_of_column(schedule, name) is inner for name in names) \
+                    and set(names) <= set(inner.own_parameter_names):
+                choice = self._ask_move_in_section(parent, section, inner, names)
+                if choice is None:
+                    return None
+                if choice == "inside":
+                    result = {}
+
+                    def change():
+                        # Past the next column this schedule shows (hidden ones are skipped).
+                        result["moved"] = self.catalog.move_in_section(inner, names, step, shown={
+                            param.name for param in schedule.params if param.name not in schedule.hidden_field_names})
+
+                    return names if self._section_edit(parent, "Move Section Columns", change) and result.get(
+                        "moved") else None
+        try:
+            moved = schedule.move_sections(names, step)
+        except ValueError as exc:
+            messagebox.showwarning("Move Section", str(exc), parent=parent)
+            return None
+        if not moved:
+            return None
+        self.validate_all()
+        return list(dict.fromkeys(list(names) + whole))
+
+    def _remove_section_columns(self, parent, schedule, names):
+        """Remove Parameter on a section's columns: **Hide in This Schedule**, or **Remove From Section**
+        (every schedule using it). ``True`` when done, ``False`` when cancelled or refused."""
+        owners = {}
+        for name in names:
+            owners.setdefault(self.catalog.section_of_column(schedule, name), []).append(name)
+        listed = "\n".join(f"  {name} (section '{section.name}')" for section, items in owners.items() for name in items)
+        using = sorted({other.name for section in owners for other in self.catalog.schedules_using(section)})
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title("Remove Section Columns")
+        ttk.Label(dialog, wraplength=540, justify="left", text=(
+            f"These columns come from sections, and a section comes whole:\n\n{listed}\n\n"
+            f"Hide them in '{schedule.name}' only, or remove them from the section, which takes them off all "
+            f"{len(using)} schedule(s) using it?")).pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(buttons, text=f"Remove From Section ({len(using)} Schedules)",
+                   command=lambda: choose("section")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Hide in This Schedule", command=lambda: choose("hide"),
+                   style="Action.TButton").pack(side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        dialog.choose = choose  # for tests
+        grab(dialog)
+        dialog.wait_window()
+        if answer["value"] == "hide":
+            for name in names:
+                schedule.set_field_hidden(name, True)
+            self.validate_all()
+            return True
+        if answer["value"] == "section":
+            def change():
+                for section, items in owners.items():
+                    members = [member for member in section.members if member not in items]
+                    self.catalog.update_section(section, members=members)
+            return self._section_edit(parent, "Remove Section Columns", change)
+        return False
+
+    def _ask_move_in_section(self, parent, section, inner, names):
+        """Part of a section is selected: "whole" (move the section), "inside" (move the columns in
+        section ``inner``, for every schedule using it) or ``None``."""
+        using = self.catalog.schedules_using(inner)
+        dialog = tk.Toplevel(parent)
+        owned(dialog, parent, fixed_size=True)
+        dialog.title("Move Section Columns")
+        where = f"section '{inner.name}'" + (f" (inside '{section.name}')" if inner is not section else "")
+        ttk.Label(dialog, wraplength=520, justify="left", text=(
+            f"{len(names)} column(s) of {where} are selected.\n\nMove the whole section '{section.name}' in this "
+            f"schedule, or move these columns inside the section? The section sets its columns' order, so that "
+            f"changes all {len(using)} schedule(s) using it.")).pack(padx=16, pady=(16, 12), anchor="w")
+        buttons = ttk.Frame(dialog)
+        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        answer = {"value": None}
+
+        def choose(value):
+            answer["value"] = value
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=lambda: choose(None)).pack(side="right")
+        ttk.Button(buttons, text=f"Move Inside Section ({len(using)} Schedules)",
+                   command=lambda: choose("inside")).pack(side="right", padx=(0, 6))
+        ttk.Button(buttons, text="Move Whole Section", command=lambda: choose("whole"),
+                   style="Action.TButton").pack(side="right", padx=(0, 6))
+        dialog.bind("<Escape>", lambda _event: choose(None))
+        grab(dialog)
+        dialog.wait_window()
+        return answer["value"]
 
     # --- section edits from the Schedule Builder (user, 2026-12-11) ---------------
 
@@ -948,6 +1357,7 @@ class ScheduleBuilderWindows:
                 grid_column_widths=[self._get_schedule_grid_column_width(schedule, name) for name in parameter_names],
                 selected_names=selected_parameters,
                 format_rows=format_rows(),
+                section_bands=self._schedule_section_bands(schedule),
             )
             table.see_columns(selected_parameters)
             edit_buttons.refresh_sections()
@@ -1199,13 +1609,20 @@ class ScheduleBuilderWindows:
                 table, rows_builder, selected_name, row_index, column_index,
                 on_columns_changed=parameter_changed,
             ),
-            on_cell_action=lambda row_index, column_index: self._add_parameter_from_table(
+            on_cell_action=lambda row_index, column_index: self._family_cell_action(
                 table, rows_builder, row_index, column_index
             ),
             on_family_action=lambda family_name: self._add_all_parameters_to_family(table, rows_builder, family_name),
+            # Edit Parameters... (user, 2026-12-28): the Family Parameters window, then redraw.
+            on_family_extra_action=lambda family_name, _text: self._open_family_params_window(
+                self.catalog.get_family(family_name), on_saved=lambda: table.set_rows(rows_builder())),
+            cell_menu=lambda row_index, column_index: self._family_cell_menu(table, rows_builder, row_index, column_index),
             grid_column_widths=[
                 self._get_schedule_grid_column_width(schedule, name) for name in parameter_names
             ],
+            section_bands=self._schedule_section_bands(schedule),
+            on_section_menu=lambda band, x, y: self._section_band_menu(form, schedule, band, x, y, refresh_columns,
+                                                                    reopen),
         )
 
         if view:

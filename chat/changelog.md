@@ -2,6 +2,327 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Sync with Revit checks that an update went through
+- User: after Apply and Update Revit the sync window didn't show the changes; add a check that they were made and
+  mark them synced.
+- Add-in: after Update (the request) and after Apply (a save), `SyncWatcher.SendBack` sends the database's
+  schedules back quietly (`SendSchedules(quiet, no review, no other schedules)`), so DDM's snapshot is current.
+- DDM: Apply reopens Sync with Revit on what's left. Sent schedules show "Sent: waiting for Revit" and are locked
+  (`awaiting`; also read from a request still waiting, `_waiting_request`). The window checks every two seconds for
+  a send newer than the request, then reopens with `checked`: "Synced: Revit updated all N schedule(s)...", or
+  which still differ (`sync_status_text`).
+- The add-in part isn't compiled or run in Revit yet.
+
+## 2026-12-28: Unit Format rows in Sync with Revit read in words
+- User: make the Changes tab's Unit Format rows readable. Both sides showed raw format data; they now read as the
+  Schedule Builder shows formats ("Feet, ft, 0.125"; "Project Units, digit grouping"; Project Units for none or
+  Revit's "use project settings") (`revit_sync._format_text`, using `describe_unit_format` with the column's data
+  type). What Keep Revit's applies is unchanged.
+
+## 2026-12-28: Sheet parts never break up a section; Type/Default Value wording; families first (plan)
+- User: sheet parts work well, but the default split should never break up sections.
+  `Schedule.auto_sheet_part_breaks` now packs whole units (`column_units`: sections with what's inside them, and
+  the schedule's own header groups); one wider than a part breaks at its inner sections' edges, else column by
+  column. Breaks set by hand are unchanged. On the 2026-12-28 database (`ddm-data/ddm-data/database.ddm.json`):
+  the Enthalpy Energy Recovery AHU's worked-out split had broken section `AHU ER EER (2)`; it now breaks just
+  before it, where the user's own first break is. All three split schedules use breaks set by hand, none splitting
+  a section, so nothing they build changes.
+- Type/Default Value wording also on the Parameters tab column, the Add Parameter field and the Override Rules.
+- Plan: families first in the sync process, connected to schedule sync (new parameters must reach families
+  before schedules can schedule them).
+
+## 2026-12-28: Family values compare as numbers (1 matches 1.000000)
+- User, testing in Revit: DDM's 1 showed as a value difference from Revit's 1.000000 in the Families tab.
+- `family_sync.values_match`: text ignoring case, Yes/No as 1/0, numbers by value (a unit on one side only is
+  ignored; DDM's number rounded to the decimals Revit shows, so 0.3333 matches 0.333). Keep Revit's stores a bare
+  number without trailing zeros (`plain_value`). The add-in's own check before updating a family uses the same rule
+  (`FamilySync.SameValue`), so it doesn't reset values that already match.
+
+## 2026-12-28: Schedule names on elements follow renames; primaries only; blanks filled
+- User: schedules should show primary elements only, and families should still filter correctly when a schedule
+  is renamed; update elements' IPS_GROUP_Schedule_Name whenever the schedule is updated (steps 1, 2 and 3).
+- Add-in (`DdmScheduleRoutine.DdmUpdateElementScheduleNames`, run by `DdmBuild` before building, one transaction):
+  1. old filter value (last-synced spec) -> new on every element with it; 2. database schedule names cleared on
+  linked Detail Items (3D model elements and linked families that are themselves on a schedule keep theirs);
+  3. blank names filled for families on exactly one schedule. The routine now takes the Linker data and
+  `FamilySchedules` (new optional `family_schedules` in the schedules file, read by `DdmScheduleData`).
+- Python: `family_schedule_data` writes `family_schedules`; `linker_tag_parameter_names` never includes the
+  schedule name.
+- Saved the multi-line `IPS_LINKER_ScheduleFilter` rework as future development in plan.md.
+- Not compiled or run in Revit yet.
+
+## 2026-12-28: Type values reach the RF Tools export; Type/Default Value row
+- User: type values weren't coming through in the RF Tools export; call the row Type/Default Value and treat it
+  as such. Cause: a value set on a schedule's family row was a Schedule Default Value, which the RF Tools export
+  (one template per family) never reads; the live database had four on Type parameter `IPS_TAG_EquipID_Abbrev`
+  (FUME HOOD SCHEDULE: ARM, BSC, CH, FH), exported as the parameter's `xxx`.
+- A Type parameter's value is now the family's: `Catalog.apply_override` sends a schedule-level value on a Type
+  parameter (`is_type_value`, the family's own Instance or Type included; not the schedule filter parameter) to
+  the family; `Schedule.resolved_family_params` ignores a schedule value on one; loading moves older ones to the
+  family (`move_type_values_to_families`, after a JSON or CSV load) unless the family has another value.
+- The row label is **Type/Default Value** in the Schedule Builder, family and section tables; the Builder shows
+  a Type parameter's value as the family's.
+
+## 2026-12-28: Edit Parameter Instead... opens the Parameter Name Builder
+- User: the Rename Parameter Instead button (in the Swap window that clicking a column's Name opens, in the
+  Schedule Builder and the section window) should lead to the edit parameter window so the naming scheme is
+  followed, and be called Edit Parameter Instead.... It opens `_open_param_name_builder` for that parameter;
+  `on_renamed` redraws the table after the rename. Before, it renamed by typing in the cell.
+- Fix: a rename from the section window left its unsaved draft with the old name, so saving would have put the
+  old name back. The draft now takes the new name, with its hidden state, header and groups (`replace_member`).
+
+## 2026-12-28: Header Group Level rows
+- User: the "Group Level N" row labels in the Schedule Builder and section window are now "Header Group Level N",
+  next to the "Section Level N" rows.
+
+## 2026-12-28: Remove a parameter from a family in the Schedule Builder
+- User: a remove button in the Schedule Builder, not just Add Parameter to Family; option (a), all three:
+  - each family's first row is **In This Family**: **Remove** where the family has the column's parameter, the
+    Add Parameter to Family button where it doesn't, **Common** for IPS_GROUP_*;
+  - right-click a family's cell for Remove (or Add) (`OverrideTable(cell_menu=)`, `_family_cell_menu`);
+  - **Edit Parameters...** under the family's name opens the Family Parameters window
+    (`family_extra_actions`, `on_family_extra_action`; `_open_family_params_window(on_saved=)`).
+- `Catalog.remove_family_param` also clears the family's Schedule Default Values for it on every schedule (they
+  were left behind before); the Families tab's remove and Family Parameters window use it.
+
+## 2026-12-28: Duplicate buttons on the Families and Parameters tabs
+- User: a duplicate button on the Families and Parameters tabs. **Duplicate Family...** (`ask_duplicate_family`,
+  `Catalog.duplicate_family`, `family_copy_name`) copies the selected family right after it, with its overrides,
+  and optionally onto its schedules with their Schedule Default Values. On the Parameters tab the existing
+  **Copy Parameter...** (the Add Parameter window filled in from the selected one) is renamed **Duplicate
+  Parameter...**, matching Duplicate Schedule....
+## 2026-12-28: Families tab in Sync with Revit (branch `family-sync-tab`)
+- User: tabs for schedules and families; sync a single family at a time. George's choices (as recommended): DDM
+  asks Revit for one family and Revit reads it; Revit updates that family in place, keeping instances; Keep
+  Revit's writes the family's settings into DDM as the family's own overrides.
+- Sync with Revit has **Schedules** (Changes, New Schedules, Column Widths) and **Families** tabs
+  (`ddm_sync_window`, `ddm_family_sync.FamilySyncWindows`).
+- Python (`family_sync.py`): `family_differences` compares Revit's read family with `family_parameter_data`'s
+  entry (by GUID when shared, else name): missing / only in Revit / Instance or Type / Group Under / Formula /
+  Value. `take_revit` applies Revit's rows as family overrides (or adds/removes the parameter);
+  `update_request` gives the apply request's families with the Revit-only parameters to remove.
+  `write_read_request` writes `<database>.family-read.json`; the add-in answers in
+  `<database>.revit-families.json`. `sync_choices.write_apply_request` takes `families` and adds to a request
+  still waiting for the same project.
+- Add-in: `SyncWatcher` watches the read request (`ReadFamilies` → `FamilySync.Read`, merged into the families
+  file per project). `AskAboutRequest` also lists the request's families; Update runs `UpdateFamilies` →
+  `FamilySync.UpdateInPlace` (EditFamily, `Update` removing only the chosen extras, `LoadFamily` over itself with
+  parameter values, record, read again). `AddinSettings.FamilyReadRequestPath` / `RevitFamiliesPath`.
+- Not compiled or run in Revit yet.
+
+## 2026-12-28: Add Parameter window scrolls; buttons always in view
+- User: the window's fixed size no longer fit its contents. The Add Parameter / Copy Parameter / rename window
+  (`_open_param_name_builder`) now keeps its buttons pinned at the bottom and scrolls everything else
+  (`_scrolling_body`; the scroll bar shows only when needed). The empty "Long Name Detected" line under "Edit the
+  New Name..." no longer leaves a gap: it shows only when the name is too long.
+
+## 2026-12-28: Create New... in the Schedule Builder's Add Parameters
+- User: a Create New button in Schedule Builder > Add Parameters that opens the create parameter window. It opens
+  the Parameter Name Builder (Add Parameter); the new parameter is added to the schedule after the selected column
+  (`_open_param_name_builder(on_added=...)`). Add Families has one too: it opens Add Family, and the new family
+  is linked to the schedule (`_open_add_family_window(on_added=...)`).
+
+## 2026-12-28: Nested sections shown like the group levels
+- User: a graphic display of nested sections in the Schedule Builder and the section window, similar to the
+  group levels. `OverrideTable` draws one Section row per level (`section_bands[*]["level"]`, `section_levels`,
+  labelled Section Level N like Group Level N); headers take the innermost section's tint; band names stay in
+  view while scrolling (`_place_section_names`). Bands come from `_nested_section_bands` in both windows: in the
+  Builder each section a schedule uses with the ones inside it; in the section window the section itself on top.
+  Inner bands' menus can't stop or remove the section (the schedule links to the outermost only).
+- Merged `complete-sections` into dev and pushed (471c372).
+
+## 2026-12-23: A section comes whole (branch `complete-sections`)
+- User: connect sections to schedules as a complete block with all parameters; schedules hide or show them.
+- A schedule always has every column of each section it uses (`Schedule._complete_section_block`,
+  `_sync_section_uses`, `plan_section` ignores `excluded`). Opening a database brings left-out columns back
+  hidden (`Catalog.complete_section_blocks`): in the live database, 429 columns on 118 schedules, and it fixes
+  `_Arch - Rooms`'s Revit Admin order. Columns gained from a section a schedule partly has start hidden; the
+  section window's checkbox is now **Hide Columns a Schedule Doesn't Have Yet**.
+- Schedule Builder: **Remove Parameter** on a section column asks **Hide in This Schedule** or **Remove From
+  Section**; the band menu has **Show All Columns Here** / **Hide All Its Columns Here** instead of Columns
+  Left Out; the hover says how many are hidden. Sync with Revit: a section column removed in Revit is hidden.
+
+## 2026-12-23: Sections in the Schedule Builder: shown, moved as one, and exchange rules
+- User: show which parts of a schedule are sections and move each left and right as one; better data exchange
+  rules. Choices taken as recommended: a band row plus tinted headers, jump a whole neighbour per move, Revit's
+  order inside a section updates the section, one band per linked section with inner ones on hover.
+- **Schedule Builder:** Section row in `OverrideTable` (`section_bands`, `SECTION_COLOURS`); click selects the
+  section, right-click menu (Open, Columns Left Out, Stop Using, Remove). Move Left/Right moves whole sections
+  (`Schedule.section_blocks`, `column_units`, `move_sections`; `_move_selection`), asking Move Whole Section or
+  Move Inside Section when part of one is selected.
+- **Sync with Revit:** a section caption Revit changed becomes the schedule's own (was an error); Revit's order
+  inside a section updates the section (was an error); a column Revit added inside a section goes after it (was
+  an error); rows on a section's columns say which section and what keeping Revit's does.
+- **Rules** written in `decisions.md` and the Override Rules window.
+
+## 2026-12-23: Families tab Parameters column and Family Parameters window
+- User: "lets add a parameters column as well that leads to a window that allows you to add and delete parameters"
+- **Parameters column** (count, then names) after Description; clicking it opens **Family Parameters**
+  (`_open_family_params_window`): the family's parameters and the database's others side by side, each searchable,
+  with Add / Remove and Save (asks before removing). The **Remove Parameters From Family...** button is now
+  **Family Parameters...** and opens the same window.
+
+## 2026-12-23: Add Family button
+- User: "can i get an add family button on the DDM GUI?"
+- **Families tab, Add Family...** (`_open_add_family_window` in `ddm_gui.py`): Revit Category, Client, Country,
+  Category 1 and 2 (with Add New...), Description, and an optional Parameters From family. The Name follows the
+  Family Name Builder's format until typed over; a taken name is refused. The new family is selected in the table.
+
+## 2026-12-23: One Sync button and one Sync with Revit window
+- User: use "sync" and one window with the choices; no separate send and import buttons or views.
+- **Revit:** Send to DDM and Import from DDM are one **Sync with DDM** button (`SyncWithAppCommand`); the
+  `review_focus` hint is gone. The Design Data Manager button asks "Sync ... before opening?" (Open without syncing).
+  The request question is "Update N schedules from the Design Data Manager?" with **Update**.
+- **DDM:** the window and toolbar button are **Sync with Revit**. The table's Use column is **Keep** (Keep Revit's,
+  Keep DDM's, Leave), and the button **Apply and Update Revit**. Import and Build keep their names: they make new
+  schedules (in DDM and in Revit).
+
+## 2026-12-22: Sync with Revit: one two-way table, and Import from DDM
+- User: an Import from DDM button beside Send to DDM, and a better window for accepting changes both ways, like
+  the Linker table. Chose one table in DDM over a Revit dialog.
+- **`revit_sync`:** changes only the database made are rows of their own (`DATABASE_CHANGED`) instead of one
+  information row; `ORIGIN_LABELS`.
+- **`sync_choices`:** per row Revit's / DDM's / Leave (`default_choice`: the side that changed it); `sync_plan`
+  (a schedule with any DDM's row is sent whole); `take_revit_choices` (a schedule whose Revit change fails isn't
+  sent); `write_apply_request` (`<database>.revit-apply.json`).
+- **Changes tab (`ddm_revit_sync`):** a tree by schedule with Changed In, DDM Value, Revit Value, Use; Show and
+  Search; Use Revit's / DDM's / Leave on the selection, double-click to step; Apply (and Send to Revit: saves and
+  writes the request). Opens on To Revit when the snapshot says `review_focus: "to_revit"`.
+- **Add-in:** Import from DDM button (`ImportFromAppCommand`: quick send with `review_focus`, then open the app);
+  `SendToAppCommand.Prepare` shared. `SyncWatcher.AskAboutRequest`: on the save, a request for this project
+  asks Apply (one TransactionGroup) / Discard / Close, instead of the usual question.
+
+## 2026-12-22: Design Data Manager button asks whether to send first
+- User: a dialog before opening DDM that offers a send. In a project (once the database is saved), the button asks:
+  **Open without sending** (default), database schedules, or database and other schedules, then opens the app.
+- `DdmScheduleRoutine.AskWhatToSend` (shared with Send to DDM and the macro) returns a `DdmSendChoice`; Cancel
+  opens nothing, and a failed send still opens the app.
+
+## 2026-12-22: Schedule filters like Revit's Filter tab; sending no longer reads schedule rows
+- User: step 1 of faster syncing. Stop reading the rows Revit schedules list, and sync filters instead,
+  with all of Revit's filter data and an interface like Sorting/Grouping's.
+- **Database:** `Schedule.filters` (`schedule_filter` rules: parameter, condition as a ScheduleFilterType name,
+  value, optional kind) and `filter_by_sheet`, after the filter value's own rule; at most 8 rules in all.
+  - `normalized_filters` compares by meaning (10 = 10.0, Yes = 1).
+  - Saved only when set, so other files are unchanged. Also in the CSV (`schedule_filters`).
+  - Renames and removals follow through, and a rule on a missing column is a validation error.
+- **Schedule Builder:** a **Filter...** button and summary under Schedule Filter. The Filter window has Filter by
+  sheet and eight rules, and offers conditions by data type.
+- **Revit:**
+  - `schedule_specs` sends `filters`/`filter_by_sheet` only when set, so last-synced specs still match.
+  - The add-in builds the rules after the filter value (`DdmApplyFilters`; numbers in project units, Yes/No,
+    elements by name) and compares them in up-to-date checks (`DdmFilterRulesMatch`).
+  - Sends read every rule as data (`DdmReadFilters`) for database and other schedules.
+- **Changes tab:** a Filter row, accepted with `set_filters`. **New Schedules** imports rules on matched
+  columns and lists the rest.
+- **Faster send:** `DdmScheduledElements` is gone, so other schedules no longer list their elements (families and
+  schedule-name values). Imported schedules get no families from new sends.
+  - The project-wide `schedule_name_values` stays.
+  - The file gains `slowest_schedules` (the 25 slowest, with ms).
+- Not compiled or tried in Revit yet. To check there: `ScheduleDefinition.IsFilteredBySheet`, filter
+  constructors per value type, unit conversion of number rules, and the new send time.
+
+## 2026-12-22: Design Data Manager button only opens; Send to DDM sends; after-save prompt can't hide
+- User: Revit froze, and the after-save prompt stopped appearing. Revit's journal: one click of the Design Data
+  Manager button kept Revit busy for 1,563 s (14 to 25 GB). The send file's timing: 52 database schedules 65 s,
+  140 other schedules 1,497 s. Reading a schedule's table makes Revit recalculate it, and this cloud model's are
+  large. The button started DDM first, so it looked like closing DDM froze Revit. The after-save check can't run
+  while a command is running.
+- **Design Data Manager** now only opens the app, or brings it to the front (`Foreground.Bring`,
+  `AddinSettings.AppWindow`).
+- New **Send to DDM** button (`SendToAppCommand`). The macro `SendSchedulesToDatabase` now uses the same
+  `AskAndSendSchedules`. It asks whether to send the database's schedules, or those and the project's other
+  schedules (slow).
+  - `SendSchedules(..., includeOthers)`: without them, the project's copy keeps the other schedules it last
+    sent (`DdmKeptOtherSchedules`).
+  - `other_schedules_sent_at` says when they were sent; `load_project_snapshots` dates them by it.
+- After-save prompt:
+  - `SyncWatcher.Execute` catches any error and shows it, instead of leaving it to Revit.
+  - Before asking, it brings Revit to the front. DDM allows that when it writes the schedules file
+    (`revit_addin.allow_revit_forward`, AllowSetForegroundWindow), because the prompt could open hidden
+    behind DDM.
+- Not compiled or tried in Revit yet.
+
+## 2026-12-21: A rebuilt add-in reaches Revit
+- User: no "close Revit" warning when rebuilding. `build_addin.py` only built into `dist/revit-addin`, and DDM
+  reinstalled only when APP_VERSION changed, so on dev a rebuild never reached Revit. That's likely why Revit
+  ran an add-in from before 12-10.
+- `build_addin.py` now installs each year it builds, and prints NOT INSTALLED with the close-Revit message
+  when Revit has the add-in open. `--no-install` only builds.
+- DDM on start also installs when the installed add-in isn't this copy's build (`outdated_installs`, comparing
+  files). If Revit has it open, the warning says a newer build is waiting.
+
+## 2026-12-21: Families only on request after a save
+- User: family sync stays untested, so it mustn't ride along with schedule Apply (option 1). Apply and Apply
+  Anyway now update schedules only. **Replace Families...** (CommandLink3) is its own choice, behind a Yes/No
+  confirmation with No as the default (`ConfirmReplaceFamilies`). Afterwards the prompt is raised again for
+  schedules still to decide.
+- Revit allows four command links, so Later is now the dialog's Close button (with a footer). Close or the
+  window's X both ask again later.
+
+## 2026-12-21: Merged family-sync and revit-sync into dev, and removed duplicates
+- `working-sheets` is held back: it moves the database to format 7, which 0.4.0 can't open.
+- Fixed leftover conflict markers in this changelog from the 12-14 merge of dev into family-sync.
+- Duplicates removed:
+  - `DdmFilterMatches` and `DdmViewTemplateMatches` now use `DdmFilterValue` and `DdmViewTemplateName`.
+  - The snapshot no longer sends `unlinked`, and Changes no longer lists the project's other schedules,
+    which New Schedules already shows.
+  - The old entry points `open_revit_changes`, `open_width_review` and `open_schedule_import` are gone:
+    everything opens Sync From Revit.
+
+## 2026-12-21: Sync From Revit (branch revit-sync)
+- User: the ExportScheduleWidths route isn't how Revit -> DDM should work; build the one sync from plan.md.
+  George's decisions:
+  - the Design Data Manager button sends the snapshot;
+  - first version: the database's schedules and the project's other schedules (families and Linker later);
+  - one Sync From Revit window;
+  - remove ExportScheduleWidths and revit-widths.
+- Add-in (`SendSchedules`):
+  - the snapshot adds `other_schedules`, each with full detail: category, families, filters, `filter_value`,
+    `view_template`, columns, sorting and header groups. The database's schedules add `filters`,
+    `filter_value` and `view_template`.
+  - It's written as the latest send and as `revit-sync/<project>.json`.
+  - `ExportScheduleWidths` is removed (routine, macro command, `DdmWidthsVersion`).
+- Speed (user: the widths export was very slow): one `DdmElementIndex` per send. Each element's family and
+  schedule-name value is worked out once, by the shared parameter's GUID, instead of by name for every
+  schedule that lists it. The send records `timing` (ms per step), and its message gives the total.
+- DDM:
+  - `ddm_sync_window.py` has tabs Changes / New Schedules / Column Widths. The three windows build into a tab
+    (`_revit_window`, `container=`).
+  - `revit_widths.load_project_snapshots` reads `revit-sync/*.json` (`get_revit_snapshots_folder`).
+  - Import uses Revit's own filter value and view template.
+  - The toolbar button is now Sync From Revit...; the tab buttons open it on their tab.
+- Not compiled or run in Revit yet.
+
+## 2026-12-14: Families follow the database on Apply (branch family-sync)
+- User: after a Save, Apply also brings the project's families in line with DDM's parameters. George's
+  decisions:
+  - a family that differs is renamed "Name - OLD date" and keeps its instances;
+  - a clean copy with exactly DDM's parameters is loaded under the DDM name;
+  - moving instances over is manual for now;
+  - extra parameters are removed from the copy;
+  - GUID changes aren't swapped yet;
+  - families are compared with DDM.
+- Python: `family_parameter_data` adds `family_parameters` to the schedules file: the shared parameter file,
+  and per family each parameter's GUID, Group (GroupTypeId name), Instance, Value and Formula.
+- Add-in: `FamilySync.cs`. `Candidates` uses the entry last applied, stored on each Family element.
+  `Apply` uses EditFamily, compares, and updates in the family document (AddParameter from the shared file,
+  MakeInstance/MakeType, SetGroupTypeId, SetFormula, values per type, RemoveParameter for extras). It then
+  saves to a temp .rfa, renames the old family and loads the copy. `SyncWatcher` lists the families and
+  applies them.
+- Not compiled or run in Revit yet (Linux). Build the add-in on Windows and try it in a copy of a project.
+
+## 2026-12-14: More saves reach Apply in Revit
+- User: many changes never offered Apply. Three fixes in the add-in's after-save check:
+  - Schedules in the project with no sync record (built by an older macro, or by hand) were skipped. Now
+    they're compared and, if different, listed as "Not yet synced" and applied (`DdmSavedCheck.NotYetSynced`).
+  - A change to only the filter value or view template counted as already in Revit and was marked synced
+    without a rebuild. `DdmMatches` now compares both (`DdmFilterMatches`, `DdmViewTemplateMatches`; a
+    template the project doesn't have counts as matching no template).
+  - Schedules changed on both sides had only OK. **Apply Anyway** (CommandLink4) now applies them too,
+    replacing Revit's changes.
+- Not compiled or run in Revit yet.
+
 ## 2026-12-14: Grouping section columns in the Builder can update the section
 - User: Group Selected Headers in the Schedule Builder over columns all in one section now asks This Schedule
   Only or Update Section. Before, it always made a schedule-only group. `Catalog.add_section_group` adds it to

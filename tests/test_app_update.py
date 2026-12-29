@@ -124,6 +124,7 @@ def test_the_addin_is_refreshed_once_per_version(monkeypatch):
     gui = make_test_gui()
     calls = []
     monkeypatch.setattr(gui_module, "refresh_installed", lambda: calls.append(1) or ([2025], []))
+    monkeypatch.setattr(gui_module, "outdated_installs", lambda: [])
 
     assert gui.refresh_revit_addin() == [2025]
     assert gui._addin_setting("addin_app_version") == gui_module.APP_VERSION
@@ -136,7 +137,21 @@ def test_a_refresh_blocked_by_revit_says_so_and_tries_again_next_time(monkeypatc
     warned = []
     monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warned.append(message))
     monkeypatch.setattr(gui_module, "refresh_installed", lambda: ([], ["Revit 2025 is using the add-in..."]))
+    monkeypatch.setattr(gui_module, "outdated_installs", lambda: [])
 
     gui.refresh_revit_addin()
     assert "Revit 2025 is using the add-in" in warned[0] and "Install Revit Add-in" in warned[0]
     assert gui._addin_setting("addin_app_version") is None
+
+
+def test_a_newer_build_is_installed_on_start_even_without_a_new_version(monkeypatch):
+    """User, 2026-12-21: a rebuild from build_addin.py never reached Revit, since the version didn't change."""
+    gui = make_test_gui()
+    gui._record_for_revit_addin(addin_app_version=gui_module.APP_VERSION)
+    calls, warned = [], []
+    monkeypatch.setattr(gui_module, "outdated_installs", lambda: [2025])
+    monkeypatch.setattr(gui_module, "refresh_installed", lambda: calls.append(1) or ([], ["Revit 2025 is using the add-in..."]))
+    monkeypatch.setattr(gui_module.messagebox, "showwarning", lambda title, message, **_kw: warned.append(message))
+    gui.refresh_revit_addin()
+    assert calls == [1]
+    assert warned[0].startswith("There's a newer build of the Revit add-in, but it isn't installed yet")

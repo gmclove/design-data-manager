@@ -80,7 +80,15 @@ database describes. The macro lives in the Revit 2025 application module `GLoveM
 - [x] Workbook mistakes corrected on import (`chat/workbook-fixes.md`).
 - [x] Macro install/build works on any machine (user picks their module; .NET retarget).
 
-## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11: future)
+## One "sync" workflow for all Revit <-> DDM data (user, 2026-12-11; started 2026-12-21, branch `revit-sync`)
+- [x] Phase 1: one snapshot from the Design Data Manager button (database schedules + the project's other
+      schedules, filters, view template), per project in `revit-sync/`; ExportScheduleWidths removed; faster.
+- [x] Phase 2-3: one Sync with Revit window (Changes, New Schedules, Column Widths) reading the snapshots.
+- [ ] Build and try in Revit on Windows; check the send `timing` in a big project.
+- [ ] Next gaps: show filter and view template changes in Changes; formula/count columns; combined-column parts;
+      sheet part details; per-column totals; schedule notes on import.
+- [ ] Later (user): families' parameters and Linker elements in the same snapshot.
+
 Streamline Revit import and export at some point: bring every data transfer under one "sync" workflow, instead of
 today's separate paths:
 - the schedules file and the macro (DDM to Revit);
@@ -124,6 +132,27 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
 - [x] Add parameters from the GUI (Parameter Name Builder).
 - [x] Remove parameters, families and schedules from the GUI (Delete buttons on the main tabs, 2026-11-09).
 - [ ] Add families from the GUI (schedules: Duplicate Schedule...).
+- [ ] Future development (user, 2026-12-28): **families first in the sync process, connected to schedule sync**.
+      A schedule can't be built with a column whose parameter no family of its category has yet (Revit can't
+      schedule it: the macro leaves the column out, `unavailable`), so new parameters have to reach the families
+      before the schedules are built or updated. The two sync steps need to be one connected process: Sync with
+      Revit (and the add-in's Update after a save) brings the schedules' families up to date first, then builds the
+      schedules; a schedule whose columns are still missing from its families waits, and says which family needs
+      which parameter. To design: the order in the Families tab and the add-in's Update question, whether a
+      schedule update triggers its families' update (in place, Families tab rules) or asks first, and what happens
+      when a family can't be updated.
+- [ ] Future development (user, 2026-12-28): **family types in the DDM database**. Families will have types, each
+      with its own Type parameter values. This will likely undo part of the 2026-12-28 Type/Default Value work:
+      today a Type parameter has one value per family (`Catalog.apply_override` sends a schedule value on a Type
+      parameter to the family, `Schedule.resolved_family_params` ignores schedule values on one, and loading moves
+      older ones to the family with `move_type_values_to_families`). With types, values belong to each type, so
+      revisit those three, the Type/Default Value row, the RF Tools export (one row per family template today) and
+      the Families tab's value comparison (current type only).
+- [ ] Family sync (branch `family-sync`, 2026-12-14): build the add-in on Windows and test Apply in a copy of a
+      project. One family at a time from Sync with Revit's Families tab (branch `family-sync-tab`, 2026-12-28):
+      build, then in a copy of a project try Read From Revit, Keep Revit's on a row, and Save and Update Revit
+      (in place). Later: family database ID so families follow renames; last sync per family. Future (user): move placed instances from "Name - OLD date" to the new family automatically,
+      and swap parameters whose GUID changed, copying their values.
 - [x] Override Formula and Group Under (family and parameter level) in the override tables.
 - [x] Team database on a new machine (user, 2026-11-20): **Database Location...** (bottom bar) sets `database_folder`
       and points the add-in at it; INSTALL.md Part 5.
@@ -139,6 +168,26 @@ Found 2026-12-10 after header groups were added to both exports. Filters and the
       in the Section Builder. They are currently read-only there because these settings affect the parameter
       globally, across schedules and families. Decide which properties belong in that UI and how to make the
       global impact clear before implementing.
+- [ ] Future development (user, 2026-12-28; on a branch off dev when started): **rework schedule filtering with a
+      multi-line `IPS_LINKER_ScheduleFilter` parameter**, replacing the single `IPS_GROUP_Schedule_Name` value.
+      - A new common parameter on every family. Each element lists the schedules it's on, one per line, so an
+        element can be on several schedules (10 of 119 families are on 2+).
+      - Each schedule filters "contains" its own entry. Entry format (recommended): `Pumps [S0042]`, where the
+        bracketed ID is short and permanent (from the schedule's GUID): renames never break the filter, and
+        `[S0042]` can't match part of another name (a "contains Pump" filter would match "Pump Skid"). The name part
+        is for reading; the add-in can refresh it.
+      - Primaries only: the Linker gives it to primaries and never copies it to linked copies.
+      - The add-in fills it in on update: primaries of a family on one schedule get that schedule; families on
+        several schedules are the user's choice.
+      - Risks: (1) unconfirmed whether Revit 2025 schedules filter on a multi-line text parameter; fallback is
+        single-line text with entries separated by spaces (`Pumps [S0042] Boilers [S0013]`), "contains" the same.
+        (2) Rollout: every family needs the parameter (family sync, untested in Revit). (3) Migration from
+        `IPS_GROUP_Schedule_Name`, kept until every project has moved.
+      - First step: a small test in Revit (one family, one schedule with a "contains [ID]" filter; an element on two
+        schedules, a rename, a linked copy) before building the rest. Decisions open: the entry format, and test
+        first or build all.
+      - Interim (built 2026-12-28 on dev): renames update elements' `IPS_GROUP_Schedule_Name`, linked elements
+        are cleared, blanks filled for single-schedule families.
 - [ ] **Possible** future development (user, 2026-11-20; not decided): make the schedule name parameter `IPS_GROUP_Schedule_Name`
       **multi-line text**, presumably so one element can list several schedules, one per line. Each schedule filters
       on it (`SCHEDULE_FILTER_PARAM`; `DdmFilterParameter` in the add-in and macro). To settle first:
@@ -339,8 +388,8 @@ unsaved-changes prompts.
       `IPS_COIL_Htg_*` and `IPS_COIL_Clg_*`.
 - [ ] Later for sections: picking schedules from family links; schedule templates made of
       sections, which may not need a new feature, since a section with no caption that includes others (`Fan
-      Coil Unit`: fan and coil) already works as one; a rule for Revit changes inside a section when `revit-schedule-sync` merges (a removed column
-      becomes excluded; a header or order change stays local).
+      Coil Unit`: fan and coil) already works as one. (The rule for Revit changes inside a section is done,
+      2026-12-23: see decisions.md "Who owns what"; an order change inside a section updates the section.)
 - [ ] Long term: push parameters into families and audit families against the catalog from Revit
       (pyRevit or an add-in); real storage (SQLite or a server database) with change
       history and multi-user editing; a web UI instead of Tkinter if other people will use it.

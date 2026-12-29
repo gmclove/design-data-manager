@@ -31,7 +31,7 @@ Tables share one view template, `DEFAULT_TABLE_VIEW` in `table_view.py`. On the 
   order. Numbers sort by value, and blanks go last. Every table works this way, in the windows too (Review Revit
   Changes, Column Widths From Revit, Import Schedules From Revit, Schedule Notes, a combined
   parameter's parts). Sorting only changes the view: a combined parameter's parts still join in
-  their own order, and Review Revit Changes keeps its For Information rows at the end. The Schedule
+  their own order, and Sync with Revit's Changes tab keeps its For Information rows at the end. The Schedule
   Builder's grid is the exception: a click on its header selects the column, and its order is the
   Revit schedule's.
 - **Columns fit their longest entry,** up to a cap, when a database loads.
@@ -102,11 +102,15 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
   - **What the column keeps:** its place, header group, hidden setting, column width and sort levels.
   - **What goes:** the old parameter's header override and its Schedule Default Values.
   - **Sections:** a column from a section is swapped in the section.
-  - **Renaming:** to rename the parameter itself everywhere, as the Name cell used to, click **Rename
-    Parameter Instead...** in that window.
+  - **Renaming:** to rename the parameter itself everywhere, click **Edit Parameter Instead...** in that
+    window. It opens the Parameter Name Builder for the parameter, so the new name follows the naming scheme;
+    **Rename This Parameter** there renames it and the table redraws.
 - **Add Parameter...** opens a searchable list of the parameters that aren't columns yet; pick
   one or several. They go to the right of the selected column (the rightmost one, if several
-  are selected), or at the right end with none selected.
+  are selected), or at the right end with none selected. **Create New...** in that list opens the
+  Add Parameter window: the parameter you make there is added to the database and to this schedule,
+  in the same place. **Add Family...** has a **Create New...** button too: it opens the Add Family window,
+  and the new family is added to the database and to this schedule.
 - **◀ Move Left** and **Move Right ▶** move the selected columns one place; they stay selected,
   so click again to keep moving. The view stays where it is until a moved column would go out of sight;
   then it scrolls along with it.
@@ -123,8 +127,7 @@ Left**, **Move Right ▶**, **Add Family...** and **Remove Family**:
 - **Header Groups From Revit...** (in the Header Groups row) copies a Revit schedule's header groups onto
   this schedule and changes nothing else: use it for groups made in Revit on a schedule that Review Revit
   Changes can't compare, such as one built by hand in Revit or a new master.
-  - **Where the groups come from:** the ExportScheduleWidths files, from macros and add-ins built 2026-12-10
-    or later. Older exports have no groups.
+  - **Where the groups come from:** the project snapshots Sync with Revit keeps (see **Sync with Revit**).
   - **Picking:** the left list shows the exported Revit schedules that have groups, starting on the one
     whose name is closest. The right list shows what changes.
   - **What it copies:** Revit's groups replace this schedule's own groups, over the columns this schedule
@@ -173,7 +176,7 @@ its format unticks **Use digit grouping** or the schedule's format uses the defa
 **Parameters** tab's **Default Unit Format** column shows each parameter's default in short form (for
 example `Inches, in, 0.01`); click a cell to open the same window. Blank means Revit's project units. Copy
 a cell and paste it into another parameter with the same data type to give it the same format. Formatting
-changes made in Revit can be reviewed with **Review Revit Changes**.
+changes made in Revit can be reviewed in **Sync with Revit** (Changes tab).
 
 **Build Schedules and a type mismatch:** if a column is a number in the database but a different type in
 the Revit project, Build Schedules skips that column's unit format and builds the rest. This happens when a
@@ -186,53 +189,110 @@ Linking families doesn't change the Revit macro: Revit finds a schedule's elemen
 The import replaces the open database but saves nothing until you click **Save**. Anything that
 was fixed or skipped is listed in Messages.
 
-## Column Widths From Revit
+## Sync with Revit
 
-Your own Revit schedules show how wide each column really needs to be. To take those widths:
+Syncing goes both ways through one button and one window (user, 2026-12-21; one window since 2026-12-23).
 
-1. **Save** here: it installs the macros, including `ExportScheduleWidths`.
-2. In each Revit project with schedules worth learning from, run **ExportScheduleWidths** from the
-   Macro Manager. It changes nothing in Revit, and writes `<project>.widths.json` to a `revit-widths`
-   folder next to the database. Schedules this app's macro builds are left out: they only repeat the
-   database's widths.
-3. On the Parameters tab, click **Column Widths From Revit...**. Each parameter found shows its current
-   Default Column Width, its **typical** width in Revit, how many columns agree, and the other widths
-   used. Typical is the most common width among columns someone adjusted: columns still at Revit's
-   width for a newly added field (1") and hidden columns don't count, and a tie goes to the wider width.
-4. Check **Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that
-   already match), then **Accept Selected** and **Save**. Schedules without their own width follow the
-   new default; a schedule's own width equal to it is cleared; other schedule widths stay.
+**In Revit:** click **Sync with DDM** on the Design Data tab, or run the `SendSchedulesToDatabase` macro. It
+changes nothing in Revit by itself. It asks what to send, then sends one snapshot of the project:
+- **Database schedules:** the database's schedules as they are in the project, with their filters and view
+  template. That's what the Changes tab needs. Usually a minute or two.
+- **Database schedules and the project's other schedules:** also the schedules made by hand, not built from
+  the database, for New Schedules and Column Widths: columns, sorting, filters and header groups. It's slower,
+  and Revit can't be used meanwhile. Since 2026-12-22 it doesn't read the elements each schedule lists (their
+  families and schedule-name values): that made Revit work out every row, about 10 seconds a schedule in a big
+  model (140 took 25 minutes in a big cloud project). Their filter rules say which elements they list instead.
+  A send without them keeps the ones the project sent last.
 
-## Import Schedules From Revit
+The latest send is `database.revit-sync.json`. Each project also keeps its own copy in a `revit-sync` folder
+next to the database, so DDM learns from every project you've sent. When it's done, the snapshot lists
+how long each step took (`timing` in the file) and its 25 slowest schedules (`slowest_schedules`). If sending is
+slow in a big project, look at those.
+This replaces the `ExportScheduleWidths` macro and its `revit-widths` folder.
 
-Schedules a Revit project already has, made by hand rather than built from the database, can become
-database schedules:
+**In DDM:** **Sync with Revit...** on the toolbar opens one window with three tabs. Sync with DDM opens it on
+Changes:
 
-1. **Save** here, then in the Revit project run **ExportScheduleWidths** from the Macro Manager (the
-   same export as Column Widths From Revit; run it again if it was last run before this feature).
-2. On the Schedules tab, click **Import From Revit...**. Each Revit schedule is listed with how many of
-   its columns are in the database, its families and notes on what can't come across.
-3. Check the ones to import. To give one a different name, select it and type it in **Database Name**.
-   A name the database already has gets "(Imported)" added. Click **Import Checked**, then **Save**.
+- **Changes (Sync with Revit):** every difference in the database's schedules between the latest send and the
+  database, in both directions (below).
+- **New Schedules:** the projects' own schedules, to import as database schedules (below).
+- **Column Widths:** each parameter's typical width in those schedules, to take as its Default Column Width
+  (below).
+
+**Import From Revit...** (Schedules tab) and **Column Widths From Revit...** (Parameters tab) open the same
+window on their tab. Accepting or importing closes the window; open it again to carry on.
+
+### Column widths
+
+Each parameter found shows its current Default Column Width, its **typical** width in Revit, how many columns
+agree, and the other widths used. Typical is the most common width among columns someone adjusted: columns
+still at Revit's width for a newly added field (1") and hidden columns don't count, and a tie goes to the
+wider width. Schedules built from the database are left out: they only repeat the database's widths. Check
+**Accept** on the ones to take (or **Select All**; **Show Unchanged** lists the ones that already match),
+then **Accept Selected** and **Save**. Schedules without their own width follow the new default; a schedule's
+own width equal to it is cleared; other schedule widths stay.
+
+### New schedules (import)
+
+Schedules a Revit project already has, made by hand rather than built from the database, can become database
+schedules. Each Revit schedule is listed with how many of its columns are in the database, its families and
+notes on what can't come across. Check the ones to import. To give one a different name, select it and type
+it in **Database Name**. A name the database already has gets "(Imported)" added. Click **Import Checked**,
+then **Save**.
 
 Each import is a new database schedule with:
 
 - the columns that are in the database, matched by shared parameter GUID first, then by name. Columns
   that aren't (calculated values, Revit's own parameters, parameters not in the database) are left out
   and listed in the notes. Add them as parameters first and import again to keep them.
-- the families that are in the database, matched by name.
+- no families from sends since 2026-12-22 (the elements aren't read any more): add them in the Schedule
+  Builder. Older sends' families that are in the database come across, matched by name.
 - the Revit headings, widths, hidden columns and number formats, kept as the schedule's own only where
   they differ from the parameter's default; its sorting/grouping and itemize setting; and its header groups
   (exports from 2026-12-10 on). A group over a column that's left out isn't imported and is listed in the notes.
 - its Schedule Filter: like every database schedule, it lists the elements whose
-  `IPS_GROUP_Schedule_Name` is its filter value. When the elements in the Revit schedule already share one
-  value, that becomes the filter; otherwise it's the schedule's name, and the families need that value
-  before the built schedule lists them.
+  `IPS_GROUP_Schedule_Name` is its filter value. If the Revit schedule already filters on
+  `IPS_GROUP_Schedule_Name equals …`, that value is used. Otherwise (older sends: when its elements shared
+  one value, that value) it's the schedule's name, and the families need that value before the built schedule
+  lists them.
+- its other filter rules (such as Level equals L1) and Filter by sheet, on the columns that come across. A rule
+  on a left-out column is listed in the notes. Sends before 2026-12-22 had the rules only in words, so they're
+  listed instead.
+- its view template, if it has one.
 
-Revit's filters (such as Level equals L1) aren't imported; the notes list them. The Revit schedule itself
+The Revit schedule itself
 stays as it was. Building the imported schedule makes its own three schedules; if the finished one has the
 same name as the old Revit schedule but a different category, the build leaves the old one alone and says
 so, so rename or delete the old one once the new one is right.
+
+### Families tab (one family at a time)
+
+Sync with Revit has two tabs: **Schedules** (Changes, New Schedules and Column Widths, as above) and
+**Families** (2026-12-28). Families sync one at a time, both ways:
+
+1. Pick a family on the left (Search narrows the list) and click **Read From Revit**. With Revit open and the
+   add-in loaded, Revit opens that family in the background in the active project, reads its parameters and
+   closes it unchanged. The tab picks up the answer within a few seconds; **Last Read** shows when, and **Changes** how many rows differ.
+   A family the project doesn't have says **Not in the project**.
+2. The right side lists how Revit's family differs from the database's: parameters **Not in Revit's Family**
+   or **Only in Revit's Family**, and **Instance or Type**, **Group Under**, **Formula** and **Value**
+   differences. Numbers are compared by value, so DDM's 1 matches Revit's 1.000000 (or 1.000 in); DDM's
+   number is rounded to the decimals Revit shows. Keep Revit's stores a plain number (1, not 1.000000).
+3. Choose each row (nothing is chosen for you): **Keep DDM's**, **Keep Revit's** or **Leave** (or
+   double-click to cycle; **Select All** first to choose them all).
+   - **Revit's** goes into the database as the family's own setting (its Family Default Value, Formula,
+     Group Under or Instance or Type). A parameter only in Revit is added to the database's family, if the
+     database has that parameter; one missing in Revit is taken out of the database's family.
+   - **DDM's** updates Revit's family to the database. A parameter only in Revit is removed from it.
+   - **Leave**: once any row is DDM's the family is updated to the database as a whole, so a left row takes
+     the database's value too, except a parameter only in Revit, which stays.
+4. **Apply** takes Revit's rows into the database. With any DDM's row it's **Save and Update Revit**: it also
+   saves and asks Revit to update the family. Revit asks first (**Update**, **Discard**, or Close to ask
+   later), then edits the family and loads it back over itself, so placed instances stay. It reads the family
+   again afterwards, so the tab shows the result.
+
+The older **Replace Families...** choice after a save (rename the old family "OLD" and load a clean copy) is
+still there, for every changed family at once.
 
 ## Revit Add-in
 
@@ -243,22 +303,88 @@ module, the .NET SDK or the Macro Manager:
   file Save writes next to the database (`<database>.schedules.json`). It finds the file from the
   last Save; if there isn't one, it asks for it and remembers it. It uses the macro's record of which
   Revit schedule is which, so it updates schedules the macro already made.
-- **Design Data Manager:** sends this project's schedules to the app and opens it (or brings it forward)
-  on **Review Revit Changes**: the changes made in Revit since the last sync, to accept into the database.
+  - **Schedule names on elements** (2026-12-28): each schedule lists the elements whose
+    `IPS_GROUP_Schedule_Name` is its Schedule Filter value (its name, unless you set one). Before building,
+    Build Schedules, and Update after a save, also fix that value on the project's elements, as one step:
+    - **Renamed schedules take their elements along:** if a schedule's filter value changed since it was
+      last synced here (you renamed it, or typed a filter value), every element with the old value gets
+      the new one. A schedule never synced here can't tell; it follows renames once it has been updated once.
+    - **Primaries only:** linked Detail Items (Linker role Linked, such as tag-only copies on other diagrams)
+      have a database schedule's name cleared, so data schedules list only primaries. 3D model elements keep
+      theirs (the "3D - name" schedules list them), and so does a linked family that's itself on a schedule.
+      The Linker never copies the schedule name from a primary to its copies.
+    - **New elements:** a primary element with a blank schedule name gets its family's schedule, when the family
+      is on exactly one schedule. Families on several schedules (10 today) still need it set by hand.
+    - The summary says how many elements moved, were cleared or were filled in.
+- **Design Data Manager:** opens the app, or brings it to the front. In a project it first asks whether to sync:
+  **Open without syncing** (the default, instant), or either of Sync with DDM's two choices, then open on
+  **Sync with Revit**.
   The app has to have been opened once, so Revit knows where it is.
+- **Sync with DDM:** sends this project's schedules to the app and opens it on **Sync with Revit** (Changes
+  tab), where you choose what goes each way. It asks whether to send the project's other schedules too (slow;
+  see **Sync with Revit**).
 
 **Two-way sync.** Each project remembers, per schedule, what was last synced (built from the database, or
 taken back from Revit). So every change knows which side made it:
 
-- **Changed in Revit:** listed in Review Revit Changes; click `[ ]` in the Accept column (or focus a row and
-  press **Space**) to select changes, then **Accept Selected** and Save.
-- **Changed in the database:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
-  **Apply** updates them now, **Review** picks which, **Later** asks again when a project is next opened
-  or switched to. Nothing changes in the model without a click.
-- **Changed on both sides:** the review says so (accept to take Revit's, leave it to keep the database's);
-  Revit leaves those schedules alone until they're reviewed.
+**Sync with Revit**'s Changes tab lists each change by schedule, like the Linker tab: click a schedule's arrow
+for its changes. **Changed In** says which side made it (Revit, DDM, Both, or Not synced yet) and **Keep** which
+side wins:
+
+- **Revit's** (the default for changes made in Revit): taken into the database.
+- **DDM's** (the default for changes made in the database): Revit's schedule is updated. Revit rebuilds a whole
+  schedule from the database, so its rows left alone show *DDM's (schedule updated)*.
+- **Leave:** neither. Changes made on both sides, or never synced, start as *Choose* (highlighted): until you
+  pick, they're left.
+
+Select rows (or whole schedules) and click **Keep Revit's**, **Keep DDM's** or **Leave**, or double-click a row
+to step through them. **Show** narrows the table to what needs a choice, what goes into DDM or what goes to
+Revit; **Reset** puts the defaults back. **Apply** takes Revit's into the database (then Save). If any schedule
+updates Revit, it's **Apply and Update Revit**: it also saves, and Revit asks *Update N schedules from the Design
+Data Manager?* (**Update** as one undo step, **Discard**, or **Close** to ask again later). A schedule where a
+Revit change couldn't be taken isn't updated, so Revit keeps it.
+
+**Checking it went through** (2026-12-28): after Apply, Sync with Revit reopens on what's left. Rows kept as
+Revit's are gone (the database now matches). Schedules sent to Revit show **Sent: waiting for Revit** and can't be
+chosen again. After **Update**, Revit sends the updated schedules back by itself; the window notices within a few
+seconds, reopens and checks them: *Synced: Revit updated all N schedule(s)...*, or which still differ (for example
+after **Discard**), with their rows. Opening Sync with Revit while a request still waits shows the same.
+Revit's **Apply** after a save sends its schedules back the same way.
+
+- **Changed in the database, without the table:** after a Save in the app, Revit asks *Database saved: N schedules changed*:
+  **Apply** updates them now, **Review** picks which, **Close** asks again when a project is next opened
+  or switched to. Nothing changes in the model without a click. The question comes to the front over the
+  app; if checking goes wrong, it says so instead of leaving Revit stuck.
+- **Changed on both sides:** the table says so; choose Revit's or DDM's. In the save question,
+  Apply leaves those schedules alone; **Apply Anyway** updates them too, replacing Revit's changes.
+- **Not yet synced:** a database schedule that's in the project but was never synced there (built by an older
+  macro, or by hand under the same name) is compared with the database. If it differs, it's listed under
+  "Not yet synced" and Apply updates it. If it matches, it's just recorded.
+- **What counts as a change:** columns and their order, headers, widths, Hidden, unit formats, header groups,
+  sorting, Itemize, notes, sheet parts, the filter value and the view template. Parameter defaults that
+  don't show in a schedule (formulas, values, Group Under) don't prompt for schedules.
 - Accepting a Revit change and saving needs nothing more in Revit: the database now matches it, and the
   add-in just records that as the last sync.
+- **Families follow the database too (add-in), but only when you ask:** after a Save, the prompt also lists
+  the project's families whose parameters changed in DDM. A family matches when its Revit name is a DDM family
+  name. **Apply** and **Apply Anyway** update schedules only; they never touch families. **Replace
+  Families...** is a separate choice. It asks again (No is the default), then opens each listed family and
+  compares it with DDM: its parameters, formulas (including No Formula), Group Under, Instance or Type and
+  Default Values. Afterwards the prompt comes back for any schedules still to decide. This hasn't been tried
+  in Revit yet, so use a copy of the project first. A family that differs isn't edited in place:
+  - it's renamed **"Name - OLD yyyy-mm-dd"** (a second one that day adds " (2)"), and its placed instances
+    stay on it;
+  - a clean copy is loaded under the DDM name, with exactly DDM's parameters. Parameters DDM doesn't list
+    are removed, unless the family still uses one in a dimension, label or formula; those are kept and
+    reported.
+  - **Moving instances to the new family is manual for now.** Use Revit's Select All Instances on the old
+    version and change their type.
+  - Parameters come from the shared parameter file Save writes (`database.txt`). A parameter whose GUID
+    changed in DDM (a rename or data type change) is added as the new parameter; values aren't copied
+    across from the old one yet.
+  - A family that already matches just has its record updated. Review covers schedules only.
+- **The prompt's buttons:** Apply, Review, Apply Anyway (when a schedule changed in Revit too) and Replace
+  Families... (when families are listed). **Close** asks again when a project is next opened or switched to.
 - **A column order from Revit is refused** if it would split a header group or break a section's column
   order. The review lists it under the problems instead. A column added in Revit inside a header group
   joins that group, and a section's column goes back into the section's order.
@@ -285,9 +411,12 @@ want before ending its process.
 
 Restarting the computer also clears them.
 
-**Building it (developers):** `.conda\python.exe build_addin.py` builds it into
-`dist\revit-addin\<year>`; `build_exe.py` does this too and bundles the builds into the `.exe`. It
-needs the .NET SDK. Revit 2025 builds from a Revit API reference package (`Nice3point.Revit.Api`,
+**Building it (developers):** close Revit, then run `.conda\python.exe build_addin.py`. It builds the add-in
+into `dist\revit-addin\<year>`, then installs it for each Revit year it built, so the next Revit start uses
+it. If Revit still has the add-in open, it prints **NOT INSTALLED** and says to close Revit and run it again.
+`--no-install` only builds. `build_exe.py` builds too and bundles the builds into the `.exe`. When the
+Design Data Manager starts, it also installs a build that's newer than the installed add-in, or warns that
+Revit has to be closed first. It needs the .NET SDK. Revit 2025 builds from a Revit API reference package (`Nice3point.Revit.Api`,
 set in `revit_addin.API_PACKAGES`) for .NET 8, so one build loads on every Revit 2025 update (2025.5
 and later run .NET 10, which still loads it) and Revit 2025 needn't be installed. Later years build
 against that Revit, so it has to be installed. The code is in
@@ -489,6 +618,22 @@ Each schedule in the database becomes three Revit schedules:
   - **Schedule Filter:** the `IPS_GROUP_Schedule_Name` value. It defaults to the schedule's
     name and overrides that parameter for every family in the schedule. Each Revit schedule
     lists only the elements with that value; the filter column itself is hidden.
+  - **Filter...:** opens a window laid out and worded like Revit's Filter tab (2026-12-22); a summary
+    under the Schedule Filter shows the other rules.
+    - **Filter by sheet,** then eight rules. The first is always `IPS_GROUP_Schedule_Name` equals the
+      Schedule Filter (its value can be set here too). Each other rule ("And:") picks a column of the
+      schedule (hidden columns too; not combined parameters), a condition offered for that column's data type
+      (equals, does not equal, is greater than, contains, begins with, has a value and so on) and a value. A
+      rule is available once the one above it filters by something; setting a rule to (none) drops the rules
+      below it. Has a value and has no value take no value.
+    - **Values** are typed as Revit shows them: numbers in the Revit project's units, Yes/No as Yes or No, a
+      level or phase by its name.
+    - **In Revit:** all three Revit schedules get these rules after the Schedule Filter. A rule whose column
+      Revit can't schedule, or whose value Revit won't take, is left out and listed as a problem. Removing or
+      renaming a column updates its rules.
+    - **Sync with Revit (Changes):** rules or Filter by sheet changed in Revit show as a Filter row;
+      accepting it takes Revit's rules. A rule on a column the database schedule doesn't have can't be
+      accepted: add the column first.
   - **Sorting/Grouping...:** opens a window laid out and worded like Revit's Sorting/Grouping tab;
     a summary next to the button shows what's set.
     - **Sort by and three Then by levels:** each picks a column of the schedule (hidden columns too;
@@ -500,7 +645,7 @@ Each schedule in the database becomes three Revit schedules:
     - **Itemize every instance:** on by default.
     - **In Revit:** all three Revit schedules get these settings. A level whose column Revit can't
       schedule is left out and listed as a problem. Removing or renaming a column updates its level.
-    - **Review Revit Changes:** sorting changed in Revit shows as a Sorting/Grouping row; accepting
+    - **Sync with Revit (Changes):** sorting changed in Revit shows as a Sorting/Grouping row; accepting
       it takes Revit's settings. Header groups changed in Revit (added, renamed, regrouped or removed)
       show as a Header Groups row; accepting it makes the schedule's groups Revit's. A group that comes
       from a section can't be changed this way: change the section. Needs the add-in from 2026-12-10.
@@ -513,7 +658,10 @@ Each schedule in the database becomes three Revit schedules:
     hidden, so its sorting, grouping and filter, and so its rows, are the same as the others'.
     - **Repeat on Every Part:** the columns every part shows, so its rows can be read: the tag
       column (one with TAG in its name or header) by default. Click to change.
-    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
+    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones, never
+      breaking up a section or a header group (2026-12-28): one that doesn't fit moves to the next part
+      whole. A section wider than a whole part is broken at the edges of the sections inside it, else
+      column by column. Click
       **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
       the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
       ones move with the widths. If you hide the column a part starts at, the part starts at the
@@ -560,7 +708,7 @@ add a parameter to the Revit project.
   hidden state when it links a section; the section's hidden columns are only the default for columns the
   schedule gains from it.
 - **Schedule Sections tab:** click **Add Section...**, or double-click a section. The window lays out its columns
-  like the Schedule Builder: Group Level rows, column headers, a Hidden Column row, where each column is
+  like the Schedule Builder: Header Group Level rows, column headers, a Hidden Column row, where each column is
   included from, and the parameters' defaults. On the right, tick the schedules that use it; those with
   the most of its columns are listed first. Long text wraps and rows grow to fit, except formulas, as in
   every table window.
@@ -568,7 +716,8 @@ add a parameter to the Revit project.
   - **Parameter rows:** click a cell to edit the parameter itself, such as its Default Header, Default Column
     Width or formula. This changes it everywhere, at once.
   - **Name:** click to swap the column for another parameter. The swap keeps the column's place, header
-    groups and hidden setting. **Rename Parameter Instead...** renames the parameter.
+    groups and hidden setting. **Edit Parameter Instead...** opens the Parameter Name Builder to rename
+    the parameter by the naming scheme.
   - **Header group name:** click it once to rename it.
   - **Saving:** swaps, renames and moves are part of the section, so they reach the schedules when you
     click **Apply Changes...**, which shows what changes in each schedule first.
@@ -590,14 +739,40 @@ add a parameter to the Revit project.
   includes `Electrical Data`. Change `Electrical Data` and the preview lists every schedule it reaches, at any
   level. The outermost caption wins: `Electric Motor` shows one `MOTOR DATA` caption over its columns and
   the electrical ones, and `Pump`, having no caption, keeps `MOTOR DATA` and leaves its own columns ungrouped.
-- **Only Add Columns a Schedule Already Has** is on by default, so a section doesn't add empty columns.
-  A schedule with none of the section's columns gets them all.
+- **A section comes whole** (2026-12-23): a schedule using a section has every one of its columns, and
+  hides the ones it doesn't want. **Hide Columns a Schedule Doesn't Have Yet** is on by default: the columns
+  a schedule gains start hidden, so nothing new shows on its sheets. A schedule with none of the section's
+  columns gets them shown or hidden as the section has them. Databases saved before this, where schedules
+  left section columns out, get those columns back, hidden, when they open.
 - **Preview Changes...** shows each schedule's columns now and after, and which header groups are replaced,
   trimmed or dropped. Nothing changes until **Apply Selected**. If a schedule shows a different header from
   the parameter's, a check lets you go back to the parameter's.
-- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column, and a label
-  names the sections in use. Remove a section's column to leave it out of that schedule; add it back and it
-  returns to its place. A section's columns move only together.
+- **In the Schedule Builder:** **Add Section...** adds a whole section after the selected column. **Remove
+  Parameter** on a section's column asks: **Hide in This Schedule**, or **Remove From Section**, which takes it
+  off every schedule using the section.
+  - **Section rows:** above the header groups, a coloured band over each section's columns names it, and the
+    column headers under it are tinted the same colour. Sections inside a section sit on the rows below it, one
+    row per level, like the Header Group Level rows (**Section Level 2** over **Section Level 1**): `Electric Motor` on
+    top, `Electrical Data` under its columns. A header takes the innermost section's colour, and a band's name
+    stays in view while you scroll. The section window shows the same rows: the section itself on top, the
+    sections inside it below. Clicking a band selects its columns; only the top band (the section the schedule
+    uses) can be stopped or removed from the schedule. Columns of the schedule's own stay white. Hover over
+    a band to see the section's caption, the sections inside it and how many of its columns are hidden here.
+  - **Click a band** to select the whole section. **Right-click** it for **Open Section...**, **Show All
+    Columns Here**, **Hide All Its Columns Here**, **Stop Using Section (Keep Columns)...** (the columns stay as
+    the schedule's own) and **Remove Section From Schedule...**.
+  - **A section moves as one:** with any of its columns selected, **◀ Move Left** and **Move Right ▶** move the
+    whole section past the next section, header group or column. If only some of one section's columns are
+    selected, DDM asks: **Move Whole Section**, or **Move Inside Section**, which changes the order in the
+    section for every schedule using it.
+- **Who owns what:** the section owns its columns, their order, its caption and groups, its column headers,
+  and which new columns start hidden. The schedule owns where the section sits, which of its columns it shows or hides,
+  and its own headers, widths, hidden columns, unit formats and captions. **ⓘ Override Rules** says the same.
+- **From Revit (Sync with Revit):** changes to a section's columns stay in that schedule: a removed column is
+  hidden there (the next build puts it back hidden), and a changed header, width, hidden setting or group caption becomes the schedule's own. A column
+  added in Revit inside a section goes just after it, as the schedule's own. Keeping Revit's order inside a
+  section changes the section for every schedule using it; the row's Details say which section and how many
+  schedules.
 - **Editing a section's columns in the Schedule Builder:** when an edit touches a section, DDM says which
   section it is and which schedules use it, then asks:
   - **Header text:** **This Schedule Only** gives this schedule its own header. **Update Section** changes the
@@ -609,7 +784,7 @@ add a parameter to the Revit project.
     If the section later renames that group, the section's new caption replaces this schedule's own.
   - **Grouping headers (Group Selected Headers) over columns all in one section:** **This Schedule Only** adds the
     group to this schedule, and it stays through later changes to the section. **Update Section** adds it to the
-    section for every schedule using it. If this schedule leaves out some of the section's columns between the
+    section for every schedule using it. If this schedule hides some of the section's columns between the
     ones you picked, the section's group covers them too.
   - **Moving columns inside the section, or ungrouping one of its header groups:** only the section can
     change these, so you choose **Update Section** or **Cancel**.
@@ -693,14 +868,14 @@ tab, or a Default Formula row in a schedule or family window) opens the **Formul
 Schedule Builder, where long values wrap and make their row taller, Default Formula rows stay one
 line high: a long formula is cut short with "…", and clicking it shows it whole.
 
-Where a formula is in use, the Default Value shows **Formula in Use** and can't be edited, as in
+Where a formula is in use, the Type/Default Value shows **Formula in Use** and can't be edited, as in
 Revit, where a formula sets the value. In the schedule and family windows it's grayed out. On the
 Parameters tab only the text changes, because that table can't gray out a single cell. In Apply to
 All Families it shows only when every family uses a formula. Clear the formula to enter a value again.
 
 **A family with no formula.** A family's Default Formula left blank uses the parameter's Default Formula.
 To give one family no formula even though the parameter has one, open its Default Formula and click **No
-Formula**. The cell then shows **(No Formula)**, its Default Value can be edited, and RF Tools gets an
+Formula**. The cell then shows **(No Formula)**, its Type/Default Value can be edited, and RF Tools gets an
 empty formula for that family. **Clear** and Save go back to the parameter's formula. The button is
 there for families, including Apply to All Families, but not for the parameter's own Default Formula.
 
@@ -722,9 +897,23 @@ The Formula Builder:
   question lists the families, schedules, sections and combined parameters that lose them, and the
   formulas that use them (which then show an error). Revit keeps the shared parameter where it's
   already loaded.
+- **Families tab, Duplicate Family...:** copies the selected family. Name the copy (it starts as "Name Copy");
+  it gets the family's codes, categories, description, Linker role, parameters and its own Default Values,
+  Formulas, Group Under and Instance or Type, and goes right after the original. Tick **Also Add It to the
+  Schedules This Family Is On** to put it on those schedules too, with the same Schedule Default Values.
+- **Families tab, Add Family...:** adds a family to the database. Pick its Revit Category, Client,
+  Country, Category 1 and 2 (or Add New...) and type a Description; the Name is built from them with
+  the Family Name Builder's format until you type over it. **Parameters From** (optional) gives it
+  another family's parameters. Then add it to schedules in the Schedule Builder.
 - **Families tab, Delete Families...:** deletes the selected families and takes them off their
-  schedules. **Remove Parameters From Family...** picks parameters to take out of the selected
-  family; they stay in the database, and the family's Default Values for them go.
+  schedules.
+- **Families tab, Parameters column:** each family's parameters (how many, then their names, so
+  Search finds families by parameter). Click the cell, or select a family and click **Family
+  Parameters...**, for the Family Parameters window: the family's parameters on the left, the
+  database's other parameters on the right, each with a Search box. Select and click **Add** or
+  **Remove** (or double-click one); green are to be added, red to be removed. Nothing changes until
+  **Save**, which asks before removing. Removed parameters stay in the database, and the family's
+  Default Values for them go.
 - **Schedules tab, Delete Schedules...:** the macro stops making them; schedules it already made
   stay in Revit until deleted there.
 - Changing a parameter's **Data Type** asks first. Revit ties a shared parameter's GUID to its data type,
@@ -768,11 +957,11 @@ new one. Names over 30 characters get the workbook's long name warning.
   next opened, the builder shows the name the new format gives it.
 - A parameter without recorded terms shows a guess from its name.
 - A new parameter's defaults are set in the builder, as on the Parameters tab: Data Type, Default Group
-  Under, Instance or Type, Default Header, Default Value, Default Formula (type it, or use **Formula
+  Under, Instance or Type, Default Header, Type/Default Value, Default Formula (type it, or use **Formula
   Builder...**), Default Column Width and Default Unit Format (**Unit Format...**, for types with units
-  only). Anything left blank stays unset. A formula greys out the Default Value, since in Revit a formula
+  only). Anything left blank stays unset. A formula greys out the Type/Default Value, since in Revit a formula
   sets the value. A formula with a mistake is refused before the parameter is added.
-- **Copy Parameter...**, next to Add Parameter... on the Parameters tab, opens the same window filled in from
+- **Duplicate Parameter...** (called Copy Parameter... before 2026-12-28), next to Add Parameter... on the Parameters tab, opens the same window filled in from
   the selected parameter: its name terms and every default. Change a term or the New Name (the copy needs a
   name of its own), adjust anything else, and click Add Parameter. The copy gets its own GUID. The button is
   grayed out unless exactly one parameter is selected.
@@ -805,14 +994,20 @@ explanation is kept in `OVERRIDE_RULES` in `ddm_gui.py`, so keep it in step with
 | --- | --- | --- |
 | Parameter Default Value | the parameter | every family and schedule that doesn't override it |
 | Family Default Value | one family | that family, in every schedule it's in |
-| Schedule Default Value | one family in one schedule | that family, in that schedule only |
+| Schedule Default Value | one family in one schedule | that family, in that schedule only (Instance parameters only) |
+
+**Type parameters** (2026-12-28): a Type parameter's value belongs to the family type, so it's the same in
+every schedule. The row is called **Type/Default Value**. In a schedule, editing it for a Type parameter sets
+the family's own value (its Family Default Value), which every schedule the family is in uses, and which the
+RF Tools export writes. Schedule Default Values saved earlier on Type parameters move to their families when
+the database opens (unless the family already has a different value; Revit never used them).
 
 **Which value wins:** the most specific one. A Schedule Default Value beats a Family Default
 Value, and a Family Default Value beats the Parameter Default Value. If you clear an override
 (delete the value and save), the level above shows through again.
 
 **What can be overridden:**
-- **Default Value:** at all three levels.
+- **Type/Default Value:** at all three levels (a Type parameter's at the Parameter and Family levels only).
 - **Formula, Group Under and Instance or Type:** at the Parameter and Family levels only. They
   describe the family, so in a schedule a family's row sets the family's own, which every schedule
   it's in uses.
@@ -828,6 +1023,13 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
 - **Shaded value cell:** doesn't apply, because the family doesn't have that parameter. In a
   schedule, an **Add Parameter to Family** button adds the missing parameter to the family, and
   **Add All Parameters** under the family's name adds every column it's missing at once.
+- **In This Family** (Schedule Builder, each family's first row): **Remove** where the family has the
+  column's parameter, **Add Parameter to Family** where it doesn't, and **Common** for the IPS_GROUP_*
+  parameters every family has. **Remove** asks first, then takes the parameter out of the family everywhere,
+  with the family's own Default Value, Formula, Group Under and Instance or Type for it and its Schedule
+  Default Values. The parameter stays in the database, and the column stays on the schedules, empty for this
+  family. Right-click a family's cell for the same Remove (or Add). **Edit Parameters...** under the family's
+  name opens the Family Parameters window, to add or remove several at once.
 - **Column Width (in)** (Schedule Builder, Schedule section): this column's width in this schedule
   only. Click it and type a width. It's gray while it's the parameter's; clear it to go back to that.
 - **Default Column Width (in)** (Schedule Builder, Parameter section): the parameter's own width, used
@@ -839,7 +1041,7 @@ Value, and a Family Default Value beats the Parameter Default Value. If you clea
   a column uses unless the schedule overrides it (click the column header and type). Gray means
   the parameter has none, so the header is its name.
 - **Parameter section in the schedule window:** click a cell to edit the parameter itself
-  (Name, Default Header, Default Value, Formula, Group Under, Instance or Type). It changes the
+  (Name, Default Header, Type/Default Value, Formula, Group Under, Instance or Type). It changes the
   parameter for every family and schedule, as editing it on the Parameters tab does; a rename
   asks about the GUID first. In the family window the section is read-only.
 
@@ -862,7 +1064,8 @@ Enter or clicking away saves, Tab moves to the next cell, and Escape cancels.
 
 **Apply to All Families rows:** in a schedule, these rows are a shortcut, not another level. They set
 every family in the schedule that has that column:
-- **Default Value** becomes each family's Schedule Default Value, in this schedule only.
+- **Type/Default Value** becomes each family's Schedule Default Value, in this schedule only; for a Type
+  parameter, each family's own value.
 - **Formula** and **Group Under** become each family's Family Default Formula or Group Under.
   Revit keeps these in the family, so they change the family in every schedule it's in.
 - **Instance or Type** (a drop-down) sets each family's own Instance or Type the same way.

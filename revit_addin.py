@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from config.app_paths import ADDIN_BUILD_DIR, PROJECT_ROOT
@@ -127,6 +128,23 @@ def manifest_text():
     )
 
 
+# AllowSetForegroundWindow's "any process".
+_ASFW_ANY = 0xFFFFFFFF
+
+
+def allow_revit_forward():
+    """Let Revit come to the front, to ask about a save (user, 2026-12-22: its question opened behind this
+    window, unseen, and Revit seemed frozen). Windows lets only the program in front allow that, and this is
+    it when the user saves. Returns whether it was allowed; does nothing off Windows."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.AllowSetForegroundWindow(ctypes.c_uint32(_ASFW_ANY)))
+    except (AttributeError, OSError):
+        return False
+
+
 def install_addin(year, build_dir=ADDIN_BUILD_DIR, appdata=None):
     """Install the add-in for Revit ``year`` for this user. Returns the manifest's path; raises
     ``AddinError`` when there's no build for that year or Revit has the add-in open."""
@@ -160,6 +178,26 @@ def installed_addin_years(appdata=None):
         return []
     return sorted(int(folder.name) for folder in base.iterdir()
                   if folder.name.isdigit() and (folder / ADDIN_MANIFEST).is_file())
+
+
+def _installed_matches_build(year, build_dir=ADDIN_BUILD_DIR, appdata=None):
+    """Whether Revit ``year``'s installed add-in is this copy's build, file for file."""
+    source = Path(build_dir) / str(year)
+    target = addins_folder(year, appdata) / ADDIN_FOLDER_NAME
+    for path in source.iterdir():
+        if path.is_file():
+            installed = target / path.name
+            if not installed.is_file() or installed.read_bytes() != path.read_bytes():
+                return False
+    return True
+
+
+def outdated_installs(build_dir=ADDIN_BUILD_DIR, appdata=None):
+    """The Revit years with the add-in installed whose installed copy isn't this copy's build (a newer
+    build from ``build_addin.py``, say, user 2026-12-21: a rebuild never reached Revit)."""
+    built = set(built_years(build_dir))
+    return [year for year in installed_addin_years(appdata)
+            if year in built and not _installed_matches_build(year, build_dir, appdata)]
 
 
 def refresh_installed(build_dir=ADDIN_BUILD_DIR, appdata=None):

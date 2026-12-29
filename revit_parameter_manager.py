@@ -8,6 +8,7 @@ against their own contents only.
 """
 
 import contextlib
+import copy
 import difflib
 import getpass
 import json
@@ -1510,6 +1511,118 @@ def sorting_summary(data):
 	return '; '.join(parts)
 
 
+# --- Filter: Revit's ScheduleFilter rules and the Filter tab's Filter by sheet (user, 2026-12-22) ----------
+
+# Revit's Filter tab has eight rules. The first is always the schedule's own "IPS_GROUP_Schedule_Name equals
+# <filter value>", which picks its families' elements; the rest are the schedule's ``filters``.
+MAX_SCHEDULE_FILTERS = 8
+# Revit's ScheduleFilterType names, with the words its Filter tab uses.
+FILTER_CONDITIONS = {
+	'Equal': 'equals',
+	'NotEqual': 'does not equal',
+	'GreaterThan': 'is greater than',
+	'GreaterThanOrEqual': 'is greater than or equal to',
+	'LessThan': 'is less than',
+	'LessThanOrEqual': 'is less than or equal to',
+	'Contains': 'contains',
+	'NotContains': 'does not contain',
+	'BeginsWith': 'begins with',
+	'NotBeginsWith': 'does not begin with',
+	'EndsWith': 'ends with',
+	'NotEndsWith': 'does not end with',
+	'HasValue': 'has a value',
+	'HasNoValue': 'has no value',
+	'IsAssociatedWithGlobalParameter': 'is associated with global parameter',
+	'IsNotAssociatedWithGlobalParameter': 'is not associated with global parameter',
+}
+# Conditions with no value to compare with.
+VALUELESS_FILTER_CONDITIONS = ('HasValue', 'HasNoValue', 'HasParameter')
+# How Revit holds a rule's value: text, a whole number (Yes/No too), a number in the project's units, or an
+# element (a level, phase or global parameter) by name. Blank: worked out from the column in Revit.
+FILTER_VALUE_KINDS = ('text', 'integer', 'number', 'element')
+_TEXT_DTYPES = ('Text', 'Multiline Text', 'URL')
+_COMPARISONS = ('Equal', 'NotEqual', 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual')
+_TEXT_CONDITIONS = ('Contains', 'NotContains', 'BeginsWith', 'NotBeginsWith', 'EndsWith', 'NotEndsWith')
+
+
+def filter_condition_label(condition):
+	"""The Filter tab's words for a condition; a condition Revit adds later shows as its name."""
+	return FILTER_CONDITIONS.get(condition, condition)
+
+
+def filter_conditions_for(dtype):
+	"""The conditions Revit offers for a column of this data type, in its order."""
+	if dtype in _TEXT_DTYPES:
+		return list(_COMPARISONS + _TEXT_CONDITIONS) + ['HasValue', 'HasNoValue']
+	if dtype == 'Yes/No':
+		return ['Equal', 'NotEqual', 'HasValue', 'HasNoValue']
+	if dtype == 'Integer' or can_have_unit_format(dtype):
+		return list(_COMPARISONS) + ['HasValue', 'HasNoValue']
+	return list(_COMPARISONS + _TEXT_CONDITIONS) + ['HasValue', 'HasNoValue']
+
+
+def schedule_filter(parameter, condition='Equal', value='', kind=None):
+	"""One Filter tab rule, as Revit's ``ScheduleFilter`` holds it: ``{"parameter", "condition", "value"}``,
+	plus ``"kind"`` when known (``FILTER_VALUE_KINDS``). The condition is a ScheduleFilterType name; the
+	Filter tab's words are accepted too."""
+	parameter = _clean_optional(parameter)
+	if parameter is None:
+		raise ValueError('A filter needs a column to filter by.')
+	condition = str(condition or '').strip()
+	condition = {label: name for name, label in FILTER_CONDITIONS.items()}.get(condition, condition)
+	if not condition:
+		raise ValueError("The filter on '{}' needs a condition.".format(parameter))
+	rule = {
+		'parameter': parameter,
+		'condition': condition,
+		'value': '' if condition in VALUELESS_FILTER_CONDITIONS or value is None else str(value),
+	}
+	kind = _clean_optional(kind)
+	if kind is not None:
+		if kind not in FILTER_VALUE_KINDS:
+			raise ValueError("Unknown filter value kind '{}'.".format(kind))
+		rule['kind'] = kind
+	return rule
+
+
+def _filter_value_key(value):
+	"""A rule's value as compared: Yes/No as 1/0, numbers as numbers (10 and 10.0 are the same)."""
+	text = value.strip()
+	if text.lower() in ('yes', 'no'):
+		return '1' if text.lower() == 'yes' else '0'
+	try:
+		return '{:.9g}'.format(float(text))
+	except ValueError:
+		return text
+
+
+def normalized_filters(filters, filter_by_sheet=False):
+	"""A schedule's filters as compared (the database's and Revit's): each rule without its kind, values
+	compared as ``_filter_value_key`` does, and Filter by sheet."""
+	rules = [schedule_filter(**rule) for rule in filters or []]
+	return {
+		'filters': [
+			{'parameter': rule['parameter'], 'condition': rule['condition'], 'value': _filter_value_key(rule['value'])}
+			for rule in rules
+		],
+		'filter_by_sheet': bool(filter_by_sheet),
+	}
+
+
+def filter_rule_text(rule):
+	"""One rule in words: "Level equals L1", "Mark has a value"."""
+	text = '{} {}'.format(rule['parameter'], filter_condition_label(rule['condition']))
+	return text if rule['condition'] in VALUELESS_FILTER_CONDITIONS else '{} {}'.format(text, rule['value'])
+
+
+def filters_summary(filters, filter_by_sheet=False):
+	"""The schedule's own rules in a line: "Level equals L1 And Mark has a value; Filtered by Sheet"."""
+	parts = [' And '.join(filter_rule_text(schedule_filter(**rule)) for rule in filters or []) or 'No Other Filters']
+	if filter_by_sheet:
+		parts.append('Filtered by Sheet')
+	return '; '.join(parts)
+
+
 class Schedule(object):
 	"""Families scheduled together.
 
@@ -1528,7 +1641,8 @@ class Schedule(object):
 				 filter_value=None, itemize=True, view_template=None, guid=None, section_uses=None,
 				 sort_group_fields=None, show_grand_total=False, show_grand_total_title=True,
 				 show_grand_total_count=True, grand_total_title=None, comments=None,
-				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None):
+				 unit_format_overrides=None, sheet_parts=None, section_caption_overrides=None, filters=None,
+				 filter_by_sheet=False):
 		self._name = None
 		self.catalog = None
 		# This schedule's own captions for section header groups (user, 2026-12-14):
@@ -1536,7 +1650,9 @@ class Schedule(object):
 		self.section_caption_overrides = {
 			guid: dict(captions) for guid, captions in (section_caption_overrides or {}).items() if captions
 		}
-		# Sections this schedule links to: [{'section_guid', 'excluded': [parameters left out here]}].
+		# Sections this schedule links to: [{'section_guid', 'excluded'}]. A section comes whole (user,
+		# 2026-12-23): 'excluded' stays empty and is kept only so older files and apps still read it; a
+		# schedule hides the section columns it doesn't want (Catalog.complete_section_blocks).
 		self.section_uses = [
 			{'section_guid': use['section_guid'], 'excluded': list(use.get('excluded', []))}
 			for use in section_uses or []
@@ -1567,6 +1683,11 @@ class Schedule(object):
 		self.hidden_field_names = set(hidden_field_names or ())
 		# Value of IPS_GROUP_Schedule_Name for every family here; None means the schedule's name.
 		self.filter_value = _clean_optional(filter_value)
+		# The rest of Revit's Filter tab (user, 2026-12-22): rules after the filter value's own
+		# (``schedule_filter`` dicts, on the schedule's columns) and Filter by sheet.
+		self.filters = []
+		self.filter_by_sheet = False
+		self._set_filter_values(filters or [], filter_by_sheet)
 		# Revit's "Itemize every instance".
 		self.itemize = bool(itemize)
 		# The rest of Revit's Sorting/Grouping tab: Sort by and Then by levels (``sort_group_field``
@@ -1907,6 +2028,7 @@ class Schedule(object):
 			]
 			self.hidden_field_names &= kept
 			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] in kept]
+			self.filters = [rule for rule in getattr(self, 'filters', []) if rule['parameter'] in kept]
 			for names in (getattr(self, 'sheet_repeat_columns', None), getattr(self, 'sheet_part_breaks', None)):
 				if names is not None:
 					names[:] = [name for name in names if name in kept]
@@ -2041,9 +2163,24 @@ class Schedule(object):
 			if issue:
 				raise ValueError("{} Move all of its columns together, or change the order in the section.".format(issue))
 
+	def _complete_section_block(self, section, order):
+		"""``order`` with every column of ``section`` (user, 2026-12-23: a section comes whole), the
+		missing ones put back in the section's order next to those it has. Returns ``(order, added)``;
+		the caller hides the added ones."""
+		names = section.parameter_names
+		missing = [name for name in names if name not in order and self.catalog.get_column(name) is not None]
+		if not missing:
+			return order, []
+		present = [name for name in order if name in names]
+		others = [name for name in order if name not in names]
+		position = sum(1 for name in order[:order.index(present[0])] if name not in names) if present else len(others)
+		block = [name for name in names if name in present or name in missing]
+		return others[:position] + block + others[position:], missing
+
 	def _sync_section_uses(self):
-		"""After the columns change: a section column no longer here is excluded, and a section
-		with none left is no longer used. Keeps each section's header group on its columns."""
+		"""After the columns change: a section with none of its columns left is no longer used; one
+		missing only some gets them back, hidden (a section comes whole, user 2026-12-23). Keeps each
+		section's header group on its columns."""
 		order = [param.name for param in self.params]
 		for use in list(self.section_uses):
 			section = self.catalog.get_section_by_guid(use['section_guid']) if self.catalog is not None else None
@@ -2055,7 +2192,14 @@ class Schedule(object):
 				self.section_uses.remove(use)
 				self.header_groups = [group for group in self.header_groups if group not in groups]
 				continue
-			use['excluded'] = [name for name in section.parameter_names if name not in order]
+			use['excluded'] = []
+			if self.field_names is not None:
+				completed, added = self._complete_section_block(section, order)
+				if added:
+					self.field_names = completed
+					self.hidden_field_names |= set(added)
+					self.refresh_params()
+					order = [param.name for param in self.params]
 			if section is not None:
 				self._prune_section_captions(section)
 			bands = [
@@ -2073,7 +2217,8 @@ class Schedule(object):
 				for caption, shown, names in bands:
 					self.add_header_group(shown, names, section_guid=section.guid, section_caption=caption)
 
-	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None):
+	def plan_section(self, section, excluded=None, after=None, previous=None, previous_headers=None,
+					 gained_hidden=True):
 		"""Work out what applying ``section`` would do here, changing nothing.
 
 		``excluded`` lists the section's columns this schedule leaves out; by default, what it
@@ -2091,14 +2236,8 @@ class Schedule(object):
 		use = self._section_use(section.guid)
 		included = section.included_guids()
 		absorbs = [other for other, _use in self._used_sections() if other.guid in included]
-		if excluded is None:
-			left_out = set(use['excluded'] if use else ())
-			for _other, other_use in self._used_sections():
-				if other_use['section_guid'] in included:
-					left_out |= set(other_use['excluded'])
-		else:
-			left_out = set(excluded)
-		block = [name for name in section.parameter_names if name not in left_out]
+		# A section comes whole (user, 2026-12-23): ``excluded`` is no longer used.
+		block = list(section.parameter_names)
 		if not block:
 			raise ValueError("Schedule '{}' would have no columns from section '{}'.".format(self.name, section.name))
 		for name in block:
@@ -2173,10 +2312,12 @@ class Schedule(object):
 				})
 
 		# A section doesn't decide what its schedules show (user, 2026-12-10): a column the schedule
-		# already has keeps its shown/hidden state, and the section's hidden columns are only the
-		# default for columns the schedule gains from it.
+		# already has keeps its shown/hidden state. Columns it gains start hidden when it already has
+		# some of the section (adopting a section, or a column added to it: user, 2026-12-23), so
+		# nothing new shows on sheets; a schedule new to the section takes the section's hidden columns.
 		gained = block_names - set(current)
-		hidden = (self.hidden_field_names - set(removed)) | (section.hidden_parameter_names & gained)
+		has_some = gained_hidden and bool(block_names & set(current))
+		hidden = (self.hidden_field_names - set(removed)) | (gained if has_some else section.hidden_parameter_names & gained)
 		kept = [name for name in current if name in order]
 		new_kept = [name for name in order if name in current]
 		local_headers = []
@@ -2198,7 +2339,7 @@ class Schedule(object):
 			before=[name for name in current if name in block_names or name in removed],
 			header_groups=groups,
 			hidden=hidden,
-			excluded=[name for name in section.parameter_names if name not in block_names],
+			excluded=[],
 			added=[name for name in block if name not in current],
 			removed=removed,
 			moved=[
@@ -2286,9 +2427,10 @@ class Schedule(object):
 		if self._section_use(section.guid) is None:
 			return
 		current = {param.name for param in self.params}
-		self.remove_columns([name for name in section.parameter_names if name in current])
-		# Removing its last column ends the use; this covers a use with no columns left to remove.
+		names = [name for name in section.parameter_names if name in current]
+		# Stop using it first: removing some of a used section's columns would bring them back.
 		self.detach_section(section)
+		self.remove_columns(names)
 
 	def move_columns(self, param_names, step):
 		"""Move columns one place left (``step`` -1) or right (+1), keeping them in order.
@@ -2314,6 +2456,67 @@ class Schedule(object):
 		for group, names in zip(self.header_groups, regrouped):
 			group['parameter_names'] = list(names)
 		self.header_groups = [group for group in self.header_groups if group['parameter_names']]
+		self.set_field_names(order)
+		return True
+
+	def section_blocks(self):
+		"""``[(section, [column names])]``: each section this schedule links to, with its columns
+		here, in column order (a section's columns sit together)."""
+		order = [param.name for param in self.params]
+		position = {name: index for index, name in enumerate(order)}
+		blocks = []
+		for section, use in self._used_sections():
+			names = [name for name in section.parameter_names if name in position and name not in use['excluded']]
+			if names:
+				blocks.append((section, sorted(names, key=position.get)))
+		blocks.sort(key=lambda block: position[block[1][0]])
+		return blocks
+
+	def column_units(self):
+		"""The schedule's columns as the units that move together (user, 2026-12-23): each section
+		block, each header group of the schedule's own, merged where they overlap, and every other
+		column on its own. A list of lists of names, in column order."""
+		order = [param.name for param in self.params]
+		position = {name: index for index, name in enumerate(order)}
+		spans = [(position[names[0]], position[names[-1]]) for _section, names in self.section_blocks()]
+		for group in self.header_groups:
+			indices = [position[name] for name in group['parameter_names'] if name in position]
+			if indices and not group.get('section_guid'):
+				spans.append((min(indices), max(indices)))
+		spans.sort()
+		merged = []
+		for start, end in spans:
+			if merged and start <= merged[-1][1]:
+				merged[-1][1] = max(merged[-1][1], end)
+			else:
+				merged.append([start, end])
+		units, index = [], 0
+		for start, end in merged:
+			units.extend([name] for name in order[index:start])
+			units.append(order[start:end + 1])
+			index = end + 1
+		units.extend([name] for name in order[index:])
+		return units
+
+	def move_sections(self, param_names, step):
+		"""Move each section holding one of ``param_names``, as a whole, one unit left (``step`` -1) or
+		right (+1): past the next section, header group or single column (``column_units``). Other
+		selected columns move with them. Returns ``False`` when they're already at that end."""
+		selected = set(param_names)
+		units = self.column_units()
+		moving = [index for index, unit in enumerate(units) if selected & set(unit)]
+		if not moving or (step < 0 and moving[0] == 0) or (step > 0 and moving[-1] == len(units) - 1):
+			return False
+		moving_set = set(moving)
+		for index in (moving if step < 0 else reversed(moving)):
+			if index + step not in moving_set:
+				units[index], units[index + step] = units[index + step], units[index]
+				moving_set.discard(index)
+				moving_set.add(index + step)
+		order = [name for unit in units for name in unit]
+		self._check_section_blocks(order)
+		if self.field_names is None:
+			self.field_names = [param.name for param in self.params]
 		self.set_field_names(order)
 		return True
 
@@ -2347,6 +2550,7 @@ class Schedule(object):
 		if getattr(self.catalog.get_column(new_name), 'is_combined', False):
 			# Revit can't sort or group by a combined parameter.
 			self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != new_name]
+			self.filters = [rule for rule in self.filters if rule['parameter'] != new_name]
 		self.refresh_params()
 		self.validate()
 
@@ -2355,6 +2559,9 @@ class Schedule(object):
 		if self.field_names is None:
 			# Columns from the families: fix the rest so the removed ones stay out.
 			self.field_names = [param.name for param in self.params]
+		names = set(param_names)
+		# All at once: removing a whole section's columns one by one would bring the rest back.
+		self.field_names = [name for name in self.field_names if name not in names]
 		for name in param_names:
 			self._param_removed(name)
 		self.validate()
@@ -2436,23 +2643,78 @@ class Schedule(object):
 		return [name for name in names if name in shown]
 
 	def auto_sheet_part_breaks(self, columns=None):
-		"""The columns that start parts 2, 3, ...: as many columns as fit the sheet width beside
-		the repeated ones, in order. A column wider than the room left gets a part of its own."""
+		"""The columns that start parts 2, 3, ...: as much as fits the sheet width beside the repeated columns,
+		in order, never breaking up a section or a header group (user, 2026-12-28): those move to the next part
+		whole (``column_units``). One wider than a whole part is broken at the edges of the sections inside it,
+		else column by column. A column wider than the room left gets a part of its own."""
 		if self.sheet_width is None:
 			return []
 		columns = self._sheet_columns(columns)
+		widths = dict(columns)
 		repeat = set(self.sheet_repeat_names(columns))
 		base = sum(width for name, width in columns if name in repeat)
-		breaks, used, started = [], base, False
-		for name, width in columns:
-			if name in repeat:
-				continue
-			if started and used + width > self.sheet_width + 1e-9:
-				breaks.append(name)
-				used = base
+		room = self.sheet_width - base
+		shown = [name for name, _width in columns if name not in repeat]
+		units = self._sheet_units(shown)
+		breaks, used, started = [], 0.0, False
+
+		def place(unit):
+			nonlocal used, started
+			width = sum(widths[name] for name in unit)
+			if started and used + width > room + 1e-9:
+				breaks.append(unit[0])
+				used = 0.0
 			used += width
 			started = True
+
+		for unit in units:
+			if sum(widths[name] for name in unit) <= room + 1e-9 or len(unit) == 1:
+				place(unit)
+				continue
+			# Wider than a whole part: its inner sections whole where they fit, else its columns one by one.
+			for inner in self._sheet_inner_units(unit):
+				if sum(widths[name] for name in inner) <= room + 1e-9:
+					place(inner)
+				else:
+					for name in inner:
+						place([name])
 		return breaks
+
+	def _sheet_units(self, shown):
+		"""``shown`` (the columns sheet parts share out) grouped as they move: sections and header groups whole."""
+		shown_set = set(shown)
+		units = []
+		for unit in self.column_units():
+			names = [name for name in unit if name in shown_set]
+			if names:
+				units.append(names)
+		placed = {name for unit in units for name in unit}
+		# A column column_units doesn't know (e.g. passed in by a caller): on its own, in order.
+		for name in shown:
+			if name not in placed:
+				units.append([name])
+		order = {name: index for index, name in enumerate(shown)}
+		return sorted(units, key=lambda unit: order[unit[0]])
+
+	def _sheet_inner_units(self, unit):
+		"""A section block wider than a sheet, as the blocks of the sections inside it and its own columns."""
+		names = set(unit)
+		block_section = next((section for section, block in self.section_blocks() if names & set(block)), None)
+		if block_section is None or self.catalog is None:
+			return [[name] for name in unit]
+		inner = []
+		for member in block_section.members:
+			if isinstance(member, dict):
+				included = self.catalog.get_section_by_guid(member['section'])
+				part = [name for name in (included.parameter_names if included else []) if name in names]
+			else:
+				part = [member] if member in names else []
+			if part:
+				inner.append(part)
+		placed = {name for part in inner for name in part}
+		inner += [[name] for name in unit if name not in placed]
+		order = {name: index for index, name in enumerate(unit)}
+		return sorted(inner, key=lambda part: order[part[0]])
 
 	def sheet_part_breaks_in_use(self, columns=None):
 		if self.sheet_width is None:
@@ -2559,6 +2821,39 @@ class Schedule(object):
 			'grand_total_title': self.grand_total_title,
 		}
 
+	# --- Filter ----------------------------------------------------------------------
+
+	def filterable_column_names(self):
+		"""Columns a rule can filter by: every column, hidden ones too, but not combined parameters (Revit's
+		Filter tab lists the schedule's fields, and a combined parameter has no value to compare)."""
+		return self.sortable_column_names()
+
+	def _set_filter_values(self, filters, filter_by_sheet):
+		rules = [schedule_filter(**rule) for rule in filters]
+		if len(rules) > MAX_SCHEDULE_FILTERS - 1:
+			raise ValueError('Revit filters by at most {} rules, and the first is the filter value.'.format(
+				MAX_SCHEDULE_FILTERS))
+		self.filters = rules
+		self.filter_by_sheet = bool(filter_by_sheet)
+
+	def set_filters(self, filters=(), filter_by_sheet=None):
+		"""Set the Filter tab's rules (after the filter value's own) and, unless None, Filter by sheet."""
+		filterable = set(self.filterable_column_names())
+		for rule in filters:
+			name = _clean_optional(rule.get('parameter'))
+			if name is not None and name not in filterable:
+				raise ValueError("Can't filter by '{}': it isn't a column of schedule '{}' that Revit can filter by."
+								 .format(name, self.name))
+		self._set_filter_values(list(filters), self.filter_by_sheet if filter_by_sheet is None else filter_by_sheet)
+
+	def filters_dict(self):
+		"""The Filter tab but the filter value: ``{"filters": [...], "filter_by_sheet"}``."""
+		return {'filters': [dict(rule) for rule in self.filters], 'filter_by_sheet': self.filter_by_sheet}
+
+	def filters_summary(self):
+		"""A line for the Schedule Settings box."""
+		return filters_summary(self.filters, self.filter_by_sheet)
+
 	def sorting_summary(self):
 		"""A line for the Schedule Settings box: "Sort by A, Then by B (Descending); Grand Totals; Itemized"."""
 		return '{}; {}'.format(sorting_summary(self.sorting_dict()), 'Itemized' if self.itemize else 'Not Itemized')
@@ -2611,6 +2906,9 @@ class Schedule(object):
 		resolved = []
 		for param in fam.resolved_params():
 			overrides = dict(schedule_overrides.get(param.name, {}))
+			if not param.instance_param and param.name != SCHEDULE_FILTER_PARAM:
+				# A Type parameter's value is the family type's, the same in every schedule (user, 2026-12-28).
+				overrides.pop('value', None)
 			if param.name == SCHEDULE_FILTER_PARAM:
 				overrides['value'] = self.resolved_filter_value
 			resolved.append(param.with_overrides(**overrides))
@@ -2680,6 +2978,10 @@ class Schedule(object):
 		if unsortable:
 			issues.append('Sorts by {}, which {} a column it can sort by (edit Sorting/Grouping)'.format(
 				', '.join(unsortable), "isn't" if len(unsortable) == 1 else "aren't"))
+		unfilterable = [rule['parameter'] for rule in self.filters if rule['parameter'] not in sortable]
+		if unfilterable:
+			issues.append('Filters by {}, which {} a column it can filter by (edit Filter)'.format(
+				', '.join(unfilterable), "isn't" if len(unfilterable) == 1 else "aren't"))
 
 		if issues:
 			self.status = 'Error'
@@ -2850,6 +3152,10 @@ class Schedule(object):
 			**self.sorting_dict(),
 			'view_template': self.view_template,
 		})
+		if self.filters:
+			data['filters'] = [dict(rule) for rule in self.filters]
+		if self.filter_by_sheet:
+			data['filter_by_sheet'] = True
 		if self.comments:
 			data['comments'] = [
 				{
@@ -2923,6 +3229,8 @@ class Schedule(object):
 			grand_total_title=data.get('grand_total_title'),
 			comments=data.get('comments', []),
 			sheet_parts=data.get('sheet_parts'),
+			filters=data.get('filters', []),
+			filter_by_sheet=data.get('filter_by_sheet', False),
 		)
 
 	def override_param(self, param_name, **overrides):
@@ -2999,6 +3307,9 @@ class Schedule(object):
 		for field in self.sort_group_fields:
 			if field['parameter'] == old_name:
 				field['parameter'] = new_name
+		for rule in self.filters:
+			if rule['parameter'] == old_name:
+				rule['parameter'] = new_name
 		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
 			if names is not None:
 				names[:] = [new_name if name == old_name else name for name in names]
@@ -3006,6 +3317,8 @@ class Schedule(object):
 	def _param_removed(self, param_name):
 		if self.field_names is not None:
 			self.set_field_names([name for name in self.field_names if name != param_name])
+			if param_name in self.field_names:
+				return  # a section's column: it came back, hidden (a section comes whole), with its settings
 		for family_name in list(self.family_overrides):
 			self.family_overrides[family_name].pop(param_name, None)
 			if not self.family_overrides[family_name]:
@@ -3016,6 +3329,7 @@ class Schedule(object):
 		self.hidden_field_names.discard(param_name)
 		# A level can't sort by a column the schedule no longer has.
 		self.sort_group_fields = [field for field in self.sort_group_fields if field['parameter'] != param_name]
+		self.filters = [rule for rule in self.filters if rule['parameter'] != param_name]
 		for names in (self.sheet_repeat_columns, self.sheet_part_breaks):
 			if names is not None and param_name in names:
 				names.remove(param_name)
@@ -3181,7 +3495,10 @@ class Catalog(object):
 		names = []
 		for section in self.sections:
 			if section.linker_tag_set:
-				names.extend(name for name in section.parameter_names if name not in names)
+				# Never the schedule name (user, 2026-12-28): data schedules show primaries only, so linked copies
+				# mustn't copy it from their primary.
+				names.extend(name for name in section.parameter_names
+							 if name not in names and name != SCHEDULE_FILTER_PARAM)
 		return names
 
 	def linker_family(self, fam, tag_names=None):
@@ -3317,6 +3634,30 @@ class Catalog(object):
 				own = dict(own, caption=caption)
 			groups.append(dict(own, parameter_names=list(own['parameter_names'])))
 		self.update_section(section, header_groups=groups)
+
+	def complete_section_blocks(self):
+		"""Give every schedule all of each section it uses (user, 2026-12-23: a section comes whole).
+		Columns an older database left out come back hidden. Returns ``[(schedule name, section name,
+		[columns brought back])]``."""
+		brought = []
+		for schedule in self.schedules:
+			for section, use in schedule._used_sections():
+				had = set(use.get('excluded') or ())
+				use['excluded'] = []
+				if schedule.field_names is None:
+					continue
+				order = [param.name for param in schedule.params]
+				completed, added = schedule._complete_section_block(section, order)
+				if added:
+					schedule.field_names = completed
+					schedule.hidden_field_names |= set(added)
+					schedule.refresh_params()
+					# The section's header groups cover the columns brought back.
+					schedule._sync_section_uses()
+					brought.append((schedule.name, section.name, added))
+				elif had:
+					brought.append((schedule.name, section.name, []))
+		return brought
 
 	def schedules_using(self, section):
 		"""The schedules that use ``section``, directly or through a section that includes it."""
@@ -3630,6 +3971,100 @@ class Catalog(object):
 			number += 1
 		return candidate
 
+	def is_type_value(self, family_name, param_name):
+		"""Whether ``param_name`` is a Type parameter in family ``family_name`` (its own Instance or Type
+		included), so its value is the family type's, not a schedule's. The schedule filter parameter isn't:
+		each schedule sets it."""
+		fam = self.get_family(family_name)
+		if fam is None or param_name == SCHEDULE_FILTER_PARAM:
+			return False
+		param = next((item for item in fam.resolved_params() if item.name == param_name), None)
+		return param is not None and not param.instance_param
+
+	def move_type_values_to_families(self):
+		"""Schedule Default Values on Type parameters become the family's own value (user, 2026-12-28: a type
+		value is the same in every schedule, and the RF Tools export takes the family's). One whose family
+		already has another value, or that schedules disagree on, stays where it is (Revit never used it).
+		Returns ``[(family, parameter, value)]`` moved."""
+		moved = []
+		for schedule in self.schedules:
+			for family_name, overrides in list(schedule.family_overrides.items()):
+				for param_name, attributes in list(overrides.items()):
+					if 'value' not in attributes or not self.is_type_value(family_name, param_name):
+						continue
+					fam = self.get_family(family_name)
+					value = attributes['value']
+					own = fam.overrides.get(param_name, {})
+					if 'value' in own and own['value'] != value:
+						continue
+					others = {other.family_overrides.get(family_name, {}).get(param_name, {}).get('value', value)
+							  for other in self.schedules}
+					if len(others) > 1:
+						continue
+					if 'value' not in own:
+						fam.override_param(param_name, value=value)
+						moved.append((family_name, param_name, value))
+					del attributes['value']
+					if not attributes:
+						del overrides[param_name]
+				if not overrides:
+					del schedule.family_overrides[family_name]
+		for schedule in self.schedules:
+			schedule.refresh_params()
+		return moved
+
+	def remove_family_param(self, family_name, param_name):
+		"""Take ``param_name`` out of family ``family_name`` (the parameter stays in the database), with the
+		family's own settings for it and its Schedule Default Values for it on every schedule (user,
+		2026-12-28). Raises ``ValueError`` for a common parameter."""
+		fam = self.get_family(family_name)
+		if fam is None:
+			raise ValueError('Family not found: {}'.format(family_name))
+		fam.remove_param(param_name)
+		for schedule in self.schedules:
+			overrides = schedule.family_overrides.get(family_name)
+			if overrides and param_name in overrides:
+				del overrides[param_name]
+				if not overrides:
+					del schedule.family_overrides[family_name]
+			if fam in schedule.fams:
+				schedule.refresh_params()
+
+	def family_copy_name(self, name):
+		"""A free name for a copy of family ``name``: ``name Copy``, then ``name Copy 2``, ..."""
+		candidate = '{} Copy'.format(name)
+		number = 2
+		while self.get_family(candidate) is not None:
+			candidate = '{} Copy {}'.format(name, number)
+			number += 1
+		return candidate
+
+	def duplicate_family(self, name, new_name, on_schedules=False):
+		"""Copy family ``name`` as ``new_name``, right after it in the list, and return the copy (user,
+		2026-12-28). The copy has the family's codes, categories, description, Linker role, parameters and its
+		own overrides (Default Values, Formulas, Group Under, Instance or Type). With ``on_schedules`` it also
+		joins the schedules the family is on, with the same Schedule Default Values there."""
+		fam = self.get_family(name)
+		if fam is None:
+			raise ValueError('Family not found: {}'.format(name))
+		new_name = _clean_name(new_name, 'Family')
+		self._check_family_name_free(new_name)
+		params = [param if param.catalog is not None else copy.deepcopy(param) for param in fam.custom_params]
+		copied = Fam(
+			name=new_name, client=fam.client, country=fam.country, description=fam.description,
+			category=fam.category, params=params, overrides=copy.deepcopy(fam.overrides), catalog=self,
+			category_1=fam.category_1, category_2=fam.category_2, linker_role=fam.linker_role,
+		)
+		self.families.remove(copied)
+		self.families.insert(self.families.index(fam) + 1, copied)
+		if on_schedules:
+			for schedule in self.schedules:
+				if fam in schedule.fams:
+					schedule.add_family(copied)
+					if name in schedule.family_overrides:
+						schedule.family_overrides[new_name] = copy.deepcopy(schedule.family_overrides[name])
+		return copied
+
 	def duplicate_schedule(self, name, new_name):
 		"""Copy schedule ``name`` as ``new_name``, right after it in the list, and return the copy.
 
@@ -3674,6 +4109,15 @@ class Catalog(object):
 		``(family_name, schedule_name)`` for that family in one schedule only.
 		"""
 		family_name, schedule_name = location
+		if schedule_name is not None and 'value' in overrides and self.is_type_value(family_name, param_name):
+			# A Type parameter's value is the family type's (user, 2026-12-28): it goes to the family itself, the
+			# same in every schedule, and so to the RF Tools export.
+			value_only = {'value': overrides.pop('value')}
+			self.get_family(family_name).override_param(param_name, **value_only)
+			if not overrides:
+				for schedule in self.schedules:
+					schedule.refresh_params()
+				return None
 		if schedule_name is None:
 			fam = self.get_family(family_name)
 			if fam is None:
@@ -3857,6 +4301,8 @@ class Catalog(object):
 			catalog._check_section_definition(section)
 		for schedule_data in data.get('schedules', []):
 			Schedule.from_dict(schedule_data, catalog=catalog)
+		catalog.complete_section_blocks()
+		catalog.move_type_values_to_families()
 		# An older file may hold a schedule format its column's type can't use; Revit would refuse it.
 		for schedule in catalog.schedules:
 			for param in schedule.params:
