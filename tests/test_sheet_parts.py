@@ -163,3 +163,35 @@ def test_a_break_on_a_column_now_hidden_starts_at_the_next_shown_column(catalog)
     schedule.set_field_hidden("E", True)
     schedule.set_sheet_parts(7, breaks=["E"])  # nothing shown after it: no break
     assert schedule.sheet_parts() == []
+
+
+def test_the_default_split_never_breaks_up_a_section(catalog):
+    """User, 2026-12-28: sheet parts work well, but the default split should keep sections whole."""
+    schedule = catalog.get_schedule("Pumps")
+    # Tag 1 | A 2, B 3, C 2, D 4, E 1. Without sections a 7 in sheet splits B|C (A B / C D / E).
+    section = catalog.add_section("Pump Data", ["B", "C"])
+    schedule.apply_section(section)
+    schedule.set_sheet_parts(7)
+    parts = shown(schedule.sheet_parts())
+    assert all(not ({"B", "C"} & set(part) and not {"B", "C"} <= set(part)) for part in parts), parts
+    assert parts == [["Equipment Tag", "A"], ["Equipment Tag", "B", "C"], ["Equipment Tag", "D", "E"]]
+
+
+def test_a_section_wider_than_a_part_breaks_at_its_inner_sections(catalog):
+    schedule = catalog.get_schedule("Pumps")
+    inner = catalog.add_section("Inner", ["C", "D"])
+    outer = catalog.add_section("Outer", ["A", "B", {"section": inner.guid}])  # 11 in: wider than any part
+    schedule.apply_section(outer)
+    schedule.set_sheet_parts(7)
+    parts = shown(schedule.sheet_parts())
+    # C and D (the inner section, 6 in) stay together.
+    assert any({"C", "D"} <= set(part) for part in parts), parts
+    assert parts == [["Equipment Tag", "A", "B"], ["Equipment Tag", "C", "D"], ["Equipment Tag", "E"]]
+
+
+def test_breaks_set_by_hand_still_go_where_they_were_put(catalog):
+    schedule = catalog.get_schedule("Pumps")
+    section = catalog.add_section("Pump Data", ["B", "C"])
+    schedule.apply_section(section)
+    schedule.set_sheet_parts(7, breaks=["C"])
+    assert shown(schedule.sheet_parts()) == [["Equipment Tag", "A", "B"], ["Equipment Tag", "C", "D", "E"]]

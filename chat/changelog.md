@@ -2,6 +2,18 @@
 
 Newest first. One entry per piece of work; link commits where useful.
 
+## 2026-12-28: Sheet parts never break up a section; Type/Default Value wording; families first (plan)
+- User: sheet parts work well, but the default split should never break up sections.
+  `Schedule.auto_sheet_part_breaks` now packs whole units (`column_units`: sections with what's inside them, and
+  the schedule's own header groups); one wider than a part breaks at its inner sections' edges, else column by
+  column. Breaks set by hand are unchanged. On the 2026-12-28 database (`ddm-data/ddm-data/database.ddm.json`):
+  the Enthalpy Energy Recovery AHU's worked-out split had broken section `AHU ER EER (2)`; it now breaks just
+  before it, where the user's own first break is. All three split schedules use breaks set by hand, none splitting
+  a section, so nothing they build changes.
+- Type/Default Value wording also on the Parameters tab column, the Add Parameter field and the Override Rules.
+- Plan: families first in the sync process, connected to schedule sync (new parameters must reach families
+  before schedules can schedule them).
+
 ## 2026-12-28: Family values compare as numbers (1 matches 1.000000)
 - User, testing in Revit: DDM's 1 showed as a value difference from Revit's 1.000000 in the Families tab.
 - `family_sync.values_match`: text ignoring case, Yes/No as 1/0, numbers by value (a unit on one side only is

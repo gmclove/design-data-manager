@@ -2643,23 +2643,78 @@ class Schedule(object):
 		return [name for name in names if name in shown]
 
 	def auto_sheet_part_breaks(self, columns=None):
-		"""The columns that start parts 2, 3, ...: as many columns as fit the sheet width beside
-		the repeated ones, in order. A column wider than the room left gets a part of its own."""
+		"""The columns that start parts 2, 3, ...: as much as fits the sheet width beside the repeated columns,
+		in order, never breaking up a section or a header group (user, 2026-12-28): those move to the next part
+		whole (``column_units``). One wider than a whole part is broken at the edges of the sections inside it,
+		else column by column. A column wider than the room left gets a part of its own."""
 		if self.sheet_width is None:
 			return []
 		columns = self._sheet_columns(columns)
+		widths = dict(columns)
 		repeat = set(self.sheet_repeat_names(columns))
 		base = sum(width for name, width in columns if name in repeat)
-		breaks, used, started = [], base, False
-		for name, width in columns:
-			if name in repeat:
-				continue
-			if started and used + width > self.sheet_width + 1e-9:
-				breaks.append(name)
-				used = base
+		room = self.sheet_width - base
+		shown = [name for name, _width in columns if name not in repeat]
+		units = self._sheet_units(shown)
+		breaks, used, started = [], 0.0, False
+
+		def place(unit):
+			nonlocal used, started
+			width = sum(widths[name] for name in unit)
+			if started and used + width > room + 1e-9:
+				breaks.append(unit[0])
+				used = 0.0
 			used += width
 			started = True
+
+		for unit in units:
+			if sum(widths[name] for name in unit) <= room + 1e-9 or len(unit) == 1:
+				place(unit)
+				continue
+			# Wider than a whole part: its inner sections whole where they fit, else its columns one by one.
+			for inner in self._sheet_inner_units(unit):
+				if sum(widths[name] for name in inner) <= room + 1e-9:
+					place(inner)
+				else:
+					for name in inner:
+						place([name])
 		return breaks
+
+	def _sheet_units(self, shown):
+		"""``shown`` (the columns sheet parts share out) grouped as they move: sections and header groups whole."""
+		shown_set = set(shown)
+		units = []
+		for unit in self.column_units():
+			names = [name for name in unit if name in shown_set]
+			if names:
+				units.append(names)
+		placed = {name for unit in units for name in unit}
+		# A column column_units doesn't know (e.g. passed in by a caller): on its own, in order.
+		for name in shown:
+			if name not in placed:
+				units.append([name])
+		order = {name: index for index, name in enumerate(shown)}
+		return sorted(units, key=lambda unit: order[unit[0]])
+
+	def _sheet_inner_units(self, unit):
+		"""A section block wider than a sheet, as the blocks of the sections inside it and its own columns."""
+		names = set(unit)
+		block_section = next((section for section, block in self.section_blocks() if names & set(block)), None)
+		if block_section is None or self.catalog is None:
+			return [[name] for name in unit]
+		inner = []
+		for member in block_section.members:
+			if isinstance(member, dict):
+				included = self.catalog.get_section_by_guid(member['section'])
+				part = [name for name in (included.parameter_names if included else []) if name in names]
+			else:
+				part = [member] if member in names else []
+			if part:
+				inner.append(part)
+		placed = {name for part in inner for name in part}
+		inner += [[name] for name in unit if name not in placed]
+		order = {name: index for index, name in enumerate(unit)}
+		return sorted(inner, key=lambda part: order[part[0]])
 
 	def sheet_part_breaks_in_use(self, columns=None):
 		if self.sheet_width is None:

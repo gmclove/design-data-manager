@@ -651,7 +651,10 @@ Each schedule in the database becomes three Revit schedules:
     hidden, so its sorting, grouping and filter, and so its rows, are the same as the others'.
     - **Repeat on Every Part:** the columns every part shows, so its rows can be read: the tag
       column (one with TAG in its name or header) by default. Click to change.
-    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones. Click
+    - **Breaks:** worked out from the width: as many columns as fit beside the repeated ones, never
+      breaking up a section or a header group (2026-12-28): one that doesn't fit moves to the next part
+      whole. A section wider than a whole part is broken at the edges of the sections inside it, else
+      column by column. Click
       **Starts a Part** on a column to move a break; **Recalculate Breaks From Width** goes back to
       the worked-out ones. Breaks set by hand stay where they are when widths change; worked-out
       ones move with the widths. If you hide the column a part starts at, the part starts at the
